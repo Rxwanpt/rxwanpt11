@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Đông Nam — Quản trị Nhân sự, KPI & Tuyển dụng</title>
+  <script>
+    if (window.location.protocol === "file:") {
+      window.location.replace("http://127.0.0.1:8090/");
+    }
+  </script>
+  <link rel="stylesheet" href="/static/styles.css?v=20261201" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <nav class="nav-menu" id="nav-menu" style="padding-top:14px">
+        <div class="nav-group-label" style="padding-top:4px">Tổng quan</div>
+        <button class="nav-item active" data-tab="dashboard">
+          <span class="nav-icon" data-icon="dashboard"></span>
+          <span>Tổng quan</span>
+        </button>
+
+        <div class="nav-group-label">Nhân sự & Tổ chức</div>
+        <button class="nav-item" data-tab="employees">
+          <span class="nav-icon" data-icon="users"></span>
+          <span>Hồ sơ nhân sự</span>
+        </button>
+        <button class="nav-item" data-tab="recruitment">
+          <span class="nav-icon" data-icon="target"></span>
+          <span>Tuyển dụng</span>
+          <span class="nav-badge info hidden" id="badge-hired-ready">0</span>
+        </button>
+        <button class="nav-item" data-tab="contracts">
+          <span class="nav-icon" data-icon="fileText"></span>
+          <span>Hợp đồng lao động</span>
+          <span class="nav-badge warn hidden" id="badge-contracts">0</span>
+        </button>
+        <button class="nav-item" data-tab="bhxh">
+          <span class="nav-icon" data-icon="shield"></span>
+          <span>Bảo hiểm xã hội</span>
+        </button>
+
+        <div class="nav-group-label">Chấm công & Đơn từ</div>
+        <button class="nav-item" data-tab="attendance">
+          <span class="nav-icon" data-icon="clock"></span>
+          <span>Chấm công</span>
+        </button>
+        <button class="nav-item" data-tab="requests">
+          <span class="nav-icon" data-icon="inbox"></span>
+          <span>Đơn từ nhân sự</span>
+          <span class="nav-badge danger hidden" id="badge-requests">0</span>
+        </button>
+
+        <div class="nav-group-label">KPI & Lương thưởng</div>
+        <button class="nav-item" data-tab="kpi">
+          <span class="nav-icon" data-icon="award"></span>
+          <span>Đánh giá KPI</span>
+        </button>
+        <button class="nav-item" data-tab="payroll">
+          <span class="nav-icon" data-icon="wallet"></span>
+          <span>Tiền lương</span>
+        </button>
+        <button class="nav-item" data-tab="rewards">
+          <span class="nav-icon" data-icon="scale"></span>
+          <span>Khen thưởng – Kỷ luật</span>
+        </button>
+
+        <div class="nav-group-label">Phân tích</div>
+        <button class="nav-item" data-tab="reports">
+          <span class="nav-icon" data-icon="barChart"></span>
+          <span>Báo cáo tổng hợp</span>
+        </button>
+      </nav>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-toggle" id="menu-toggle" aria-label="Menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div>
+            <h1 class="page-title" id="page-title">Tổng quan</h1>
+            <p class="page-subtitle" id="page-subtitle">PKD Auto Đông Nam</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <a href="/tuyen-dung/" target="_blank" class="btn btn-sm">
+            <span>Web Tuyển dụng</span>
+            <span class="btn-icon" data-icon="external"></span>
+          </a>
+          <div class="month-picker-wrap">
+            <label for="global-month">Kỳ</label>
+            <select id="global-month" class="select-input"></select>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btn-quick-request">
+            <span class="btn-icon" data-icon="plus"></span>
+            <span>Tạo đơn từ</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content-area" id="content-area"></main>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <div class="modal-box" id="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">Chi tiết</h3>
+        <button class="modal-close" id="modal-close" aria-label="Đóng">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/static/app.js?v=20261201"></script>
+</body>
+</html>

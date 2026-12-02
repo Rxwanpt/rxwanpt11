@@ -1,0 +1,362 @@
+import os
+import sqlite3
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from app.turso_http import TursoConnection
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+DB_PATH = Path(os.environ.get("HR_DB_PATH", str(DATA_DIR / "hr_kpi.db")))
+
+NAME_ALIASES = {
+    "Nguyễn Hữu Trọng": "Trần Hữu Trọng",
+}
+
+DEFAULT_KPI_BONUSES = {
+    "A": 3_000_000,
+    "B": 1_500_000,
+    "C": 500_000,
+    "D": 0,
+}
+
+
+def get_conn() -> Any:
+    turso_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
+    turso_token = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+    if turso_url and turso_token:
+        return TursoConnection(turso_url, turso_token)
+
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_schema(conn: Any) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS employees (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT UNIQUE NOT NULL,
+            full_name TEXT NOT NULL,
+            gender TEXT DEFAULT 'Nam',
+            dob TEXT DEFAULT '',
+            cccd TEXT DEFAULT '',
+            cccd_date TEXT DEFAULT '',
+            cccd_place TEXT DEFAULT 'Cục CSQLHC về TTXH',
+            phone TEXT DEFAULT '',
+            email TEXT DEFAULT '',
+            address TEXT DEFAULT '',
+            department TEXT NOT NULL,
+            position TEXT NOT NULL,
+            join_date TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'Đang làm việc',
+            base_salary INTEGER NOT NULL DEFAULT 9000000,
+            allowance INTEGER NOT NULL DEFAULT 1500000,
+            bank_account TEXT DEFAULT '',
+            bank_name TEXT DEFAULT 'MB Bank',
+            notes TEXT DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            contract_no TEXT UNIQUE NOT NULL,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            contract_type TEXT NOT NULL,
+            signed_date TEXT NOT NULL,
+            start_date TEXT NOT NULL,
+            end_date TEXT DEFAULT '',
+            salary INTEGER NOT NULL DEFAULT 9000000,
+            status TEXT NOT NULL DEFAULT 'Đang hiệu lực',
+            notes TEXT DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS social_insurance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            bhxh_code TEXT NOT NULL,
+            join_month TEXT NOT NULL,
+            salary_base INTEGER NOT NULL DEFAULT 5500000,
+            company_rate REAL NOT NULL DEFAULT 21.5,
+            employee_rate REAL NOT NULL DEFAULT 10.5,
+            status TEXT NOT NULL DEFAULT 'Đang tham gia',
+            change_type TEXT NOT NULL DEFAULT 'Ổn định',
+            change_month TEXT DEFAULT '',
+            notes TEXT DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS candidates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            external_id TEXT UNIQUE DEFAULT NULL,
+            full_name TEXT NOT NULL,
+            dob TEXT DEFAULT '',
+            address TEXT DEFAULT '',
+            phone TEXT DEFAULT '',
+            email TEXT DEFAULT '',
+            position TEXT NOT NULL,
+            department TEXT NOT NULL DEFAULT 'Chưa phân chi nhánh',
+            source TEXT DEFAULT 'Web Tuyển dụng',
+            interview_date TEXT DEFAULT '',
+            interviewer TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'Đang đánh giá',
+            rating INTEGER DEFAULT 0,
+            score_summary TEXT DEFAULT '',
+            expected_salary INTEGER DEFAULT 9000000,
+            notes TEXT DEFAULT '',
+            source_system TEXT DEFAULT 'manual',
+            updated_at TEXT DEFAULT '',
+            converted_employee_id INTEGER DEFAULT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS attendance (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            month TEXT NOT NULL,
+            standard_days REAL NOT NULL DEFAULT 26,
+            actual_days REAL NOT NULL DEFAULT 26,
+            late_count INTEGER NOT NULL DEFAULT 0,
+            early_count INTEGER NOT NULL DEFAULT 0,
+            paid_leave_days REAL NOT NULL DEFAULT 0,
+            unpaid_leave_days REAL NOT NULL DEFAULT 0,
+            ot_hours REAL NOT NULL DEFAULT 0,
+            notes TEXT DEFAULT '',
+            UNIQUE(employee_id, month)
+        );
+
+        CREATE TABLE IF NOT EXISTS hr_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_code TEXT UNIQUE NOT NULL,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            request_type TEXT NOT NULL,
+            sub_type TEXT DEFAULT '',
+            start_date TEXT NOT NULL,
+            end_date TEXT DEFAULT '',
+            duration_text TEXT DEFAULT '',
+            days_or_hours REAL NOT NULL DEFAULT 0,
+            location TEXT DEFAULT '',
+            attachment_note TEXT DEFAULT '',
+            reason TEXT DEFAULT '',
+            approver TEXT DEFAULT 'Phòng HCNS',
+            status TEXT NOT NULL DEFAULT 'Chờ duyệt',
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT DEFAULT '',
+            review_note TEXT DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS kpi_evaluations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            month TEXT NOT NULL,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            employee_name TEXT NOT NULL,
+            department TEXT NOT NULL,
+            c1_sales REAL NOT NULL DEFAULT 0,
+            c2_care REAL NOT NULL DEFAULT 0,
+            c3_info REAL NOT NULL DEFAULT 0,
+            c4_hot REAL NOT NULL DEFAULT 0,
+            c5_mkt_daily REAL NOT NULL DEFAULT 0,
+            c6_mkt_system REAL NOT NULL DEFAULT 0,
+            c7_delivery REAL NOT NULL DEFAULT 0,
+            c8_late REAL NOT NULL DEFAULT 10,
+            c9_absence REAL NOT NULL DEFAULT 5,
+            c10_teamwork REAL NOT NULL DEFAULT 5,
+            unranked INTEGER NOT NULL DEFAULT 0,
+            over_3_absences INTEGER NOT NULL DEFAULT 0,
+            business_score REAL NOT NULL DEFAULT 0,
+            mkt_score REAL NOT NULL DEFAULT 0,
+            discipline_score REAL NOT NULL DEFAULT 0,
+            total_score REAL NOT NULL DEFAULT 0,
+            grade TEXT NOT NULL DEFAULT 'C',
+            comment TEXT DEFAULT '',
+            UNIQUE(month, employee_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS rewards_discipline (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            decision_no TEXT UNIQUE NOT NULL,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            category TEXT NOT NULL,
+            action_type TEXT NOT NULL,
+            month TEXT NOT NULL,
+            decision_date TEXT NOT NULL,
+            amount INTEGER NOT NULL DEFAULT 0,
+            reason TEXT DEFAULT '',
+            approver TEXT DEFAULT 'Giám đốc Kinh doanh'
+        );
+
+        CREATE TABLE IF NOT EXISTS payroll (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            month TEXT NOT NULL,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            base_salary INTEGER NOT NULL DEFAULT 0,
+            allowance INTEGER NOT NULL DEFAULT 0,
+            standard_days REAL NOT NULL DEFAULT 26,
+            actual_days REAL NOT NULL DEFAULT 26,
+            ot_hours REAL NOT NULL DEFAULT 0,
+            ot_pay INTEGER NOT NULL DEFAULT 0,
+            kpi_grade TEXT DEFAULT '',
+            kpi_score REAL DEFAULT 0,
+            kpi_bonus INTEGER NOT NULL DEFAULT 0,
+            reward_amount INTEGER NOT NULL DEFAULT 0,
+            penalty_amount INTEGER NOT NULL DEFAULT 0,
+            bhxh_deduction INTEGER NOT NULL DEFAULT 0,
+            net_salary INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'Nháp',
+            notes TEXT DEFAULT '',
+            UNIQUE(month, employee_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS recruitment_candidates (
+            id TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            updated_at_ts INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS recruitment_bank (
+            key TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            updated_at_ts INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS recruitment_deleted (
+            id TEXT PRIMARY KEY,
+            deleted_ts INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS recruitment_snapshots (
+            id TEXT PRIMARY KEY,
+            ts INTEGER NOT NULL,
+            label TEXT DEFAULT '',
+            device TEXT DEFAULT '',
+            count INTEGER NOT NULL DEFAULT 0,
+            payload_json TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS recruitment_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT DEFAULT ''
+        );
+        """
+    )
+    conn.commit()
+
+
+def compute_contract_status(end_date_str: str, current_status: str = "Đang hiệu lực") -> str:
+    if current_status == "Đã thanh lý":
+        return "Đã thanh lý"
+    if not end_date_str:
+        return "Đang hiệu lực"
+    try:
+        ed = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+    except ValueError:
+        return current_status
+    today = date.today()
+    days_left = (ed - today).days
+    if days_left < 0:
+        return "Đã hết hạn"
+    if days_left <= 30:
+        return "Sắp hết hạn"
+    return "Đang hiệu lực"
+
+
+def calculate_payroll_for_month(
+    conn: Any,
+    month: str,
+    bonus_map: Optional[Dict[str, int]] = None,
+    status: Optional[str] = None,
+) -> int:
+    bmap = bonus_map or DEFAULT_KPI_BONUSES
+    emps = conn.execute("SELECT * FROM employees").fetchall()
+    count = 0
+    for emp in emps:
+        emp_id = emp["id"]
+        kpi = conn.execute(
+            "SELECT * FROM kpi_evaluations WHERE month=? AND employee_id=?",
+            (month, emp_id),
+        ).fetchone()
+        att = conn.execute(
+            "SELECT * FROM attendance WHERE month=? AND employee_id=?",
+            (month, emp_id),
+        ).fetchone()
+
+        if emp["status"] == "Đã nghỉ việc" and not kpi and not att:
+            continue
+
+        base_salary = emp["base_salary"]
+        allowance = emp["allowance"]
+        std_days = att["standard_days"] if att else 26.0
+        act_days = att["actual_days"] if att else 26.0
+        ot_hours = att["ot_hours"] if att else 0.0
+
+        day_rate = base_salary / std_days if std_days else 0
+        hour_rate = day_rate / 8.0
+        prorated_base = round(day_rate * act_days)
+        ot_pay = round(ot_hours * hour_rate * 1.5)
+
+        kpi_grade = kpi["grade"] if kpi else ""
+        kpi_score = kpi["total_score"] if kpi else 0.0
+        kpi_bonus = bmap.get(kpi_grade, 0) if (kpi and not kpi["unranked"]) else 0
+
+        rd_rows = conn.execute(
+            "SELECT category, amount FROM rewards_discipline WHERE month=? AND employee_id=?",
+            (month, emp_id),
+        ).fetchall()
+        reward_amt = sum(r["amount"] for r in rd_rows if r["category"] == "Khen thưởng")
+        penalty_amt = sum(r["amount"] for r in rd_rows if r["category"] == "Kỷ luật")
+
+        bhxh = conn.execute(
+            "SELECT salary_base, employee_rate, status FROM social_insurance WHERE employee_id=?",
+            (emp_id,),
+        ).fetchone()
+        if bhxh and bhxh["status"] in ("Đang tham gia", "Tăng mới"):
+            bhxh_ded = round(bhxh["salary_base"] * (bhxh["employee_rate"] / 100.0))
+        else:
+            bhxh_ded = 0
+
+        net = prorated_base + allowance + ot_pay + kpi_bonus + reward_amt - penalty_amt - bhxh_ded
+
+        existing = conn.execute(
+            "SELECT id, status FROM payroll WHERE month=? AND employee_id=?",
+            (month, emp_id),
+        ).fetchone()
+        row_status = status or (existing["status"] if existing else "Nháp")
+
+        conn.execute(
+            """
+            INSERT INTO payroll (
+                month, employee_id, base_salary, allowance, standard_days, actual_days,
+                ot_hours, ot_pay, kpi_grade, kpi_score, kpi_bonus,
+                reward_amount, penalty_amount, bhxh_deduction, net_salary, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(month, employee_id) DO UPDATE SET
+                base_salary=excluded.base_salary,
+                allowance=excluded.allowance,
+                standard_days=excluded.standard_days,
+                actual_days=excluded.actual_days,
+                ot_hours=excluded.ot_hours,
+                ot_pay=excluded.ot_pay,
+                kpi_grade=excluded.kpi_grade,
+                kpi_score=excluded.kpi_score,
+                kpi_bonus=excluded.kpi_bonus,
+                reward_amount=excluded.reward_amount,
+                penalty_amount=excluded.penalty_amount,
+                bhxh_deduction=excluded.bhxh_deduction,
+                net_salary=excluded.net_salary,
+                status=excluded.status
+            """,
+            (
+                month, emp_id, base_salary, allowance, std_days, act_days,
+                ot_hours, ot_pay, kpi_grade, kpi_score, kpi_bonus,
+                reward_amt, penalty_amt, bhxh_ded, net, row_status,
+            ),
+        )
+        count += 1
+    conn.commit()
+    return count

@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: auto-dong-nam-hr
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: HR_ACCESS_USER
+        value: admin
+      - key: HR_ACCESS_PASSWORD
+        sync: false

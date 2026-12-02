@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Hệ thống tuyển dụng chuẩn hóa: quy trình 6 bước, ngân hàng câu hỏi STAR, đề kiểm tra năng lực thực tế, chấm điểm ứng viên và tự động sao lưu.">
+    <title>HỆ THỐNG TUYỂN DỤNG</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23162A4C'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-size='28' font-weight='700' fill='%23FFFFFF'%3ETD%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="styles.css">
+    <script src="vendor/xlsx.full.min.js" defer></script>
+    <script src="config.js" defer></script>
+    <script src="data.js" defer></script>
+    <script src="sync_pin.js" defer></script>
+    <script src="app.js" defer></script>
+</head>
+<body>
+    <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
+
+    <!-- Màn hình khóa PIN (1 lớp khóa đơn giản) -->
+    <div id="lock-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="lock-screen-title">
+        <div class="card card-lg modal-box-sm stack-md" style="width:100%;">
+            <div class="stack-xs">
+                <span class="pill pill-navy">Khóa truy cập</span>
+                <h2 id="lock-screen-title" class="h2-title">Nhập mã PIN để tiếp tục</h2>
+                <p class="text-xs text-muted">Hệ thống đang được khóa bằng mã PIN. Nhập mã PIN để xem danh sách ứng viên và phiếu đánh giá.</p>
+            </div>
+            <form id="unlock-form" class="stack-sm">
+                <div>
+                    <label for="unlock-pin-input" class="field-label">Mã PIN</label>
+                    <input type="password" id="unlock-pin-input" class="input input-white" autocomplete="current-password" required placeholder="Nhập mã PIN...">
+                </div>
+                <p id="unlock-error-msg" class="text-xs hidden" style="color:#BE123C;font-weight:600;"></p>
+                <button type="submit" class="btn btn-primary btn-lg btn-full">Mở khóa</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header class="site-header no-print">
+        <div class="container-max header-top">
+            <div class="brand-wrap">
+                <h1 class="brand-title">HỆ THỐNG TUYỂN DỤNG</h1>
+            </div>
+
+            <div class="header-actions">
+                <a href="/" id="btn-back-hr" class="btn btn-primary btn-pill">Quản trị Nhân sự</a>
+                <button type="button" id="btn-pin-lock" class="btn btn-subtle btn-pill">Khóa PIN</button>
+                <button type="button" id="btn-open-restore" class="btn btn-subtle btn-pill">Khôi phục</button>
+            </div>
+        </div>
+
+        <div class="nav-bar">
+            <div class="container-max">
+                <nav class="nav-list" aria-label="Điều hướng chính">
+                    <button type="button" data-tab="tab-process" id="nav-tab-process" class="nav-tab active">
+                        QUY TRÌNH &amp; NGUYÊN TẮC
+                    </button>
+                    <button type="button" data-tab="tab-bank" id="nav-tab-bank" class="nav-tab">
+                        NGÂN HÀNG CÂU HỎI &amp; ĐỀ ĐÁNH GIÁ NĂNG LỰC
+                    </button>
+                    <button type="button" data-tab="tab-candidates" id="nav-tab-candidates" class="nav-tab">
+                        <span>DANH SÁCH ỨNG VIÊN</span>
+                        <span id="candidate-count" class="nav-badge">0</span>
+                    </button>
+                    <button type="button" data-tab="tab-scoring" id="nav-tab-scoring" class="nav-tab">
+                        BỘ ĐỀ &amp; PHIẾU ĐIỂM
+                    </button>
+                </nav>
+            </div>
+        </div>
+    </header>
+
+    <main class="container-max main-content stack-lg">
+
+        <!-- =================================================================== -->
+        <!-- TAB 1: QUY TRÌNH & NGUYÊN TẮC                                       -->
+        <!-- =================================================================== -->
+        <section id="tab-process" class="tab-panel stack-lg">
+            <div class="card card-lg">
+                <div class="flex-between" style="align-items:flex-start;">
+                    <div class="stack-xs" style="max-width:42rem;">
+                        <div class="pill pill-navy">Cẩm nang tuyển dụng thực chiến cho doanh nghiệp</div>
+                        <h2 class="h2-title">Tuyển đúng người ngay từ đầu — Quy trình chuẩn từ A đến Z</h2>
+                        <p class="text-sm text-muted">
+                            “Tuyển nhanh không bằng tuyển đúng. Một quyết định vội vàng có thể khiến doanh nghiệp mất hàng tháng, thậm chí hàng năm để khắc phục hậu quả.” Hệ thống chuẩn hóa từ khâu vẽ chân dung, viết tin thu hút, chọn kênh, phỏng vấn hành vi đến kiểm tra năng lực thực tế cho các phòng ban trọng yếu và vị trí đặc thù.
+                        </p>
+                    </div>
+                    <div class="grid grid-cols-2" style="min-width:300px;">
+                        <div class="stat-card">
+                            <div class="stat-val">3 Yếu tố</div>
+                            <div class="stat-lbl">Xác định đúng người</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-val">6 Bước A-Z</div>
+                            <div class="stat-lbl">Quy trình thực chiến</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-val" id="stat-role-count">12 Vị trí</div>
+                            <div class="stat-lbl">Chuẩn &amp; Đặc thù</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-val">2 Vòng + Đề thi</div>
+                            <div class="stat-lbl">Tiêu chí Đạt / Không đạt</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg-grid-cols-2 grid-gap-lg">
+                <div class="card card-lg stack-md">
+                    <div>
+                        <span class="pill pill-rose" style="margin-bottom:0.4rem;">Cảnh báo rủi ro</span>
+                        <h3 class="h3-title">Chương 1. Ba cái giá đắt khi tuyển sai người</h3>
+                        <p class="text-xs text-muted">Đừng tuyển người vì hồ sơ đẹp, hãy tuyển vì sự phù hợp thực sự với đội hình hiện tại</p>
+                    </div>
+                    <div class="stack-sm" id="wrong-hire-list"></div>
+                </div>
+
+                <div class="card card-lg stack-md">
+                    <div>
+                        <span class="pill pill-emerald" style="margin-bottom:0.4rem;">Tiêu chuẩn cốt lõi</span>
+                        <h3 class="h3-title">Ba yếu tố then chốt xác định "Đúng người"</h3>
+                        <p class="text-xs text-muted">Cân bằng đủ 3 yếu tố: Làm được việc — Có cái tâm — Cùng nhịp đập văn hóa tổ chức</p>
+                    </div>
+                    <div class="stack-sm" id="right-person-list"></div>
+                </div>
+            </div>
+
+            <div class="card card-lg stack-md">
+                <div>
+                    <h3 class="h3-title">Chương 2. Quy trình tuyển dụng thực chiến 6 bước từ A đến Z</h3>
+                    <p class="text-sm text-muted">Lộ trình bài bản từ dựng chân dung ứng viên, đăng tin theo công thức AIDA đến theo dõi 30–90 ngày sau nhận việc</p>
+                </div>
+                <div class="grid grid-cols-1 md-grid-cols-2 lg-grid-cols-3" id="process-steps-list"></div>
+            </div>
+
+            <div class="card card-lg stack-md">
+                <div>
+                    <h3 class="h3-title">Hướng dẫn chọn kênh tuyển dụng tiết kiệm chi phí, hiệu quả cao</h3>
+                    <p class="text-sm text-muted">Mỗi kênh cần nội dung riêng biệt, ưu tiên giới thiệu nội bộ và ghi rõ lương thưởng để tăng tỷ lệ ứng tuyển</p>
+                </div>
+                <div class="table-wrap">
+                    <table class="data-table" style="min-width:760px;">
+                        <thead>
+                            <tr>
+                                <th style="width:22%;">Kênh tuyển dụng</th>
+                                <th style="width:23%;">Đối tượng phù hợp</th>
+                                <th style="width:30%;">Cách tối ưu nội dung</th>
+                                <th style="width:25%;">Ví dụ mẫu</th>
+                            </tr>
+                        </thead>
+                        <tbody id="channels-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg-grid-cols-2 grid-gap-lg">
+                <div class="card card-lg stack-md">
+                    <div>
+                        <h3 class="h3-title">Phỏng vấn mô hình STAR &amp; 3 yếu tố vàng đánh giá</h3>
+                        <p class="text-xs text-muted">Hỏi xoáy vào con số đo lường được và đối chiếu với hồ sơ, nên có tối thiểu 2 vòng phỏng vấn + 1 bài kiểm tra</p>
+                    </div>
+                    <div class="box-navy text-xs stack-xs">
+                        <div class="font-bold text-navy">Công thức phỏng vấn STAR:</div>
+                        <p><strong>Tình huống (S)</strong> → <strong>Nhiệm vụ (T)</strong> → <strong>Hành động cụ thể (A)</strong> → <strong>Kết quả đo lường được (R)</strong></p>
+                    </div>
+                    <div class="stack-xs" id="three-gold-factors"></div>
+                </div>
+
+                <div class="card card-lg stack-md">
+                    <div>
+                        <h3 class="h3-title">Theo dõi sau tuyển dụng (30–90 ngày) &amp; 4 bước tối ưu</h3>
+                        <p class="text-xs text-muted">Mỗi ứng viên trượt hoặc nhân viên nghỉ sớm đều là dữ liệu quý để nâng cấp quy trình tuyển dụng</p>
+                    </div>
+                    <div class="box-amber text-xs stack-xs">
+                        <div class="font-bold">Mốc kiểm tra bắt buộc:</div>
+                        <p>• <strong>Sau 30 ngày:</strong> Gặp mặt riêng hỏi thẳng mức độ khớp kỳ vọng và khó khăn cần hỗ trợ.</p>
+                        <p>• <strong>Sau 90 ngày:</strong> Khảo sát ẩn danh thang 1–10 về độ khớp mô tả công việc, chất lượng đào tạo hội nhập và đề xuất cải tiến.</p>
+                    </div>
+                    <div class="grid grid-cols-1 sm-grid-cols-2" id="optimize-steps-list"></div>
+                </div>
+            </div>
+
+            <div class="card card-lg stack-md">
+                <div class="flex-between">
+                    <div>
+                        <h3 class="h3-title">Khung chân dung &amp; Trọng số tuyển dụng theo phòng ban</h3>
+                        <p class="text-sm text-muted">Tra cứu hoặc sửa trực tiếp tiêu chuẩn cốt lõi, trọng số ưu tiên và ngưỡng đạt vòng phỏng vấn 1-1</p>
+                    </div>
+                    <div class="flex-row-wrap">
+                        <select id="portrait-dept-filter" class="select" style="width:auto;" aria-label="Lọc theo phòng ban">
+                            <option value="ALL">Tất cả các phòng ban</option>
+                            <option value="HCNS">Phòng Hành chính - Nhân sự (HCNS)</option>
+                            <option value="KETOAN">Phòng Kế toán</option>
+                            <option value="MARKETING">Phòng Marketing</option>
+                            <option value="SANPHAM">Phòng Sản phẩm</option>
+                            <option value="LOGISTICS">Phòng Vận đơn / Logistics</option>
+                            <option value="VANTAC">Pha chế / Phục vụ / Thao tác trực tiếp</option>
+                            <option value="CUSTOM">Vị trí đặc thù tự tạo</option>
+                        </select>
+                        <button type="button" data-open-builder="ROLE" class="btn btn-primary">+ Thêm vị trí đặc thù</button>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 md-grid-cols-2" id="portraits-grid"></div>
+            </div>
+        </section>
+
+        <!-- =================================================================== -->
+        <!-- TAB 2: NGÂN HÀNG CÂU HỎI & ĐỀ ĐÁNH GIÁ NĂNG LỰC                     -->
+        <!-- =================================================================== -->
+        <section id="tab-bank" class="tab-panel hidden stack-md">
+            <div class="card stack-sm">
+                <div class="flex-between">
+                    <div class="segmented">
+                        <button type="button" id="subtab-btn-questions" class="seg-btn active">Bộ câu hỏi phỏng vấn</button>
+                        <button type="button" id="subtab-btn-tests" class="seg-btn">Đề đánh giá năng lực</button>
+                    </div>
+
+                    <div class="flex-row-wrap">
+                        <button type="button" data-open-builder="ROLE" class="btn btn-subtle">+ Thêm vị trí đặc thù</button>
+                        <button type="button" data-open-builder="QUESTION" class="btn btn-primary">+ Thêm câu hỏi phỏng vấn</button>
+                        <button type="button" data-open-builder="TEST" class="btn btn-primary">+ Thêm bài test mới</button>
+                    </div>
+                </div>
+
+                <div id="filter-questions-box" class="grid grid-cols-1 sm-grid-cols-12" style="padding-top:0.5rem;border-top:1px solid var(--border-hairline);">
+                    <div class="sm-col-span-5">
+                        <input type="text" id="q-search-input" class="input" placeholder="Tìm câu hỏi, tiêu chí Đạt / Không đạt...">
+                    </div>
+                    <div class="sm-col-span-4">
+                        <select id="q-role-select" class="select">
+                            <option value="ALL">Tất cả vị trí</option>
+                        </select>
+                    </div>
+                    <div class="sm-col-span-3">
+                        <select id="q-round-select" class="select">
+                            <option value="ALL">Tất cả các vòng</option>
+                            <option value="PHONE">Vòng sơ bộ (Điện thoại)</option>
+                            <option value="DIRECT">Vòng phỏng vấn trực tiếp 1-1</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="filter-tests-box" class="hidden grid grid-cols-1 sm-grid-cols-12" style="padding-top:0.5rem;border-top:1px solid var(--border-hairline);">
+                    <div class="sm-col-span-7">
+                        <input type="text" id="t-search-input" class="input" placeholder="Tìm đề kiểm tra theo phòng ban, vị trí, tình huống...">
+                    </div>
+                    <div class="sm-col-span-5">
+                        <select id="t-role-select" class="select">
+                            <option value="ALL">Tất cả vị trí có bài test</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div id="bank-questions-container" class="stack-md"></div>
+            <div id="bank-tests-container" class="hidden grid grid-cols-1 lg-grid-cols-2"></div>
+        </section>
+
+        <!-- =================================================================== -->
+        <!-- TAB 3: DANH SÁCH ỨNG VIÊN, PHỄU TUYỂN DỤNG & NHẬP/XUẤT EXCEL        -->
+        <!-- =================================================================== -->
+        <section id="tab-candidates" class="tab-panel hidden stack-md">
+            <div class="card flex-between">
+                <div class="stack-xs">
+                    <h2 class="h3-title">Quản lý danh sách ứng viên &amp; Nhập/Xuất Excel</h2>
+                    <p class="text-xs text-muted">
+                        Hỗ trợ tệp <strong>.xlsx, .xls, .csv</strong> (tự kiểm tra trùng SĐT) và tự động sao lưu lên hệ thống.
+                    </p>
+                </div>
+
+                <div class="flex-row-wrap">
+                    <label class="btn btn-primary" style="cursor:pointer;">
+                        <span>Nhập tệp Excel</span>
+                        <input type="file" id="excel-file-input" accept=".xlsx,.xls,.csv" class="hidden">
+                    </label>
+                    <button type="button" id="btn-download-sample" class="btn btn-subtle">Tải tệp Excel mẫu</button>
+                    <button type="button" id="btn-export-excel" class="btn btn-white">Xuất Excel đầy đủ</button>
+                </div>
+            </div>
+
+            <!-- Thống kê phễu tuyển dụng -->
+            <div class="card stack-sm" id="funnel-stats-card">
+                <div class="flex-between">
+                    <div class="flex-row-wrap">
+                        <h3 class="h4-title">Thống kê phễu tuyển dụng</h3>
+                        <span class="tag tag-soft" id="avg-score-badge">Điểm TB: —</span>
+                    </div>
+                    <button type="button" id="btn-toggle-analytics" class="btn btn-subtle btn-sm">Xem chi tiết theo kênh &amp; vị trí</button>
+                </div>
+
+                <div class="stat-grid stat-grid-5" id="funnel-summary-grid"></div>
+
+                <div id="analytics-breakdown" class="hidden grid grid-cols-1 lg-grid-cols-2" style="padding-top:0.75rem;border-top:1px solid var(--border-hairline);">
+                    <div class="stack-xs">
+                        <div class="text-xs font-bold text-navy">Hiệu quả theo Kênh tuyển dụng</div>
+                        <div class="table-wrap" id="analytics-channel-table"></div>
+                    </div>
+                    <div class="stack-xs">
+                        <div class="text-xs font-bold text-navy">Phân bổ theo Bộ đề / Vị trí</div>
+                        <div class="table-wrap" id="analytics-role-table"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg-grid-cols-12 grid-gap-lg" style="align-items:start;">
+                <div class="lg-col-span-4 card stack-sm">
+                    <h3 class="h3-title">Thêm ứng viên thủ công</h3>
+                    <form id="candidate-form" class="stack-sm">
+                        <div>
+                            <label for="inp-cand-name" class="field-label">Họ tên ứng viên *</label>
+                            <input type="text" id="inp-cand-name" required placeholder="Ví dụ: Nguyễn Thị Hồng Thắm" class="input">
+                        </div>
+                        <div class="grid grid-cols-2">
+                            <div>
+                                <label for="inp-cand-dob" class="field-label">Năm sinh / Ngày sinh</label>
+                                <input type="text" id="inp-cand-dob" placeholder="06/02/1997" class="input">
+                            </div>
+                            <div>
+                                <label for="inp-cand-phone" class="field-label">Số điện thoại *</label>
+                                <input type="text" id="inp-cand-phone" required placeholder="0346643125" class="input">
+                            </div>
+                        </div>
+                        <div>
+                            <label for="inp-cand-address" class="field-label">Địa chỉ</label>
+                            <input type="text" id="inp-cand-address" placeholder="Ví dụ: Sóc Sơn, Hà Nội" class="input">
+                        </div>
+                        <div class="grid grid-cols-2">
+                            <div>
+                                <label for="inp-cand-position" class="field-label">Vị trí ứng tuyển *</label>
+                                <input type="text" id="inp-cand-position" list="position-suggestions" required placeholder="HCNS, Content MKT..." class="input">
+                                <datalist id="position-suggestions"></datalist>
+                            </div>
+                            <div>
+                                <label for="inp-cand-stage" class="field-label">Giai đoạn</label>
+                                <select id="inp-cand-stage" class="select">
+                                    <option value="Đang đánh giá">Đang đánh giá</option>
+                                    <option value="Trúng tuyển">Trúng tuyển</option>
+                                    <option value="Cân nhắc thêm">Cân nhắc thêm</option>
+                                    <option value="Không đạt">Không đạt</option>
+                                    <option value="Từ chối nhận việc">Từ chối nhận việc</option>
+                                    <option value="Không đến phỏng vấn">Không đến phỏng vấn</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2">
+                            <div>
+                                <label for="inp-cand-interviewer" class="field-label">Người phỏng vấn</label>
+                                <input type="text" id="inp-cand-interviewer" placeholder="Ví dụ: Sơn, Xuyến" class="input">
+                            </div>
+                            <div>
+                                <label for="inp-cand-channel" class="field-label">Kênh tuyển dụng</label>
+                                <input type="text" id="inp-cand-channel" placeholder="Facebook cá nhân..." class="input">
+                            </div>
+                        </div>
+                        <div>
+                            <label for="inp-cand-note" class="field-label">Ghi chú</label>
+                            <input type="text" id="inp-cand-note" placeholder="Ghi chú hồ sơ ban đầu..." class="input">
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-lg btn-full">Thêm vào danh sách</button>
+                    </form>
+                </div>
+
+                <div class="lg-col-span-8 card stack-md">
+                    <div class="flex-between">
+                        <div>
+                            <h3 class="h3-title">Danh sách ứng viên phỏng vấn</h3>
+                            <p class="text-xs text-muted">Bấm vào <strong>Tên ứng viên</strong> để mở bộ đề &amp; chấm điểm, bấm tiêu đề cột để sắp xếp.</p>
+                        </div>
+                        <div class="flex-row-wrap">
+                            <input type="text" id="cand-filter-text" placeholder="Tìm tên, SĐT, vị trí..." class="input" style="width:170px;">
+                            <select id="cand-filter-stage" class="select" style="width:auto;">
+                                <option value="ALL">Tất cả giai đoạn</option>
+                                <option value="Đang đánh giá">Đang đánh giá</option>
+                                <option value="Trúng tuyển">Trúng tuyển</option>
+                                <option value="Cân nhắc thêm">Cân nhắc thêm</option>
+                                <option value="Không đạt">Không đạt</option>
+                                <option value="Từ chối nhận việc">Từ chối nhận việc</option>
+                                <option value="Không đến phỏng vấn">Không đến phỏng vấn</option>
+                            </select>
+                            <select id="cand-page-size" class="select" style="width:auto;" aria-label="Số dòng mỗi trang">
+                                <option value="15">15 / trang</option>
+                                <option value="30">30 / trang</option>
+                                <option value="50">50 / trang</option>
+                                <option value="ALL">Tất cả</option>
+                            </select>
+                            <button type="button" id="btn-clear-all" class="btn btn-danger hidden">Xóa danh sách</button>
+                        </div>
+                    </div>
+
+                    <div id="candidates-table-wrapper" class="table-wrap"></div>
+                    <div id="candidates-pagination" class="flex-between text-xs text-muted"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- =================================================================== -->
+        <!-- TAB 4: BỘ ĐỀ & PHIẾU CHẤM ĐIỂM                                      -->
+        <!-- =================================================================== -->
+        <section id="tab-scoring" class="tab-panel hidden stack-md">
+            <div class="card flex-between no-print">
+                <div class="flex-row-wrap" style="flex:1 1 auto;min-width:260px;">
+                    <label for="scoring-candidate-select" class="text-sm font-bold" style="white-space:nowrap;">Hồ sơ ứng viên:</label>
+                    <select id="scoring-candidate-select" class="select" style="max-width:34rem;font-weight:600;"></select>
+                </div>
+                <div class="flex-row-wrap">
+                    <button type="button" id="btn-back-to-list" class="btn btn-white">Quay lại danh sách</button>
+                    <button type="button" id="btn-edit-active-cand" class="btn btn-subtle">Sửa hồ sơ</button>
+                    <button type="button" id="btn-print-sheet" class="btn btn-subtle">In bộ đề &amp; phiếu chấm</button>
+                    <button type="button" id="btn-save-eval-top" class="btn btn-primary">Lưu phiếu chấm điểm</button>
+                </div>
+            </div>
+
+            <div id="eval-empty-state" class="card card-lg" style="text-align:center;padding:3rem 1.5rem;">
+                <p class="text-sm text-muted" style="margin-bottom:1rem;">Chưa có ứng viên nào trong danh sách. Hãy nhập tệp Excel hoặc thêm ứng viên mới trước.</p>
+                <button type="button" id="btn-go-candidates" class="btn btn-primary btn-lg">Đi tới Danh sách ứng viên &amp; Nhập Excel</button>
+            </div>
+
+            <div id="print-sheet-area" class="hidden stack-md">
+                <div class="card stack-md">
+                    <div class="flex-between" style="padding-bottom:0.75rem;border-bottom:1px solid var(--border-hairline);">
+                        <div>
+                            <div class="text-xs font-bold text-navy" style="text-transform:uppercase;letter-spacing:0.04em;">Phiếu phỏng vấn &amp; Đánh giá năng lực ứng viên</div>
+                            <h2 id="sheet-cand-name" class="h2-title"></h2>
+                        </div>
+                        <div class="flex-row-wrap no-print">
+                            <span class="text-xs text-muted font-semibold">Bộ đề ghép theo vị trí:</span>
+                            <select id="sheet-role-override" class="select" style="width:auto;background:var(--navy-soft);color:var(--navy-main);font-weight:700;"></select>
+                        </div>
+                    </div>
+                    <div id="sheet-role-unmapped-warn" class="box-amber text-xs hidden"></div>
+                    <div id="sheet-cand-meta" class="grid grid-cols-1 sm-grid-cols-2 lg-grid-cols-4 text-xs"></div>
+                    <div id="sheet-role-portrait" class="subcard text-xs stack-xs"></div>
+                </div>
+
+                <div class="grid grid-cols-1 lg-grid-cols-12 grid-gap-lg" style="align-items:start;">
+                    <div class="lg-col-span-8 stack-md">
+                        <div class="card stack-md">
+                            <div class="flex-between" style="padding-bottom:0.75rem;border-bottom:1px solid var(--border-hairline);">
+                                <div>
+                                    <h3 class="h3-title">I. Bài kiểm tra năng lực thực tế tương ứng vị trí</h3>
+                                    <p class="text-xs text-muted">Đề bài thực hành theo đúng khung cẩm nang kèm ô nhập điểm (0–10) và nhận xét</p>
+                                </div>
+                                <div class="flex-row-wrap no-print">
+                                    <span id="eval-tests-summary" class="tag tag-soft"></span>
+                                    <button type="button" id="btn-add-test-active" class="btn btn-subtle btn-sm">+ Thêm bài test</button>
+                                </div>
+                            </div>
+                            <div id="eval-tests-list" class="stack-md"></div>
+                        </div>
+
+                        <div class="card stack-md">
+                            <div class="flex-between" style="padding-bottom:0.75rem;border-bottom:1px solid var(--border-hairline);">
+                                <div>
+                                    <h3 class="h3-title">II. Bộ câu hỏi phỏng vấn (Sơ bộ &amp; Trực tiếp 1-1)</h3>
+                                    <p class="text-xs text-muted">Đối chiếu tiêu chí Đạt / Không đạt, chấm điểm từng câu (0–10) và ghi chú STAR</p>
+                                </div>
+                                <div class="flex-row-wrap">
+                                    <span id="eval-pass-rule" class="tag tag-amber"></span>
+                                    <span id="eval-questions-summary" class="tag tag-soft"></span>
+                                    <button type="button" id="btn-add-q-active" class="btn btn-subtle btn-sm no-print">+ Thêm câu hỏi</button>
+                                </div>
+                            </div>
+                            <div id="eval-questions-list" class="stack-md"></div>
+                        </div>
+                    </div>
+
+                    <div class="lg-col-span-4">
+                        <div class="card sticky-panel stack-md">
+                            <div style="padding-bottom:0.75rem;border-bottom:1px solid var(--border-hairline);">
+                                <h3 class="h3-title">III. Tổng hợp điểm &amp; Quyết định</h3>
+                                <p class="text-xs text-muted">Nhập 4 hạng mục (đúng trần điểm) để tự động tính thang 100</p>
+                            </div>
+
+                            <div class="stack-sm">
+                                <div class="box-amber stack-xs">
+                                    <div class="flex-between text-xs">
+                                        <span class="font-bold">1. Thái độ &amp; Văn hóa</span>
+                                        <span class="font-semibold">Tối đa 30đ (Mốc ≥ 20đ)</span>
+                                    </div>
+                                    <input type="number" id="eval-score-attitude" min="0" max="30" step="0.5" placeholder="0 – 30" class="input input-white font-bold">
+                                </div>
+
+                                <div>
+                                    <div class="flex-between text-xs" style="margin-bottom:0.25rem;">
+                                        <span class="font-semibold">2. Chuyên môn &amp; Bài test</span>
+                                        <span class="text-muted">Tối đa 40đ</span>
+                                    </div>
+                                    <input type="number" id="eval-score-test" min="0" max="40" step="0.5" placeholder="0 – 40" class="input font-bold">
+                                    <div id="suggested-test-score-row" class="hidden no-print" style="margin-top:0.35rem;">
+                                        <button type="button" id="btn-apply-suggested-test" class="btn btn-subtle btn-sm"></button>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <div class="flex-between text-xs" style="margin-bottom:0.25rem;">
+                                        <span class="font-semibold">3. Phối hợp &amp; Xử lý tình huống</span>
+                                        <span class="text-muted">Tối đa 20đ</span>
+                                    </div>
+                                    <input type="number" id="eval-score-exp" min="0" max="20" step="0.5" placeholder="0 – 20" class="input font-bold">
+                                </div>
+
+                                <div>
+                                    <div class="flex-between text-xs" style="margin-bottom:0.25rem;">
+                                        <span class="font-semibold">4. Định hướng &amp; Cam kết</span>
+                                        <span class="text-muted">Tối đa 10đ</span>
+                                    </div>
+                                    <input type="number" id="eval-score-fit" min="0" max="10" step="0.5" placeholder="0 – 10" class="input font-bold">
+                                </div>
+
+                                <div id="score-validation-msg" class="box-rose text-xs hidden"></div>
+
+                                <div>
+                                    <div class="flex-between text-xs" style="margin-bottom:0.25rem;">
+                                        <span class="font-bold">Tổng điểm (thang 100)</span>
+                                        <span class="font-bold text-navy">Chuẩn ≥ 75đ</span>
+                                    </div>
+                                    <input type="number" id="eval-total-score" min="0" max="100" step="0.5" placeholder="0" class="input font-bold" style="background:var(--navy-soft);border-color:var(--navy-main);">
+                                    <div id="eval-threshold-badge" class="text-xs" style="margin-top:0.35rem;"></div>
+                                </div>
+                            </div>
+
+                            <div class="stack-xs" style="padding-top:0.75rem;border-top:1px solid var(--border-hairline);">
+                                <label class="box-amber text-xs" style="display:flex;align-items:flex-start;gap:0.5rem;cursor:pointer;">
+                                    <input type="checkbox" id="eval-rjp-done" style="margin-top:0.15rem;">
+                                    <span class="font-semibold">Đã trao đổi công việc thực tế của vị trí (RJP)</span>
+                                </label>
+
+                                <div class="subcard stack-xs">
+                                    <label for="eval-ref-summary" class="field-label">Kết quả thẩm định tham chiếu</label>
+                                    <input type="text" id="eval-ref-summary" placeholder="Ghi nhận trao đổi với quản lý cũ..." class="input input-white text-xs">
+                                </div>
+                            </div>
+
+                            <div class="stack-sm" style="padding-top:0.75rem;border-top:1px solid var(--border-hairline);">
+                                <div>
+                                    <label for="eval-stage" class="field-label">Giai đoạn / Kết quả quyết định</label>
+                                    <select id="eval-stage" class="select select-white font-semibold">
+                                        <option value="Đang đánh giá">Đang đánh giá</option>
+                                        <option value="Trúng tuyển">Trúng tuyển</option>
+                                        <option value="Cân nhắc thêm">Cân nhắc thêm</option>
+                                        <option value="Không đạt">Không đạt</option>
+                                        <option value="Từ chối nhận việc">Từ chối nhận việc</option>
+                                        <option value="Không đến phỏng vấn">Không đến phỏng vấn</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label for="eval-reason" class="field-label">Lý do &amp; Ghi chú tổng hợp</label>
+                                    <textarea id="eval-reason" rows="3" placeholder="Ghi rõ lý do đạt, không đạt hoặc lưu ý đào tạo hội nhập..." class="textarea print-hide-input"></textarea>
+                                    <div id="eval-reason-print" class="print-mirror"></div>
+                                </div>
+
+                                <div>
+                                    <label for="eval-reviewer" class="field-label">Người phỏng vấn / Hội đồng</label>
+                                    <input type="text" id="eval-reviewer" placeholder="Ví dụ: Sơn, Xuyến" class="input">
+                                </div>
+
+                                <button type="button" id="btn-save-eval-bottom" class="btn btn-primary btn-lg btn-full no-print">Lưu phiếu chấm điểm</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- MODAL 1: THÊM / SỬA VỊ TRÍ, CÂU HỎI & BÀI TEST                      -->
+    <!-- =================================================================== -->
+    <div id="custom-builder-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="builder-modal-title">
+        <div class="modal-box">
+            <div class="modal-header">
+                <div>
+                    <h3 id="builder-modal-title" class="h4-title">Thêm / Sửa Vị trí, Câu hỏi &amp; Bài test</h3>
+                    <p class="text-xs text-muted">Tự động lưu &amp; cập nhật ngay vào ngân hàng đề và phiếu chấm điểm</p>
+                </div>
+                <button type="button" data-close-modal="custom-builder-modal" class="btn btn-subtle btn-sm">Đóng</button>
+            </div>
+
+            <div class="modal-tabs" id="builder-tabs-bar">
+                <button type="button" id="builder-tab-ROLE" data-builder-mode="ROLE" class="modal-tab active">1. Vị trí / Bộ đề</button>
+                <button type="button" id="builder-tab-QUESTION" data-builder-mode="QUESTION" class="modal-tab">2. Câu hỏi phỏng vấn</button>
+                <button type="button" id="builder-tab-TEST" data-builder-mode="TEST" class="modal-tab">3. Bài test năng lực</button>
+            </div>
+
+            <div class="modal-body">
+                <!-- FORM ROLE -->
+                <form id="builder-form-ROLE" class="stack-sm">
+                    <input type="hidden" id="cust-role-edit-key" value="">
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="cust-role-label" class="field-label">Tên vị trí *</label>
+                            <input type="text" id="cust-role-label" required placeholder="Ví dụ: Kỹ thuật viên, Trợ lý Giám đốc..." class="input">
+                        </div>
+                        <div>
+                            <label for="cust-role-dept" class="field-label">Phòng ban / Bộ phận *</label>
+                            <input type="text" id="cust-role-dept" required placeholder="Ví dụ: Phòng Kỹ thuật, Ban Giám đốc..." class="input">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="cust-role-keywords" class="field-label">Từ khóa nhận diện khi nhập Excel (phân tách bằng dấu phẩy)</label>
+                            <input type="text" id="cust-role-keywords" placeholder="Ví dụ: kỹ thuật, bảo trì, trợ lý..." class="input">
+                        </div>
+                        <div>
+                            <label for="cust-role-passrule" class="field-label">Tiêu chuẩn đạt vòng 1-1</label>
+                            <input type="text" id="cust-role-passrule" placeholder="Ví dụ: Đạt tối thiểu 7/10 câu vòng 1-1" class="input">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="cust-role-summary" class="field-label">Mô tả vai trò cốt lõi</label>
+                        <input type="text" id="cust-role-summary" placeholder="Tóm tắt ngắn gọn nhiệm vụ trọng tâm..." class="input">
+                    </div>
+
+                    <div>
+                        <label for="cust-role-traits" class="field-label">Tiêu chí chân dung chuẩn (mỗi tiêu chí 1 dòng)</label>
+                        <textarea id="cust-role-traits" rows="4" placeholder="Nhập mỗi tiêu chí trên 1 dòng..." class="textarea"></textarea>
+                    </div>
+
+                    <div class="flex-row-wrap" style="justify-content:flex-end;">
+                        <button type="button" data-close-modal="custom-builder-modal" class="btn btn-white">Hủy</button>
+                        <button type="submit" id="btn-submit-role" class="btn btn-primary">Lưu vị trí</button>
+                    </div>
+                </form>
+
+                <!-- FORM QUESTION -->
+                <form id="builder-form-QUESTION" class="hidden stack-sm">
+                    <input type="hidden" id="cust-q-edit-id" value="">
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="cust-q-role" class="field-label">Áp dụng cho vị trí *</label>
+                            <select id="cust-q-role" required class="select"></select>
+                        </div>
+                        <div>
+                            <label for="cust-q-round" class="field-label">Vòng phỏng vấn *</label>
+                            <select id="cust-q-round" class="select">
+                                <option value="DIRECT">Vòng phỏng vấn trực tiếp 1-1</option>
+                                <option value="PHONE">Vòng sơ bộ (Điện thoại)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="cust-q-title" class="field-label">Tiêu đề năng lực / Chủ đề câu hỏi *</label>
+                        <input type="text" id="cust-q-title" required placeholder="Ví dụ: Xử lý sự cố kỹ thuật khẩn cấp" class="input">
+                    </div>
+
+                    <div>
+                        <label for="cust-q-text" class="field-label">Nội dung câu hỏi phỏng vấn *</label>
+                        <textarea id="cust-q-text" rows="2" required placeholder="Nhập nguyên văn câu hỏi đặt cho ứng viên..." class="textarea"></textarea>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="cust-q-pass" class="field-label" style="color:var(--emerald-text);">Tiêu chí ĐẠT *</label>
+                            <textarea id="cust-q-pass" rows="3" required placeholder="Mô tả câu trả lời đạt yêu cầu..." class="textarea" style="background:var(--emerald-bg);border-color:var(--emerald-border);"></textarea>
+                        </div>
+                        <div>
+                            <label for="cust-q-fail" class="field-label" style="color:var(--rose-text);">Tiêu chí KHÔNG ĐẠT *</label>
+                            <textarea id="cust-q-fail" rows="3" required placeholder="Dấu hiệu loại..." class="textarea" style="background:var(--rose-bg);border-color:var(--rose-border);"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="flex-row-wrap" style="justify-content:flex-end;">
+                        <button type="button" data-close-modal="custom-builder-modal" class="btn btn-white">Hủy</button>
+                        <button type="submit" id="btn-submit-question" class="btn btn-primary">Lưu câu hỏi</button>
+                    </div>
+                </form>
+
+                <!-- FORM TEST -->
+                <form id="builder-form-TEST" class="hidden stack-sm">
+                    <input type="hidden" id="cust-t-edit-id" value="">
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="cust-t-role" class="field-label">Áp dụng cho vị trí *</label>
+                            <select id="cust-t-role" required class="select"></select>
+                        </div>
+                        <div>
+                            <label for="cust-t-code" class="field-label">Mã đề kiểm tra</label>
+                            <input type="text" id="cust-t-code" placeholder="Ví dụ: Đề KT-01..." class="input">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="cust-t-title" class="field-label">Tên bài kiểm tra năng lực *</label>
+                        <input type="text" id="cust-t-title" required placeholder="Ví dụ: Bài kiểm tra thực hành xử lý tình huống" class="input">
+                    </div>
+
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="cust-t-duration" class="field-label">Thời gian làm bài</label>
+                            <input type="text" id="cust-t-duration" placeholder="Ví dụ: 30 phút, 45 phút..." class="input">
+                        </div>
+                        <div>
+                            <label for="cust-t-mode" class="field-label">Hình thức thực hiện</label>
+                            <input type="text" id="cust-t-mode" placeholder="Ví dụ: Thực hành trực tiếp" class="input">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="cust-t-data" class="field-label">Tình huống / Dữ liệu cung cấp (mỗi ý 1 dòng) *</label>
+                        <textarea id="cust-t-data" rows="3" required class="textarea"></textarea>
+                    </div>
+
+                    <div>
+                        <label for="cust-t-tasks" class="field-label">Yêu cầu thực hiện (mỗi yêu cầu 1 dòng) *</label>
+                        <textarea id="cust-t-tasks" rows="3" required class="textarea"></textarea>
+                    </div>
+
+                    <div>
+                        <label for="cust-t-eval" class="field-label">Tiêu chí chấm điểm &amp; Đánh giá (mỗi mức 1 dòng)</label>
+                        <textarea id="cust-t-eval" rows="2" class="textarea" style="background:var(--amber-bg);border-color:var(--amber-border);"></textarea>
+                    </div>
+
+                    <div class="flex-row-wrap" style="justify-content:flex-end;">
+                        <button type="button" data-close-modal="custom-builder-modal" class="btn btn-white">Hủy</button>
+                        <button type="submit" id="btn-submit-test" class="btn btn-primary">Lưu bài test</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODAL 2: CHỈNH SỬA HỒ SƠ ỨNG VIÊN                                   -->
+    <!-- =================================================================== -->
+    <div id="edit-candidate-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="edit-cand-modal-title">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3 id="edit-cand-modal-title" class="h4-title">Chỉnh sửa thông tin ứng viên</h3>
+                <button type="button" data-close-modal="edit-candidate-modal" class="btn btn-subtle btn-sm">Đóng</button>
+            </div>
+            <div class="modal-body">
+                <form id="edit-candidate-form" class="stack-sm">
+                    <input type="hidden" id="edit-cand-id">
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="edit-cand-name" class="field-label">Họ tên ứng viên *</label>
+                            <input type="text" id="edit-cand-name" required class="input">
+                        </div>
+                        <div>
+                            <label for="edit-cand-phone" class="field-label">Số điện thoại *</label>
+                            <input type="text" id="edit-cand-phone" required class="input">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="edit-cand-dob" class="field-label">Năm sinh / Ngày sinh</label>
+                            <input type="text" id="edit-cand-dob" class="input">
+                        </div>
+                        <div>
+                            <label for="edit-cand-address" class="field-label">Địa chỉ</label>
+                            <input type="text" id="edit-cand-address" class="input">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="edit-cand-position" class="field-label">Vị trí ứng tuyển *</label>
+                            <input type="text" id="edit-cand-position" list="position-suggestions" required class="input">
+                        </div>
+                        <div>
+                            <label for="edit-cand-rolekey" class="field-label">Bộ đề đánh giá ghép kèm</label>
+                            <select id="edit-cand-rolekey" class="select"></select>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm-grid-cols-3">
+                        <div>
+                            <label for="edit-cand-stage" class="field-label">Giai đoạn</label>
+                            <select id="edit-cand-stage" class="select">
+                                <option value="Đang đánh giá">Đang đánh giá</option>
+                                <option value="Trúng tuyển">Trúng tuyển</option>
+                                <option value="Cân nhắc thêm">Cân nhắc thêm</option>
+                                <option value="Không đạt">Không đạt</option>
+                                <option value="Từ chối nhận việc">Từ chối nhận việc</option>
+                                <option value="Không đến phỏng vấn">Không đến phỏng vấn</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="edit-cand-interviewer" class="field-label">Người phỏng vấn</label>
+                            <input type="text" id="edit-cand-interviewer" class="input">
+                        </div>
+                        <div>
+                            <label for="edit-cand-channel" class="field-label">Kênh tuyển dụng</label>
+                            <input type="text" id="edit-cand-channel" class="input">
+                        </div>
+                    </div>
+                    <div>
+                        <label for="edit-cand-note" class="field-label">Ghi chú hồ sơ</label>
+                        <input type="text" id="edit-cand-note" class="input">
+                    </div>
+                    <div class="flex-row-wrap" style="justify-content:flex-end;">
+                        <button type="button" data-close-modal="edit-candidate-modal" class="btn btn-white">Hủy</button>
+                        <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODAL 3: TỰ ĐỘNG SAO LƯU & KHÔI PHỤC 7 NGÀY                         -->
+    <!-- =================================================================== -->
+    <div id="restore-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="restore-modal-title">
+        <div class="modal-box">
+            <div class="modal-header">
+                <div>
+                    <h3 id="restore-modal-title" class="h4-title">Tự động sao lưu &amp; Khôi phục (7 ngày)</h3>
+                    <p class="text-xs text-muted">Tự động đồng bộ giữa các máy và lưu dự phòng trong vòng 7 ngày</p>
+                </div>
+                <button type="button" data-close-modal="restore-modal" class="btn btn-subtle btn-sm">Đóng</button>
+            </div>
+
+            <div class="modal-body stack-md">
+                <div class="box-amber stack-sm text-xs">
+                    <div>
+                        <label for="cloud-endpoint-input" class="field-label">Kho đồng bộ (mặc định dùng Python SQLite, hoặc dán link Firebase RTDB nếu cần):</label>
+                        <input type="url" id="cloud-endpoint-input" placeholder="Để trống = dùng Python SQLite • Hoặc nhập https://....firebaseio.com" class="input input-white text-xs">
+                    </div>
+                    <div class="flex-between">
+                        <span id="cloud-status-note" class="text-xxs font-semibold">Đang đồng bộ trực tiếp với Python SQLite &amp; lưu dự phòng 7 ngày.</span>
+                        <div class="flex-row-wrap">
+                            <button type="button" id="btn-sync-now" class="btn btn-white btn-sm">Đồng bộ ngay</button>
+                            <button type="button" id="btn-save-cloud-cfg" class="btn btn-primary btn-sm">Lưu link &amp; Tải lại</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="stack-xs">
+                    <div class="flex-between">
+                        <h4 class="h4-title">Các mốc sao lưu trong 7 ngày gần nhất</h4>
+                        <button type="button" id="btn-manual-snapshot" class="btn btn-subtle btn-sm">+ Tạo mốc sao lưu ngay</button>
+                    </div>
+                    <div id="restore-modal-list" class="stack-xs" style="max-height:19rem;overflow-y:auto;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODAL 4: CÀI ĐẶT KHÓA MÃ PIN                                        -->
+    <!-- =================================================================== -->
+    <div id="pin-setup-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="pin-setup-title">
+        <div class="modal-box modal-box-sm">
+            <div class="modal-header">
+                <h3 id="pin-setup-title" class="h4-title">Khóa hệ thống bằng mã PIN</h3>
+                <button type="button" data-close-modal="pin-setup-modal" class="btn btn-subtle btn-sm">Đóng</button>
+            </div>
+            <div class="modal-body stack-md">
+                <p class="text-xs text-muted">Đặt mã PIN (tối thiểu 4 ký tự) để yêu cầu nhập mã khi mở lại trang hoặc khi bấm Khóa ngay.</p>
+                <form id="pin-setup-form" class="stack-sm">
+                    <div>
+                        <label for="setup-pin-input" class="field-label">Mã PIN mới *</label>
+                        <input type="password" id="setup-pin-input" minlength="4" required placeholder="Nhập ít nhất 4 ký tự..." class="input">
+                    </div>
+                    <div>
+                        <label for="setup-pin-confirm" class="field-label">Nhập lại mã PIN *</label>
+                        <input type="password" id="setup-pin-confirm" minlength="4" required placeholder="Xác nhận mã PIN..." class="input">
+                    </div>
+                    <div class="flex-row-wrap" style="justify-content:space-between;">
+                        <button type="button" id="btn-remove-pin" class="btn btn-danger btn-sm hidden">Tắt khóa PIN</button>
+                        <div class="flex-row-wrap" style="margin-left:auto;">
+                            <button type="button" id="btn-lock-now" class="btn btn-subtle btn-sm hidden">Khóa ngay</button>
+                            <button type="submit" class="btn btn-primary btn-sm">Lưu &amp; Bật PIN</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODAL 5: XÁC NHẬN HÀNH ĐỘNG                                         -->
+    <!-- =================================================================== -->
+    <div id="confirm-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+        <div class="modal-box modal-box-sm">
+            <div class="modal-header">
+                <h3 id="confirm-modal-title" class="h4-title">Xác nhận thao tác</h3>
+                <button type="button" data-close-modal="confirm-modal" class="btn btn-subtle btn-sm">Đóng</button>
+            </div>
+            <div class="modal-body stack-md">
+                <p id="confirm-modal-msg" class="text-sm"></p>
+                <div class="flex-row-wrap" style="justify-content:flex-end;">
+                    <button type="button" id="confirm-modal-cancel" class="btn btn-white">Hủy</button>
+                    <button type="button" id="confirm-modal-ok" class="btn btn-danger-solid">Xác nhận</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

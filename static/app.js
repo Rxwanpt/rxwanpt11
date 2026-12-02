@@ -1,0 +1,2558 @@
+const ICONS = {
+  dashboard: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>`,
+  users: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  target: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>`,
+  fileText: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+  shield: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+  clock: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+  inbox: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`,
+  award: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>`,
+  wallet: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>`,
+  scale: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>`,
+  barChart: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="20" x2="12" y2="10"/><line x1="18" y1="20" x2="18" y2="4"/><line x1="6" y1="20" x2="6" y2="16"/></svg>`,
+  plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  search: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+  refresh: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`,
+  upload: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+  download: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+  printer: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>`,
+  book: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
+  external: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+};
+
+function icon(name) {
+  return ICONS[name] || "";
+}
+
+const state = {
+  tab: "dashboard",
+  month: new Date().toISOString().slice(0, 7),
+  kpiMonths: [],
+  employees: [],
+  kpiViewMode: "matrix",
+  kpiDeptFilter: "",
+  kpiGradeFilter: "",
+  contractStatusFilter: "",
+  candidateStatusFilter: "",
+  requestTypeFilter: "",
+  requestStatusFilter: "",
+  requestViewMode: "table",
+  rewardCatFilter: "",
+  reportTab: "annual_kpi",
+};
+
+const BRANCHES = [
+  "CN Mê Linh",
+  "CN Thanh Trì",
+  "CN Chương Mỹ",
+  "CN Nam Định",
+  "BP Hotline",
+  "Phòng HCNS",
+  "Ban Giám đốc",
+];
+
+const REQUEST_TYPES = [
+  "Đơn xin nghỉ phép",
+  "Đơn xin nghỉ ốm",
+  "Đơn xin nghỉ thai sản",
+  "Đơn xin nghỉ việc",
+  "Đơn xin đi muộn/về sớm",
+  "Đơn xin làm thêm giờ",
+  "Đơn xin công tác",
+  "Đơn giải trình chấm công",
+];
+
+const TAB_META = {
+  dashboard: ["Tổng quan", "Theo dõi nhân sự, hợp đồng, đơn từ và KPI theo kỳ"],
+  employees: ["Hồ sơ nhân sự", "Thông tin cá nhân, CCCD, chức danh, phòng ban & hồ sơ 360°"],
+  recruitment: ["Tuyển dụng", "Liên kết trực tiếp Hệ thống Tuyển dụng • Tiếp nhận ứng viên trúng tuyển"],
+  contracts: ["Hợp đồng lao động", "Quản lý thời hạn, nhắc hợp đồng sắp hết hạn & gia hạn"],
+  bhxh: ["Bảo hiểm xã hội", "Theo dõi tăng giảm, mức đóng & quá trình tham gia"],
+  attendance: ["Chấm công", "Ngày công, đi muộn, về sớm, nghỉ phép, OT & đồng bộ KPI"],
+  requests: ["Đơn từ nhân sự", "Tiếp nhận và phê duyệt 8 loại đơn từ nhân sự"],
+  kpi: ["Đánh giá KPI", "Chuyên môn 50 • MKT 30 • Nề nếp 20 • Xếp loại A/B/C/D"],
+  payroll: ["Tiền lương", "Tính lương theo công, phụ cấp, OT, thưởng KPI, phạt & BHXH"],
+  rewards: ["Khen thưởng – Kỷ luật", "Quản lý vi phạm, quyết định khen thưởng & mức xử lý"],
+  reports: ["Báo cáo tổng hợp", "Phân tích nhân sự, biến động, quỹ lương & xếp loại KPI"],
+};
+
+// ---------- Helpers ----------
+
+function esc(val) {
+  if (val === null || val === undefined) return "";
+  return String(val)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function fmtMoney(n) {
+  return new Intl.NumberFormat("vi-VN").format(Math.round(Number(n) || 0)) + " ₫";
+}
+
+function fmtMonthLabel(m) {
+  if (!m || !m.includes("-")) return m;
+  const [y, mo] = m.split("-");
+  return `Tháng ${Number(mo)}/${y}`;
+}
+
+function fmtScore(v) {
+  const num = Number(v || 0);
+  return Number.isInteger(num) ? String(num) : num.toFixed(1);
+}
+
+function renderEmptyState(iconName, title, desc, actionsHtml = "") {
+  return `
+    <div class="empty-state">
+      <div class="empty-icon">${icon(iconName)}</div>
+      <div class="empty-title">${esc(title)}</div>
+      <div class="empty-desc">${esc(desc)}</div>
+      ${actionsHtml ? `<div class="empty-actions">${actionsHtml}</div>` : ""}
+    </div>
+  `;
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, options);
+  if (!res.ok) {
+    let msg = `Lỗi (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data.detail) msg = data.detail;
+    } catch (_) {}
+    throw new Error(msg);
+  }
+  const ct = res.headers.get("content-type") || "";
+  if (ct.includes("application/json")) return res.json();
+  return res.text();
+}
+
+function toast(msg, type = "info") {
+  const box = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 3400);
+}
+
+function openModal(title, html, width = 720) {
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-body").innerHTML = html;
+  document.getElementById("modal-box").style.maxWidth = `${width}px`;
+  document.getElementById("modal-backdrop").classList.remove("hidden");
+}
+
+function closeModal() {
+  document.body.classList.remove("printing-modal");
+  document.getElementById("modal-backdrop").classList.add("hidden");
+}
+
+function statusBadge(st) {
+  const map = {
+    "Đang làm việc": "badge-green",
+    "Thử việc": "badge-blue",
+    "Tạm nghỉ": "badge-amber",
+    "Đã nghỉ việc": "badge-slate",
+    "Đang hiệu lực": "badge-green",
+    "Sắp hết hạn": "badge-amber",
+    "Đã hết hạn": "badge-red",
+    "Đã thanh lý": "badge-slate",
+    "Đang tham gia": "badge-green",
+    "Tăng mới": "badge-blue",
+    "Tạm hoãn thai sản": "badge-amber",
+    "Giảm hẳn": "badge-red",
+    "Chờ duyệt": "badge-amber",
+    "Đã duyệt": "badge-green",
+    "Từ chối": "badge-red",
+    "Mới nộp": "badge-slate",
+    "Hẹn phỏng vấn": "badge-blue",
+    "Đang đánh giá": "badge-blue",
+    "Cân nhắc thêm": "badge-amber",
+    "Đạt phỏng vấn": "badge-green",
+    "Trúng tuyển": "badge-green",
+    "Đã nhận việc": "badge-green",
+    "Không đạt": "badge-red",
+    "Không đến phỏng vấn": "badge-slate",
+    "Từ chối nhận việc": "badge-red",
+    "Nháp": "badge-slate",
+    "Đã chốt": "badge-blue",
+    "Đã chi trả": "badge-green",
+    "Khen thưởng": "badge-green",
+    "Kỷ luật": "badge-red",
+  };
+  return `<span class="badge ${map[st] || "badge-slate"}">${esc(st)}</span>`;
+}
+
+function gradeBadge(g, unranked = 0) {
+  if (unranked) return `<span class="badge badge-slate">Chưa XL (${esc(g)})</span>`;
+  return `<span class="grade-badge grade-${esc(g)}">${esc(g)}</span>`;
+}
+
+function requireEmployeeOrNotify() {
+  if (state.employees.length === 0) {
+    toast("Vui lòng thêm ít nhất 1 nhân viên hoặc Import CSV KPI trước.", "error");
+    return false;
+  }
+  return true;
+}
+
+async function refreshGlobalState() {
+  const [monthsData, emps, dash] = await Promise.all([
+    api("/api/kpi/months"),
+    api("/api/employees"),
+    api(`/api/dashboard?month=${encodeURIComponent(state.month)}`),
+  ]);
+  state.employees = emps;
+  state.kpiMonths = monthsData.months || [];
+
+  const baseMonths = Array.from({ length: 12 }, (_, idx) => `2026-${String(idx + 1).padStart(2, "0")}`);
+  const allMonths = Array.from(new Set([...baseMonths, ...state.kpiMonths, state.month])).sort();
+  const sel = document.getElementById("global-month");
+  sel.innerHTML = allMonths
+    .map((m) => `<option value="${esc(m)}" ${m === state.month ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`)
+    .join("");
+
+  const bReq = document.getElementById("badge-requests");
+  if (dash.stats.pending_requests > 0) {
+    bReq.textContent = dash.stats.pending_requests;
+    bReq.classList.remove("hidden");
+  } else {
+    bReq.classList.add("hidden");
+  }
+  const bCon = document.getElementById("badge-contracts");
+  if (dash.stats.expiring_contracts > 0) {
+    bCon.textContent = dash.stats.expiring_contracts;
+    bCon.classList.remove("hidden");
+  } else {
+    bCon.classList.add("hidden");
+  }
+  const bHire = document.getElementById("badge-hired-ready");
+  if (dash.stats.hired_ready_candidates > 0) {
+    bHire.textContent = dash.stats.hired_ready_candidates;
+    bHire.classList.remove("hidden");
+  } else {
+    bHire.classList.add("hidden");
+  }
+  return dash;
+}
+
+// ---------- SVG Area + Line Chart ----------
+
+function renderTrendSvg(trends) {
+  if (!trends.length) {
+    return renderEmptyState("barChart", "Chưa có dữ liệu KPI", "Nhập điểm KPI hoặc Import file CSV để theo dõi xu hướng qua các tháng.");
+  }
+  const w = 540;
+  const h = 210;
+  const padL = 34;
+  const padR = 18;
+  const padT = 22;
+  const padB = 30;
+  const innerW = w - padL - padR;
+  const innerH = h - padT - padB;
+  const maxVal = 100;
+  const minVal = 40;
+
+  const pts = trends.map((t, idx) => {
+    const x = trends.length === 1 ? padL + innerW / 2 : padL + (idx * innerW) / (trends.length - 1);
+    const val = Math.max(minVal, Math.min(maxVal, Number(t.avg_score || 0)));
+    const y = padT + innerH - ((val - minVal) / (maxVal - minVal)) * innerH;
+    return { x, y, label: fmtMonthLabel(t.month).replace("Tháng ", "T"), val: t.avg_score || 0 };
+  });
+
+  const polyline = pts.map((p) => `${p.x},${p.y}`).join(" ");
+  const areaPath = `M ${pts[0].x},${padT + innerH} L ${pts.map((p) => `${p.x},${p.y}`).join(" L ")} L ${pts[pts.length - 1].x},${padT + innerH} Z`;
+
+  const gridLines = [40, 60, 75, 85, 100]
+    .map((v) => {
+      const y = padT + innerH - ((v - minVal) / (maxVal - minVal)) * innerH;
+      return `
+        <line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#f3f4f6" stroke-width="1"/>
+        <text x="${padL - 8}" y="${y + 3.5}" text-anchor="end" font-size="10.5" fill="#9ca3af">${v}</text>
+      `;
+    })
+    .join("");
+
+  const nodes = pts
+    .map(
+      (p) => `
+      <circle cx="${p.x}" cy="${p.y}" r="4" fill="#4f46e5" stroke="#fff" stroke-width="2"/>
+      <text x="${p.x}" y="${p.y - 10}" text-anchor="middle" font-size="11" font-weight="600" fill="#111827">${p.val}</text>
+      <text x="${p.x}" y="${h - 8}" text-anchor="middle" font-size="11" fill="#6b7280">${esc(p.label)}</text>
+    `
+    )
+    .join("");
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block">
+      <defs>
+        <linearGradient id="kpiAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#4f46e5" stop-opacity="0.16"/>
+          <stop offset="100%" stop-color="#4f46e5" stop-opacity="0.0"/>
+        </linearGradient>
+      </defs>
+      ${gridLines}
+      <path d="${areaPath}" fill="url(#kpiAreaGrad)" />
+      <polyline fill="none" stroke="#4f46e5" stroke-width="2" stroke-linejoin="round" points="${polyline}" />
+      ${nodes}
+    </svg>
+  `;
+}
+
+// ---------- Navigation ----------
+
+function switchTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  const [title, sub] = TAB_META[tab] || ["Hệ thống HR", ""];
+  document.getElementById("page-title").textContent = title;
+  document.getElementById("page-subtitle").textContent = sub;
+  document.getElementById("sidebar").classList.remove("open");
+  renderCurrentTab();
+}
+
+async function renderCurrentTab() {
+  const area = document.getElementById("content-area");
+  area.innerHTML = `<div class="card"><div class="card-body" style="color:var(--text-muted)">Đang tải dữ liệu...</div></div>`;
+  try {
+    switch (state.tab) {
+      case "dashboard": return await renderDashboard();
+      case "employees": return await renderEmployees();
+      case "recruitment": return await renderRecruitment();
+      case "contracts": return await renderContracts();
+      case "bhxh": return await renderBhxh();
+      case "attendance": return await renderAttendance();
+      case "requests": return await renderRequests();
+      case "kpi": return await renderKpi();
+      case "payroll": return await renderPayroll();
+      case "rewards": return await renderRewards();
+      case "reports": return await renderReports();
+    }
+  } catch (err) {
+    area.innerHTML = `<div class="card"><div class="card-body" style="color:var(--danger)">Lỗi tải dữ liệu: ${esc(err.message)}</div></div>`;
+  }
+}
+
+// ---------- 1. DASHBOARD ----------
+
+async function renderDashboard() {
+  const dash = await refreshGlobalState();
+  const s = dash.stats;
+  const area = document.getElementById("content-area");
+  const isFresh = s.active_employees === 0 && s.left_employees === 0 && dash.monthly_trends.length === 0;
+
+  area.innerHTML = `
+    <div class="kpi-cards-grid">
+      <div class="stat-card">
+        <div class="stat-label">Nhân sự hoạt động <span class="stat-dot dot-indigo"></span></div>
+        <div class="stat-value">${s.active_employees}</div>
+        <div class="stat-meta">Đã nghỉ: ${s.left_employees} • Chờ nhận việc: ${s.hired_ready_candidates}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">KPI trung bình (${esc(fmtMonthLabel(state.month))}) <span class="stat-dot dot-green"></span></div>
+        <div class="stat-value">${s.avg_kpi || "—"} <span style="font-size:13px;font-weight:500;color:var(--text-muted)">${s.avg_kpi ? "/ 100" : ""}</span></div>
+        <div class="stat-meta">A: ${dash.grade_counts.A} • B: ${dash.grade_counts.B} • C/D: ${dash.grade_counts.C + dash.grade_counts.D}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Đơn từ chờ duyệt <span class="stat-dot dot-amber"></span></div>
+        <div class="stat-value">${s.pending_requests}</div>
+        <div class="stat-meta"><a href="#" onclick="switchTab('requests');return false;" class="link-btn" style="font-weight:500;color:var(--accent)">Mở danh sách đơn từ</a></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Hợp đồng cần xử lý <span class="stat-dot dot-red"></span></div>
+        <div class="stat-value">${s.expiring_contracts}</div>
+        <div class="stat-meta"><a href="#" onclick="switchTab('contracts');return false;" class="link-btn" style="font-weight:500;color:var(--accent)">Quỹ lương: ${fmtMoney(s.payroll_total)}</a></div>
+      </div>
+    </div>
+
+    ${
+      isFresh
+        ? `
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Bắt đầu thiết lập dữ liệu</h3>
+        </div>
+        <div class="card-body">
+          <div class="onboard-list">
+            <div class="onboard-item">
+              <div style="display:flex;align-items:center;gap:12px">
+                <span class="onboard-step">1</span>
+                <div>
+                  <div style="font-weight:600">Đồng bộ ứng viên từ Web Tuyển Dụng</div>
+                  <div style="font-size:12.5px;color:var(--text-muted)">Kéo trực tiếp danh sách ứng viên từ hệ thống Tuyển dụng (Firebase / API) để tiếp nhận người trúng tuyển thành nhân viên.</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px">
+                <a href="/tuyen-dung/" target="_blank" class="btn btn-sm">Mở Web Tuyển dụng</a>
+                <button class="btn btn-sm btn-primary" onclick="switchTab('recruitment');setTimeout(()=>syncRecruitmentCloud(),150)">Đồng bộ ngay</button>
+              </div>
+            </div>
+            <div class="onboard-item">
+              <div style="display:flex;align-items:center;gap:12px">
+                <span class="onboard-step">2</span>
+                <div>
+                  <div style="font-weight:600">Thêm hồ sơ nhân sự hoặc Import bảng KPI CSV</div>
+                  <div style="font-size:12.5px;color:var(--text-muted)">Nhập nhân viên thủ công hoặc tải file CSV KPI PKD Auto Đông Nam để tự động tạo danh sách nhân sự.</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-sm" onclick="switchTab('employees');setTimeout(()=>openEmployeeForm(),100)">Thêm nhân viên</button>
+                <button class="btn btn-sm btn-primary" onclick="switchTab('kpi');setTimeout(()=>openKpiImportModal(),100)">Import CSV KPI</button>
+              </div>
+            </div>
+            <div class="onboard-item">
+              <div style="display:flex;align-items:center;gap:12px">
+                <span class="onboard-step">3</span>
+                <div>
+                  <div style="font-weight:600">Quản lý Hợp đồng, BHXH, Chấm công, Đơn từ & Tiền lương</div>
+                  <div style="font-size:12.5px;color:var(--text-muted)">Hỗ trợ đủ 8 loại đơn từ, nhắc hợp đồng hết hạn và tự động tính bảng lương kèm in phiếu lương.</div>
+                </div>
+              </div>
+              <button class="btn btn-sm" onclick="switchTab('requests')">Mở Đơn từ</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      `
+        : `
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Xu hướng điểm KPI trung bình</h3></div>
+          <div class="card-body">${renderTrendSvg(dash.monthly_trends)}</div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Hiệu suất KPI theo Chi nhánh (${esc(fmtMonthLabel(dash.active_month))})</h3>
+          </div>
+          <div class="card-body">
+            ${
+              !dash.branch_averages || dash.branch_averages.length === 0
+                ? `<div class="stat-meta">Chưa có điểm KPI theo chi nhánh trong kỳ này.</div>`
+                : `<div style="display:flex;flex-direction:column;gap:12px">
+                    ${dash.branch_averages
+                      .map((b) => {
+                        const avg = Number(b.avg_score || 0);
+                        const color = avg >= 85 ? "#16a34a" : avg >= 75 ? "#4f46e5" : "#d97706";
+                        return `
+                          <div>
+                            <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px">
+                              <span style="font-weight:500">${esc(b.department)} <span style="color:var(--text-muted);font-weight:400">(${b.total_staff} NV)</span></span>
+                              <span style="font-weight:600;font-variant-numeric:tabular-nums">${avg} đ</span>
+                            </div>
+                            <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, avg)}%;background:${color}"></div></div>
+                          </div>
+                        `;
+                      })
+                      .join("")}
+                  </div>`
+            }
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Cần xử lý</h3></div>
+        <div class="card-body">
+          <div style="font-weight:600;font-size:12px;color:var(--text-muted);margin-bottom:8px">Hợp đồng sắp hết hạn / đã hết hạn</div>
+          ${
+            dash.expiring_contracts.length === 0
+              ? `<div class="stat-meta" style="margin-bottom:14px">Không có hợp đồng sắp hết hạn.</div>`
+              : `<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px">
+                  ${dash.expiring_contracts
+                    .map(
+                      (c) => `<div class="alert-row warn">
+                        <div><strong>${esc(c.full_name)}</strong> <span style="color:var(--text-secondary)">(${esc(c.department)}) • ${esc(c.contract_no)}</span></div>
+                        <div style="display:flex;align-items:center;gap:8px">${statusBadge(c.status)} <span style="color:var(--text-muted);font-size:12px">${esc(c.end_date)}</span></div>
+                      </div>`
+                    )
+                    .join("")}
+                </div>`
+          }
+
+          <div style="font-weight:600;font-size:12px;color:var(--text-muted);margin-bottom:8px">Đơn từ chờ phê duyệt</div>
+          ${
+            dash.pending_requests.length === 0
+              ? `<div class="stat-meta">Không có đơn từ nào đang chờ duyệt.</div>`
+              : `<div style="display:flex;flex-direction:column;gap:6px">
+                  ${dash.pending_requests
+                    .map(
+                      (r) => `<div class="alert-row">
+                        <div><strong>${esc(r.full_name)}</strong> <span style="color:var(--text-secondary)">— ${esc(r.request_type)} (${esc(r.start_date)})</span></div>
+                        <button class="btn btn-xs" onclick="switchTab('requests')">Xem</button>
+                      </div>`
+                    )
+                    .join("")}
+                </div>`
+          }
+        </div>
+      </div>
+
+      ${
+        dash.top_performers.length > 0
+          ? `<div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Bảng xếp hạng nhanh (${esc(fmtMonthLabel(dash.active_month))})</h3>
+                <button class="btn btn-xs btn-ghost" onclick="switchTab('kpi')">Mở bảng KPI chi tiết</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Nhân viên</th><th>Chi nhánh</th><th class="num">Chuyên môn</th><th class="num">MKT</th><th class="num">Nề nếp</th><th class="num">Tổng</th><th class="center">Loại</th></tr></thead>
+                  <tbody>
+                    ${dash.top_performers
+                      .map(
+                        (r) => `
+                        <tr>
+                          <td><strong>${esc(r.employee_name)}</strong></td>
+                          <td style="color:var(--text-secondary)">${esc(r.department)}</td>
+                          <td class="num">${fmtScore(r.business_score)}</td>
+                          <td class="num">${fmtScore(r.mkt_score)}</td>
+                          <td class="num">${fmtScore(r.discipline_score)}</td>
+                          <td class="num"><strong>${fmtScore(r.total_score)}</strong></td>
+                          <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
+                        </tr>
+                      `
+                      )
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>`
+          : ""
+      }
+      `
+    }
+  `;
+}
+
+// ---------- 2. EMPLOYEES ----------
+
+async function renderEmployees() {
+  const area = document.getElementById("content-area");
+  area.innerHTML = `
+    <div class="card">
+      <div class="card-body">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <div class="input-with-icon">
+              <span class="input-icon">${icon("search")}</span>
+              <input type="text" class="text-input" id="emp-search" placeholder="Tìm tên, mã NV, CCCD, SĐT..." style="width:240px" />
+            </div>
+            <select class="select-input" id="emp-dept">
+              <option value="">Tất cả chi nhánh / BP</option>
+              ${BRANCHES.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join("")}
+            </select>
+            <select class="select-input" id="emp-status">
+              <option value="">Tất cả trạng thái</option>
+              <option value="Đang làm việc">Đang làm việc</option>
+              <option value="Thử việc">Thử việc</option>
+              <option value="Tạm nghỉ">Tạm nghỉ</option>
+              <option value="Đã nghỉ việc">Đã nghỉ việc</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" onclick="openEmployeeForm()">
+            <span class="btn-icon">${icon("plus")}</span>
+            <span>Thêm nhân viên</span>
+          </button>
+        </div>
+        <div id="emp-table-wrap"></div>
+      </div>
+    </div>
+  `;
+
+  async function loadTable() {
+    const q = document.getElementById("emp-search").value.trim();
+    const d = document.getElementById("emp-dept").value;
+    const st = document.getElementById("emp-status").value;
+    const rows = await api(`/api/employees?search=${encodeURIComponent(q)}&department=${encodeURIComponent(d)}&status=${encodeURIComponent(st)}`);
+    const wrap = document.getElementById("emp-table-wrap");
+    if (rows.length === 0) {
+      wrap.innerHTML = renderEmptyState(
+        "users",
+        "Chưa có hồ sơ nhân sự",
+        "Thêm nhân viên mới, tiếp nhận ứng viên từ Web Tuyển Dụng hoặc Import file CSV KPI.",
+        `<button class="btn btn-primary" onclick="openEmployeeForm()">Thêm nhân viên đầu tiên</button>`
+      );
+      return;
+    }
+    wrap.innerHTML = `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mã NV</th><th>Họ và tên</th><th>Chi nhánh / BP</th>
+              <th>Chức danh</th><th>Điện thoại</th><th class="num">Lương CB</th><th>Trạng thái</th><th class="center">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (e) => `
+              <tr>
+                <td style="color:var(--text-muted);font-variant-numeric:tabular-nums">${esc(e.code)}</td>
+                <td><a href="#" onclick="openEmployeeProfile(${e.id});return false;" class="link-btn">${esc(e.full_name)}</a></td>
+                <td>${esc(e.department)}</td>
+                <td style="color:var(--text-secondary)">${esc(e.position)}</td>
+                <td style="font-variant-numeric:tabular-nums">${esc(e.phone || "—")}</td>
+                <td class="num">${fmtMoney(e.base_salary)}</td>
+                <td>${statusBadge(e.status)}</td>
+                <td class="center" style="white-space:nowrap">
+                  <button class="btn btn-xs" onclick="openEmployeeProfile(${e.id})">Chi tiết</button>
+                  <button class="btn btn-xs" onclick="openEmployeeForm(${e.id})">Sửa</button>
+                  <button class="btn btn-xs btn-danger" onclick="deleteEmployee(${e.id}, '${esc(e.full_name)}')">Xóa</button>
+                </td>
+              </tr>
+            `
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  ["emp-search", "emp-dept", "emp-status"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", loadTable);
+  });
+  await loadTable();
+}
+
+async function deleteEmployee(id, name) {
+  if (!confirm(`Xóa hồ sơ nhân viên "${name}"? Toàn bộ hợp đồng, chấm công, KPI liên quan cũng sẽ bị xóa.`)) return;
+  await api(`/api/employees/${id}`, { method: "DELETE" });
+  toast("Đã xóa nhân viên", "info");
+  await refreshGlobalState();
+  renderEmployees();
+}
+
+async function openEmployeeProfile(empId) {
+  const data = await api(`/api/employees/${empId}`);
+  const e = data.employee;
+  openModal(
+    `Hồ sơ 360° — ${e.full_name} (${e.code})`,
+    `
+      <div class="profile-kv">
+        <div><div class="k">Họ và tên / Giới tính</div><div class="v">${esc(e.full_name)} (${esc(e.gender)})</div></div>
+        <div><div class="k">Ngày sinh</div><div class="v">${esc(e.dob || "—")}</div></div>
+        <div><div class="k">Trạng thái</div><div class="v">${statusBadge(e.status)}</div></div>
+        <div><div class="k">Số CCCD</div><div class="v">${esc(e.cccd || "—")} ${e.cccd_date ? `(${esc(e.cccd_date)})` : ""}</div></div>
+        <div><div class="k">Chi nhánh / Bộ phận</div><div class="v">${esc(e.department)}</div></div>
+        <div><div class="k">Chức danh</div><div class="v">${esc(e.position)}</div></div>
+        <div><div class="k">Liên hệ</div><div class="v">${esc(e.phone || "—")} ${e.email ? `• ${esc(e.email)}` : ""}</div></div>
+        <div><div class="k">Lương CB + Phụ cấp</div><div class="v">${fmtMoney(e.base_salary)} + ${fmtMoney(e.allowance)}</div></div>
+        <div><div class="k">Tài khoản ngân hàng</div><div class="v">${esc(e.bank_name)} ${e.bank_account ? `— ${esc(e.bank_account)}` : ""}</div></div>
+      </div>
+
+      <h4 style="margin:14px 0 8px;font-size:13px;font-weight:600">Lịch sử đánh giá KPI (${data.kpis.length} tháng)</h4>
+      ${
+        data.kpis.length === 0
+          ? `<div class="stat-meta">Chưa có dữ liệu KPI.</div>`
+          : `<table>
+              <thead><tr><th>Tháng</th><th class="num">Chuyên môn (50)</th><th class="num">MKT (30)</th><th class="num">Nề nếp (20)</th><th class="num">Tổng</th><th class="center">Xếp loại</th></tr></thead>
+              <tbody>
+                ${data.kpis
+                  .map(
+                    (k) => `<tr>
+                    <td>${esc(fmtMonthLabel(k.month))}</td>
+                    <td class="num">${fmtScore(k.business_score)}</td>
+                    <td class="num">${fmtScore(k.mkt_score)}</td>
+                    <td class="num">${fmtScore(k.discipline_score)}</td>
+                    <td class="num"><strong>${fmtScore(k.total_score)}</strong></td>
+                    <td class="center">${gradeBadge(k.grade, k.unranked)}</td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>`
+      }
+
+      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">Hợp đồng & BHXH</h4>
+      <div style="font-size:12.5px;display:flex;flex-direction:column;gap:6px;color:var(--text-secondary)">
+        ${data.contracts.map((c) => `<div>HĐ <strong>${esc(c.contract_no)}</strong> (${esc(c.contract_type)}) • ${esc(c.start_date)} → ${esc(c.end_date || "Không thời hạn")} ${statusBadge(c.status)}</div>`).join("") || "<span style='color:var(--text-muted)'>Chưa có hợp đồng</span>"}
+        ${data.bhxh.map((b) => `<div>BHXH: <strong>${esc(b.bhxh_code)}</strong> • Mức đóng: ${fmtMoney(b.salary_base)} • ${statusBadge(b.status)}</div>`).join("")}
+      </div>
+
+      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">Đơn từ & Khen thưởng / Kỷ luật</h4>
+      <div style="font-size:12.5px;display:flex;flex-direction:column;gap:5px;color:var(--text-secondary)">
+        ${data.requests.map((r) => `<div>${esc(r.request_type)} (${esc(r.start_date)}) ${statusBadge(r.status)} — ${esc(r.reason)}</div>`).join("") || "<span style='color:var(--text-muted)'>Chưa có đơn từ</span>"}
+        ${data.rewards.map((rw) => `<div>${statusBadge(rw.category)} ${esc(rw.decision_no)} (${fmtMoney(rw.amount)}) — ${esc(rw.reason)}</div>`).join("")}
+      </div>
+    `,
+    820
+  );
+}
+
+async function openEmployeeForm(empId = null) {
+  let emp = {
+    full_name: "", gender: "Nam", dob: "", cccd: "", cccd_date: "", cccd_place: "Cục CSQLHC về TTXH",
+    phone: "", email: "", address: "", department: "CN Mê Linh", position: "Nhân viên Kinh doanh",
+    join_date: new Date().toISOString().slice(0, 10), status: "Đang làm việc",
+    base_salary: 9000000, allowance: 1800000, bank_account: "", bank_name: "MB Bank", notes: "",
+  };
+  if (empId) {
+    const res = await api(`/api/employees/${empId}`);
+    emp = res.employee;
+  }
+
+  openModal(empId ? `Cập nhật — ${emp.full_name}` : "Thêm mới nhân viên", `
+    <form id="emp-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Họ và tên *</label><input class="text-input" name="full_name" required value="${esc(emp.full_name)}"/></div>
+        <div class="form-field"><label>Giới tính</label>
+          <select class="select-input" name="gender">
+            <option ${emp.gender === "Nam" ? "selected" : ""}>Nam</option>
+            <option ${emp.gender === "Nữ" ? "selected" : ""}>Nữ</option>
+          </select>
+        </div>
+        <div class="form-field"><label>Số CCCD</label><input class="text-input" name="cccd" value="${esc(emp.cccd)}"/></div>
+        <div class="form-field"><label>Ngày sinh</label><input type="text" class="text-input" name="dob" placeholder="VD: 1996 hoặc 1996-05-12" value="${esc(emp.dob)}"/></div>
+        <div class="form-field"><label>Chi nhánh / Phòng ban *</label>
+          <select class="select-input" name="department">
+            ${BRANCHES.map((b) => `<option value="${esc(b)}" ${emp.department === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-field"><label>Chức danh *</label><input class="text-input" name="position" required value="${esc(emp.position)}"/></div>
+        <div class="form-field"><label>Số điện thoại</label><input class="text-input" name="phone" value="${esc(emp.phone)}"/></div>
+        <div class="form-field"><label>Email</label><input class="text-input" name="email" value="${esc(emp.email)}"/></div>
+        <div class="form-field"><label>Ngày vào làm</label><input type="date" class="text-input" name="join_date" value="${esc(emp.join_date)}"/></div>
+        <div class="form-field"><label>Trạng thái</label>
+          <select class="select-input" name="status">
+            ${["Đang làm việc", "Thử việc", "Tạm nghỉ", "Đã nghỉ việc"].map((s) => `<option ${emp.status === s ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-field"><label>Lương cơ bản (VNĐ)</label><input type="number" class="text-input" name="base_salary" value="${emp.base_salary}"/></div>
+        <div class="form-field"><label>Phụ cấp (VNĐ)</label><input type="number" class="text-input" name="allowance" value="${emp.allowance}"/></div>
+        <div class="form-field"><label>Số tài khoản</label><input class="text-input" name="bank_account" value="${esc(emp.bank_account)}"/></div>
+        <div class="form-field"><label>Ngân hàng</label><input class="text-input" name="bank_name" value="${esc(emp.bank_name)}"/></div>
+        <div class="form-field full"><label>Địa chỉ</label><input class="text-input" name="address" value="${esc(emp.address)}"/></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">${empId ? "Lưu thay đổi" : "Tạo hồ sơ"}</button>
+      </div>
+    </form>
+  `);
+
+  document.getElementById("emp-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.base_salary = Number(body.base_salary || 0);
+    body.allowance = Number(body.allowance || 0);
+    if (empId) {
+      await api(`/api/employees/${empId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      toast("Đã cập nhật hồ sơ nhân sự", "success");
+    } else {
+      await api("/api/employees", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      toast("Đã thêm nhân viên mới", "success");
+    }
+    closeModal();
+    await refreshGlobalState();
+    renderEmployees();
+  };
+}
+
+// ---------- 3. RECRUITMENT & BRIDGE ----------
+
+async function renderRecruitment() {
+  const [rows, syncInfo] = await Promise.all([
+    api(`/api/candidates?status=${encodeURIComponent(state.candidateStatusFilter)}`),
+    api("/api/recruitment/sync-info"),
+  ]);
+
+  document.getElementById("content-area").innerHTML = `
+    <div class="sync-banner">
+      <div>
+        <div style="font-weight:600;font-size:13.5px">Liên kết Hệ thống Tuyển dụng</div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px">
+          Nguồn: <code>${esc(syncInfo.firebase_workspace)}</code> • Lần đồng bộ gần nhất: <strong>${esc(syncInfo.last_sync || "Chưa đồng bộ")}</strong>
+        </div>
+      </div>
+      <div class="toolbar-group">
+        ${syncInfo.recruitment_mounted ? `<a href="${esc(syncInfo.recruitment_web_url)}" target="_blank" class="btn btn-sm"><span>Mở Web Tuyển dụng</span><span class="btn-icon">${icon("external")}</span></a>` : ""}
+        <button class="btn btn-sm" onclick="openImportRecruitmentJsonModal()">
+          <span class="btn-icon">${icon("upload")}</span>
+          <span>Import JSON</span>
+        </button>
+        <button class="btn btn-sm btn-primary" onclick="syncRecruitmentCloud()">
+          <span class="btn-icon">${icon("refresh")}</span>
+          <span>Đồng bộ từ Web Tuyển dụng</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="toolbar-group">
+          <h3 class="card-title">Danh sách Ứng viên (${rows.length})</h3>
+          <select class="select-input" id="cand-status-filter">
+            <option value="">Tất cả giai đoạn</option>
+            ${["Trúng tuyển", "Đang đánh giá", "Cân nhắc thêm", "Đã nhận việc", "Không đạt", "Từ chối nhận việc"].map((s) => `<option ${state.candidateStatusFilter === s ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
+        </div>
+        <button class="btn btn-sm" onclick="openCandidateForm()">
+          <span class="btn-icon">${icon("plus")}</span>
+          <span>Thêm ứng viên</span>
+        </button>
+      </div>
+      ${
+        rows.length === 0
+          ? renderEmptyState(
+              "target",
+              "Chưa có ứng viên nào",
+              "Bấm \"Đồng bộ từ Web Tuyển dụng\" để kéo ứng viên từ hệ thống Tuyển dụng, hoặc mở Web Tuyển dụng để nhập & chấm điểm ứng viên.",
+              `<button class="btn btn-primary" onclick="syncRecruitmentCloud()">Đồng bộ từ Web Tuyển dụng</button>
+               ${syncInfo.recruitment_mounted ? `<a href="${esc(syncInfo.recruitment_web_url)}" target="_blank" class="btn">Mở Web Tuyển dụng</a>` : ""}`
+            )
+          : `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ứng viên</th><th>Vị trí / Nguồn</th><th>Người PV</th>
+                    <th>Điểm ĐG</th><th>Giai đoạn / Trạng thái</th><th class="center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows
+                    .map(
+                      (c) => `
+                    <tr>
+                      <td>
+                        <strong>${esc(c.full_name)}</strong>
+                        <div style="font-size:12px;color:var(--text-muted)">${esc(c.phone || "—")}${c.dob ? ` • ${esc(c.dob)}` : ""}${c.address ? ` • ${esc(c.address)}` : ""}</div>
+                      </td>
+                      <td>
+                        <div>${esc(c.position)}</div>
+                        <div style="font-size:12px;color:var(--text-muted)">${esc(c.source || "—")}${c.source_system === "he-thong-tuyen-dung" ? " • Web TD" : ""}</div>
+                      </td>
+                      <td>${esc(c.interviewer || "—")}</td>
+                      <td>${c.score_summary ? `<strong>${esc(c.score_summary)}</strong>` : (c.rating ? `${c.rating}/5` : "—")}</td>
+                      <td>${statusBadge(c.status)}</td>
+                      <td class="center" style="white-space:nowrap">
+                        ${
+                          (c.status === "Trúng tuyển" || c.status === "Đạt phỏng vấn") && !c.converted_employee_id
+                            ? `<button class="btn btn-xs btn-success" onclick='openHireCandidateModal(${JSON.stringify(c)})'>Tiếp nhận → NV</button>`
+                            : (c.converted_employee_id ? `<button class="btn btn-xs" onclick="openEmployeeProfile(${c.converted_employee_id})">Xem NV</button>` : "")
+                        }
+                        <button class="btn btn-xs" onclick="openCandidateForm(${c.id})">Sửa</button>
+                        <button class="btn btn-xs btn-danger" onclick="deleteCandidate(${c.id})">Xóa</button>
+                      </td>
+                    </tr>
+                  `
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+    </div>
+  `;
+
+  document.getElementById("cand-status-filter").onchange = (ev) => {
+    state.candidateStatusFilter = ev.target.value;
+    renderRecruitment();
+  };
+}
+
+async function syncRecruitmentCloud() {
+  try {
+    const res = await api("/api/recruitment/sync-firebase", { method: "POST" });
+    toast(`Đã đồng bộ ${res.created} mới, ${res.updated} cập nhật từ Web Tuyển dụng`, "success");
+    await refreshGlobalState();
+    renderRecruitment();
+  } catch (serverErr) {
+    // Fallback: fetch Firebase directly from browser and push to local bridge endpoint
+    try {
+      const info = await api("/api/recruitment/sync-info");
+      const fbRes = await fetch(info.firebase_latest_url);
+      if (!fbRes.ok) throw new Error(`HTTP ${fbRes.status}`);
+      const fbJson = await fbRes.json();
+      const items = (fbJson && Array.isArray(fbJson.data)) ? fbJson.data : [];
+      const res = await api("/api/recruitment/bridge-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ candidates: items, source: "he-thong-tuyen-dung" }),
+      });
+      toast(`Đã đồng bộ ${res.created} mới, ${res.updated} cập nhật từ Cloud`, "success");
+      await refreshGlobalState();
+      renderRecruitment();
+    } catch (browserErr) {
+      toast(`Không thể đồng bộ Cloud: ${serverErr.message}`, "error");
+    }
+  }
+}
+
+function openImportRecruitmentJsonModal() {
+  openModal("Import JSON sao lưu từ Web Tuyển dụng", `
+    <form id="imp-rec-json-form">
+      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
+        Chọn file JSON đã sao lưu/tải về từ mục <strong>Khôi phục</strong> trên Web Tuyển dụng.
+      </p>
+      <div class="form-field">
+        <label>Chọn file JSON *</label>
+        <input type="file" name="file" accept=".json" required class="text-input" style="height:auto;padding:7px"/>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Import ứng viên</button>
+      </div>
+    </form>
+  `, 480);
+  document.getElementById("imp-rec-json-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const res = await api("/api/recruitment/import-json", { method: "POST", body: new FormData(ev.target) });
+    toast(`Đã nhập ${res.created} mới, ${res.updated} cập nhật`, "success");
+    closeModal();
+    await refreshGlobalState();
+    renderRecruitment();
+  };
+}
+
+function openHireCandidateModal(c) {
+  const today = new Date().toISOString().slice(0, 10);
+  openModal(`Tiếp nhận nhân viên — ${c.full_name}`, `
+    <form id="hire-cand-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Chi nhánh / Phòng ban *</label>
+          <select class="select-input" name="department">${BRANCHES.map((b) => `<option ${c.department === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Chức danh *</label><input class="text-input" name="position" value="${esc(c.position)}" required/></div>
+        <div class="form-field"><label>Loại hợp đồng</label>
+          <select class="select-input" name="contract_type"><option>Thử việc</option><option>XĐTH 1 năm</option><option>XĐTH 3 năm</option></select>
+        </div>
+        <div class="form-field"><label>Ngày vào làm</label><input type="date" class="text-input" name="join_date" value="${today}"/></div>
+        <div class="form-field"><label>Lương cơ bản (VNĐ)</label><input type="number" class="text-input" name="base_salary" value="${c.expected_salary || 9000000}"/></div>
+        <div class="form-field"><label>Phụ cấp (VNĐ)</label><input type="number" class="text-input" name="allowance" value="1500000"/></div>
+        <div class="form-field full"><label>Số CCCD (nếu có)</label><input class="text-input" name="cccd" placeholder="Nhập số CCCD nếu đã thu hồ sơ"/></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Xác nhận tiếp nhận & Tạo HĐ</button>
+      </div>
+    </form>
+  `, 560);
+  document.getElementById("hire-cand-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.base_salary = Number(body.base_salary || 0);
+    body.allowance = Number(body.allowance || 0);
+    const res = await api(`/api/candidates/${c.id}/hire`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    toast(`Đã tạo nhân viên ${res.code} kèm hợp đồng ${body.contract_type}`, "success");
+    closeModal();
+    await refreshGlobalState();
+    renderRecruitment();
+  };
+}
+
+async function deleteCandidate(id) {
+  if (!confirm("Xóa hồ sơ ứng viên này?")) return;
+  await api(`/api/candidates/${id}`, { method: "DELETE" });
+  toast("Đã xóa ứng viên", "info");
+  await refreshGlobalState();
+  renderRecruitment();
+}
+
+async function openCandidateForm(candId = null) {
+  let c = {
+    full_name: "", dob: "", address: "", phone: "", email: "", position: "Nhân viên Kinh doanh",
+    department: "CN Mê Linh", source: "TopCV", interview_date: "", interviewer: "Phòng HCNS",
+    status: "Đang đánh giá", rating: 3, expected_salary: 9000000, notes: "",
+  };
+  if (candId) {
+    const all = await api("/api/candidates");
+    c = all.find((x) => x.id === candId) || c;
+  }
+  openModal(candId ? "Cập nhật ứng viên" : "Thêm ứng viên mới", `
+    <form id="cand-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Họ và tên *</label><input class="text-input" name="full_name" required value="${esc(c.full_name)}"/></div>
+        <div class="form-field"><label>Số điện thoại</label><input class="text-input" name="phone" value="${esc(c.phone)}"/></div>
+        <div class="form-field"><label>Năm sinh / Ngày sinh</label><input class="text-input" name="dob" value="${esc(c.dob || "")}"/></div>
+        <div class="form-field"><label>Email</label><input class="text-input" name="email" value="${esc(c.email)}"/></div>
+        <div class="form-field"><label>Vị trí ứng tuyển</label><input class="text-input" name="position" value="${esc(c.position)}"/></div>
+        <div class="form-field"><label>Chi nhánh tuyển dụng</label>
+          <select class="select-input" name="department">${BRANCHES.map((b) => `<option ${c.department === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Kênh / Nguồn</label><input class="text-input" name="source" value="${esc(c.source)}"/></div>
+        <div class="form-field"><label>Người phỏng vấn</label><input class="text-input" name="interviewer" value="${esc(c.interviewer)}"/></div>
+        <div class="form-field"><label>Giai đoạn / Trạng thái</label>
+          <select class="select-input" name="status">${["Đang đánh giá", "Cân nhắc thêm", "Trúng tuyển", "Đã nhận việc", "Không đạt", "Từ chối nhận việc"].map((s) => `<option ${c.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Lương kỳ vọng</label><input type="number" class="text-input" name="expected_salary" value="${c.expected_salary}"/></div>
+        <div class="form-field full"><label>Địa chỉ</label><input class="text-input" name="address" value="${esc(c.address || "")}"/></div>
+        <div class="form-field full"><label>Ghi chú phỏng vấn</label><textarea class="textarea-input" name="notes">${esc(c.notes)}</textarea></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu ứng viên</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("cand-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.expected_salary = Number(body.expected_salary || 0);
+    if (candId) {
+      await api(`/api/candidates/${candId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    } else {
+      await api("/api/candidates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    }
+    toast("Đã lưu thông tin ứng viên", "success");
+    closeModal();
+    await refreshGlobalState();
+    renderRecruitment();
+  };
+}
+
+// ---------- 4. CONTRACTS ----------
+
+async function renderContracts() {
+  const rows = await api(`/api/contracts?status=${encodeURIComponent(state.contractStatusFilter)}`);
+  const warnRows = rows.filter((c) => c.status === "Sắp hết hạn" || c.status === "Đã hết hạn");
+  document.getElementById("content-area").innerHTML = `
+    ${
+      warnRows.length > 0
+        ? `<div class="banner-warn">
+            <div><strong>Cảnh báo:</strong> Có <strong>${warnRows.length}</strong> hợp đồng sắp hết hạn hoặc đã quá hạn (${warnRows.map((w) => esc(w.full_name)).join(", ")}).</div>
+          </div>`
+        : ""
+    }
+    <div class="card">
+      <div class="card-header">
+        <div class="toolbar-group">
+          <h3 class="card-title">Hợp đồng lao động</h3>
+          <select class="select-input" id="contract-status-filter">
+            <option value="">Tất cả trạng thái</option>
+            ${["Đang hiệu lực", "Sắp hết hạn", "Đã hết hạn", "Đã thanh lý"].map((s) => `<option ${state.contractStatusFilter === s ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
+        </div>
+        <button class="btn btn-primary" onclick="openContractForm()">
+          <span class="btn-icon">${icon("plus")}</span>
+          <span>Ký hợp đồng mới</span>
+        </button>
+      </div>
+      ${
+        rows.length === 0
+          ? renderEmptyState("fileText", "Chưa có hợp đồng lao động", "Tạo hợp đồng lao động cho nhân viên để hệ thống tự động theo dõi thời hạn và nhắc gia hạn.", `<button class="btn btn-primary" onclick="openContractForm()">Ký hợp đồng mới</button>`)
+          : `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Số HĐ</th><th>Nhân viên</th><th>Loại hợp đồng</th>
+                    <th>Hiệu lực</th><th>Ngày hết hạn</th><th class="num">Lương HĐ</th>
+                    <th>Trạng thái</th><th class="center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows
+                    .map(
+                      (c) => `
+                    <tr>
+                      <td><strong>${esc(c.contract_no)}</strong></td>
+                      <td><strong>${esc(c.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(c.department)}</div></td>
+                      <td>${esc(c.contract_type)}</td>
+                      <td>${esc(c.start_date)}</td>
+                      <td>${c.end_date ? `${esc(c.end_date)} ${c.days_left !== null && c.status !== "Đã thanh lý" ? `<span style="font-size:11.5px;color:${c.days_left <= 30 ? "var(--danger)" : "var(--text-muted)"}">(${c.days_left >= 0 ? `còn ${c.days_left} ngày` : `quá ${Math.abs(c.days_left)} ngày`})</span>` : ""}` : "Không thời hạn"}</td>
+                      <td class="num">${fmtMoney(c.salary)}</td>
+                      <td>${statusBadge(c.status)}</td>
+                      <td class="center" style="white-space:nowrap">
+                        ${c.status === "Sắp hết hạn" || c.status === "Đã hết hạn" ? `<button class="btn btn-xs btn-primary" onclick="openRenewContractModal(${c.id}, '${esc(c.full_name)}', ${c.salary})">Gia hạn</button>` : ""}
+                        <button class="btn btn-xs btn-danger" onclick="deleteContract(${c.id})">Xóa</button>
+                      </td>
+                    </tr>
+                  `
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+    </div>
+  `;
+  document.getElementById("contract-status-filter").onchange = (ev) => {
+    state.contractStatusFilter = ev.target.value;
+    renderContracts();
+  };
+}
+
+async function deleteContract(id) {
+  if (!confirm("Xóa hợp đồng lao động này?")) return;
+  await api(`/api/contracts/${id}`, { method: "DELETE" });
+  toast("Đã xóa hợp đồng", "info");
+  await refreshGlobalState();
+  renderContracts();
+}
+
+function openContractForm() {
+  if (!requireEmployeeOrNotify()) return;
+  openModal("Ký Hợp đồng lao động mới", `
+    <form id="contract-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Nhân viên *</label>
+          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}">${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Loại hợp đồng *</label>
+          <select class="select-input" name="contract_type">
+            <option>Thử việc</option><option selected>XĐTH 1 năm</option><option>XĐTH 3 năm</option><option>Không xác định thời hạn</option>
+          </select>
+        </div>
+        <div class="form-field"><label>Ngày ký</label><input type="date" class="text-input" name="signed_date" value="${new Date().toISOString().slice(0, 10)}"/></div>
+        <div class="form-field"><label>Ngày hiệu lực</label><input type="date" class="text-input" name="start_date" value="${new Date().toISOString().slice(0, 10)}"/></div>
+        <div class="form-field"><label>Ngày hết hạn (bỏ trống nếu KTH)</label><input type="date" class="text-input" name="end_date"/></div>
+        <div class="form-field"><label>Mức lương hợp đồng (VNĐ)</label><input type="number" class="text-input" name="salary" value="9000000"/></div>
+        <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes"/></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu hợp đồng</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("contract-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.employee_id = Number(body.employee_id);
+    body.salary = Number(body.salary);
+    await api("/api/contracts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast("Đã ký hợp đồng mới", "success");
+    closeModal();
+    await refreshGlobalState();
+    renderContracts();
+  };
+}
+
+function openRenewContractModal(id, name, salary) {
+  const start = new Date().toISOString().slice(0, 10);
+  const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
+  openModal(`Gia hạn hợp đồng — ${name}`, `
+    <form id="renew-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Loại hợp đồng mới</label>
+          <select class="select-input" name="contract_type"><option>XĐTH 1 năm</option><option>XĐTH 3 năm</option><option>Không xác định thời hạn</option></select>
+        </div>
+        <div class="form-field"><label>Mức lương mới (VNĐ)</label><input type="number" class="text-input" name="salary" value="${salary}"/></div>
+        <div class="form-field"><label>Ngày bắt đầu</label><input type="date" class="text-input" name="start_date" value="${start}"/></div>
+        <div class="form-field"><label>Ngày hết hạn mới</label><input type="date" class="text-input" name="end_date" value="${nextYear}"/></div>
+        <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes" value="Gia hạn hợp đồng theo định kỳ"/></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Xác nhận gia hạn</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("renew-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.salary = Number(body.salary);
+    await api(`/api/contracts/${id}/renew`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast("Đã gia hạn hợp đồng thành công", "success");
+    closeModal();
+    await refreshGlobalState();
+    renderContracts();
+  };
+}
+
+// ---------- 5. BHXH ----------
+
+async function renderBhxh() {
+  const rows = await api("/api/bhxh");
+  const activeRows = rows.filter((r) => r.status === "Đang tham gia" || r.status === "Tăng mới");
+  const sumCo = activeRows.reduce((a, r) => a + r.company_amount, 0);
+  const sumEmp = activeRows.reduce((a, r) => a + r.employee_amount, 0);
+
+  document.getElementById("content-area").innerHTML = `
+    <div class="kpi-cards-grid">
+      <div class="stat-card"><div class="stat-label">Đang tham gia BHXH <span class="stat-dot dot-green"></span></div><div class="stat-value">${activeRows.length}</div><div class="stat-meta">Tổng hồ sơ: ${rows.length}</div></div>
+      <div class="stat-card"><div class="stat-label">Doanh nghiệp đóng (21.5%)</div><div class="stat-value" style="font-size:20px">${fmtMoney(sumCo)}</div></div>
+      <div class="stat-card"><div class="stat-label">Người lao động đóng (10.5%)</div><div class="stat-value" style="font-size:20px">${fmtMoney(sumEmp)}</div></div>
+      <div class="stat-card"><div class="stat-label">Tổng quỹ BHXH phải nộp <span class="stat-dot dot-indigo"></span></div><div class="stat-value" style="font-size:20px">${fmtMoney(sumCo + sumEmp)}</div></div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Danh sách Tham gia & Biến động BHXH</h3>
+        <button class="btn btn-primary" onclick="openBhxhCreate()">
+          <span class="btn-icon">${icon("plus")}</span>
+          <span>Thêm hồ sơ BHXH</span>
+        </button>
+      </div>
+      ${
+        rows.length === 0
+          ? renderEmptyState("shield", "Chưa có hồ sơ BHXH", "Thêm mã sổ BHXH và mức đóng cho nhân viên để tự động tính khấu trừ vào tiền lương.", `<button class="btn btn-primary" onclick="openBhxhCreate()">Thêm hồ sơ BHXH</button>`)
+          : `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mã BHXH</th><th>Nhân viên</th><th>Tháng TG</th>
+                    <th class="num">Mức đóng</th><th class="num">DN (21.5%)</th><th class="num">NLĐ (10.5%)</th>
+                    <th>Biến động</th><th>Trạng thái</th><th class="center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows
+                    .map(
+                      (r) => `
+                    <tr>
+                      <td><strong>${esc(r.bhxh_code)}</strong></td>
+                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td>${esc(r.join_month)}</td>
+                      <td class="num">${fmtMoney(r.salary_base)}</td>
+                      <td class="num">${fmtMoney(r.company_amount)}</td>
+                      <td class="num">${fmtMoney(r.employee_amount)}</td>
+                      <td>${esc(r.change_type)} (${esc(r.change_month)})</td>
+                      <td>${statusBadge(r.status)}</td>
+                      <td class="center" style="white-space:nowrap">
+                        <button class="btn btn-xs" onclick="openBhxhEdit(${r.id}, ${r.employee_id}, '${esc(r.bhxh_code)}', '${esc(r.join_month)}', ${r.salary_base}, '${esc(r.status)}', '${esc(r.change_type)}', '${esc(r.change_month)}', '${esc(r.notes)}')">Sửa</button>
+                        <button class="btn btn-xs btn-danger" onclick="deleteBhxh(${r.id})">Xóa</button>
+                      </td>
+                    </tr>
+                  `
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+    </div>
+  `;
+}
+
+async function deleteBhxh(id) {
+  if (!confirm("Xóa hồ sơ BHXH này?")) return;
+  await api(`/api/bhxh/${id}`, { method: "DELETE" });
+  toast("Đã xóa hồ sơ BHXH", "info");
+  renderBhxh();
+}
+
+function openBhxhCreate() {
+  if (!requireEmployeeOrNotify()) return;
+  openModal("Thêm hồ sơ BHXH", `
+    <form id="bhxh-create-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Nhân viên *</label>
+          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}">${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Mã số BHXH *</label><input class="text-input" name="bhxh_code" required placeholder="VD: 0120123456"/></div>
+        <div class="form-field"><label>Tháng tham gia</label><input class="text-input" name="join_month" value="${esc(state.month)}"/></div>
+        <div class="form-field"><label>Mức lương đóng BHXH (VNĐ)</label><input type="number" class="text-input" name="salary_base" value="5500000"/></div>
+        <div class="form-field"><label>Trạng thái</label>
+          <select class="select-input" name="status"><option>Đang tham gia</option><option>Tăng mới</option><option>Tạm hoãn thai sản</option><option>Giảm hẳn</option></select>
+        </div>
+        <div class="form-field"><label>Biến động</label>
+          <select class="select-input" name="change_type"><option>Tăng mới</option><option>Ổn định</option><option>Điều chỉnh mức đóng</option><option>Nghỉ thai sản</option><option>Giảm nghỉ việc</option></select>
+        </div>
+        <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes"/></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu hồ sơ BHXH</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("bhxh-create-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.employee_id = Number(body.employee_id);
+    body.salary_base = Number(body.salary_base);
+    body.change_month = body.join_month;
+    await api("/api/bhxh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast("Đã thêm hồ sơ BHXH", "success");
+    closeModal();
+    renderBhxh();
+  };
+}
+
+function openBhxhEdit(id, empId, code, joinM, salBase, st, cType, cMonth, notes) {
+  openModal("Cập nhật BHXH & Biến động", `
+    <form id="bhxh-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Mã số BHXH</label><input class="text-input" name="bhxh_code" value="${esc(code)}"/></div>
+        <div class="form-field"><label>Tháng tham gia</label><input class="text-input" name="join_month" value="${esc(joinM)}"/></div>
+        <div class="form-field"><label>Mức lương đóng BHXH</label><input type="number" class="text-input" name="salary_base" value="${salBase}"/></div>
+        <div class="form-field"><label>Trạng thái</label>
+          <select class="select-input" name="status">${["Đang tham gia", "Tăng mới", "Tạm hoãn thai sản", "Giảm hẳn"].map((s) => `<option ${st === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Loại biến động</label>
+          <select class="select-input" name="change_type">${["Ổn định", "Tăng mới", "Điều chỉnh mức đóng", "Nghỉ thai sản", "Giảm nghỉ việc"].map((s) => `<option ${cType === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Tháng biến động</label><input class="text-input" name="change_month" value="${esc(cMonth || state.month)}"/></div>
+        <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes" value="${esc(notes)}"/></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("bhxh-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.employee_id = empId;
+    body.salary_base = Number(body.salary_base);
+    await api(`/api/bhxh/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast("Đã cập nhật thông tin BHXH", "success");
+    closeModal();
+    renderBhxh();
+  };
+}
+
+// ---------- 6. ATTENDANCE ----------
+
+async function renderAttendance() {
+  const rows = await api(`/api/attendance?month=${encodeURIComponent(state.month)}`);
+  document.getElementById("content-area").innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Chấm công — ${esc(fmtMonthLabel(state.month))}</h3>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Đi muộn &gt;5p: 2 lần đầu nhắc nhở, từ lần 3 trừ 2đ/lần • Nghỉ vượt QĐ: trừ 2đ/ngày, quá 3 ngày trừ 1 hạng</div>
+        </div>
+        <div class="toolbar-group">
+          <button class="btn btn-sm btn-primary" onclick="initAttendanceMonth()">Khởi tạo công tháng</button>
+          <button class="btn btn-sm" onclick="syncAttendanceToKpi()">
+            <span class="btn-icon">${icon("refresh")}</span>
+            <span>Đồng bộ sang KPI</span>
+          </button>
+        </div>
+      </div>
+      ${
+        rows.length === 0
+          ? renderEmptyState("clock", `Chưa có bảng chấm công ${fmtMonthLabel(state.month)}`, "Nhấn \"Khởi tạo công tháng\" để tạo bảng chấm công cho các nhân viên đang làm việc.", `<button class="btn btn-primary" onclick="initAttendanceMonth()">Khởi tạo công tháng</button>`)
+          : `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nhân viên</th><th>Chi nhánh</th>
+                    <th class="num">Công chuẩn</th><th class="num">Thực tế</th>
+                    <th class="center">Đi muộn</th><th class="center">Nghỉ phép</th>
+                    <th class="center">Nghỉ vượt QĐ</th><th class="num">Giờ OT</th>
+                    <th class="center">Điểm đi muộn</th><th class="center">Điểm nghỉ</th>
+                    <th class="center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows
+                    .map(
+                      (r) => `
+                    <tr>
+                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.emp_code)}</div></td>
+                      <td>${esc(r.department)}</td>
+                      <td class="num">${r.standard_days}</td>
+                      <td class="num"><strong>${r.actual_days}</strong></td>
+                      <td class="center">${r.late_count > 2 ? `<span class="badge badge-red">${r.late_count} lần</span>` : r.late_count}</td>
+                      <td class="center">${r.paid_leave_days}</td>
+                      <td class="center">${r.unpaid_leave_days > 0 ? `<span class="badge badge-amber">${r.unpaid_leave_days} ngày</span>` : "0"}</td>
+                      <td class="num">${r.ot_hours}</td>
+                      <td class="center"><strong>${r.kpi_late_score}</strong>/10</td>
+                      <td class="center"><strong>${r.kpi_absence_score}</strong>/5</td>
+                      <td class="center"><button class="btn btn-xs" onclick='openAttendanceEdit(${JSON.stringify(r)})'>Sửa</button></td>
+                    </tr>
+                  `
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+    </div>
+  `;
+}
+
+async function initAttendanceMonth() {
+  if (!requireEmployeeOrNotify()) return;
+  const res = await api(`/api/attendance/init-month?month=${encodeURIComponent(state.month)}`, { method: "POST" });
+  toast(`Đã khởi tạo công cho ${res.created} nhân viên`, "success");
+  renderAttendance();
+}
+
+async function syncAttendanceToKpi() {
+  const res = await api(`/api/attendance/sync-kpi?month=${encodeURIComponent(state.month)}`, { method: "POST" });
+  toast(`Đã đồng bộ chấm công sang ${res.updated} bản ghi KPI`, "success");
+}
+
+function openAttendanceEdit(r) {
+  openModal(`Chấm công — ${r.full_name} (${fmtMonthLabel(r.month)})`, `
+    <form id="att-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Công chuẩn</label><input type="number" step="0.5" class="text-input" name="standard_days" value="${r.standard_days}"/></div>
+        <div class="form-field"><label>Công thực tế</label><input type="number" step="0.5" class="text-input" name="actual_days" value="${r.actual_days}"/></div>
+        <div class="form-field"><label>Số lần đi muộn (>5 phút)</label><input type="number" class="text-input" name="late_count" value="${r.late_count}"/></div>
+        <div class="form-field"><label>Số lần về sớm</label><input type="number" class="text-input" name="early_count" value="${r.early_count}"/></div>
+        <div class="form-field"><label>Ngày nghỉ phép (được duyệt)</label><input type="number" step="0.5" class="text-input" name="paid_leave_days" value="${r.paid_leave_days}"/></div>
+        <div class="form-field"><label>Ngày nghỉ vượt quy định</label><input type="number" step="0.5" class="text-input" name="unpaid_leave_days" value="${r.unpaid_leave_days}"/></div>
+        <div class="form-field"><label>Số giờ làm thêm (OT)</label><input type="number" step="0.5" class="text-input" name="ot_hours" value="${r.ot_hours}"/></div>
+        <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes" value="${esc(r.notes)}"/></div>
+      </div>
+      <div style="margin-top:12px;padding:10px 14px;background:var(--accent-soft);border:1px solid #c7d2fe;border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
+        <span>Quy đổi điểm nề nếp KPI dự kiến:</span>
+        <span>Đi muộn: <strong id="att-late-preview">${r.kpi_late_score}/10</strong> • Nghỉ phép: <strong id="att-abs-preview">${r.kpi_absence_score}/5</strong></span>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu chấm công</button>
+      </div>
+    </form>
+  `);
+  const attForm = document.getElementById("att-form");
+  attForm.addEventListener("input", () => {
+    const lc = Number(attForm.late_count.value || 0);
+    const ul = Number(attForm.unpaid_leave_days.value || 0);
+    const latePts = Math.max(0, 10 - Math.max(0, lc - 2) * 2);
+    const absPts = Math.max(0, 5 - Math.max(0, ul) * 2);
+    document.getElementById("att-late-preview").textContent = `${latePts}/10`;
+    document.getElementById("att-abs-preview").textContent = `${absPts}/5`;
+  });
+  attForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = Object.fromEntries(new FormData(ev.target).entries());
+    const body = {
+      employee_id: r.employee_id,
+      month: r.month,
+      standard_days: Number(fd.standard_days),
+      actual_days: Number(fd.actual_days),
+      late_count: Number(fd.late_count),
+      early_count: Number(fd.early_count),
+      paid_leave_days: Number(fd.paid_leave_days),
+      unpaid_leave_days: Number(fd.unpaid_leave_days),
+      ot_hours: Number(fd.ot_hours),
+      notes: fd.notes,
+    };
+    await api("/api/attendance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast("Đã lưu dữ liệu chấm công", "success");
+    closeModal();
+    renderAttendance();
+  };
+}
+
+// ---------- 7. HR REQUESTS ----------
+
+async function renderRequests() {
+  const rows = await api(
+    `/api/requests?request_type=${encodeURIComponent(state.requestTypeFilter)}&status=${encodeURIComponent(state.requestStatusFilter)}`
+  );
+  document.getElementById("content-area").innerHTML = `
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <div class="segmented">
+          ${["", "Chờ duyệt", "Đã duyệt", "Từ chối"]
+            .map((st) => `<button class="seg-btn ${state.requestStatusFilter === st ? "active" : ""}" onclick="setReqStatusFilter('${st}')">${st || "Tất cả"}</button>`)
+            .join("")}
+        </div>
+        <select class="select-input" id="req-type-filter">
+          <option value="">Tất cả 8 loại đơn từ</option>
+          ${REQUEST_TYPES.map((t) => `<option value="${esc(t)}" ${state.requestTypeFilter === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+        </select>
+        <div class="segmented">
+          <button class="seg-btn ${state.requestViewMode === "table" ? "active" : ""}" onclick="setReqViewMode('table')">Bảng</button>
+          <button class="seg-btn ${state.requestViewMode === "cards" ? "active" : ""}" onclick="setReqViewMode('cards')">Thẻ</button>
+        </div>
+      </div>
+      <button class="btn btn-primary" onclick="openRequestModal()">
+        <span class="btn-icon">${icon("plus")}</span>
+        <span>Tạo đơn từ</span>
+      </button>
+    </div>
+
+    ${
+      rows.length === 0
+        ? `<div class="card">${renderEmptyState("inbox", "Chưa có đơn từ nhân sự", "Hỗ trợ đầy đủ 8 loại đơn: nghỉ phép, nghỉ ốm, thai sản, nghỉ việc, đi muộn/về sớm, làm thêm giờ, công tác và giải trình chấm công.", `<button class="btn btn-primary" onclick="openRequestModal()">Tạo đơn từ mới</button>`)}</div>`
+        : state.requestViewMode === "cards"
+        ? `<div class="req-cards-grid">
+            ${rows
+              .map(
+                (r) => `
+              <div class="req-card">
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px">
+                    <div>
+                      <div style="font-size:11.5px;color:var(--text-muted)">${esc(r.request_code)} • ${esc(r.created_at)}</div>
+                      <div style="font-weight:600;font-size:14px;margin-top:2px">${esc(r.request_type)}</div>
+                      ${r.sub_type ? `<div style="font-size:12px;color:var(--accent)">${esc(r.sub_type)}</div>` : ""}
+                    </div>
+                    ${statusBadge(r.status)}
+                  </div>
+                  <div style="font-size:13px;margin-bottom:8px"><strong>${esc(r.full_name)}</strong> <span style="color:var(--text-muted)">• ${esc(r.department)}</span></div>
+                  <div class="req-card-meta">
+                    <div><span style="color:var(--text-muted)">Thời gian:</span> ${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? ` → ${esc(r.end_date)}` : ""} ${r.duration_text ? `(${esc(r.duration_text)})` : ""}</div>
+                    <div><span style="color:var(--text-muted)">Nội dung:</span> ${esc(r.reason)}</div>
+                    ${r.location ? `<div><span style="color:var(--text-muted)">Địa điểm:</span> ${esc(r.location)}</div>` : ""}
+                    ${r.attachment_note ? `<div><span style="color:var(--text-muted)">Hồ sơ:</span> ${esc(r.attachment_note)}</div>` : ""}
+                    <div><span style="color:var(--text-muted)">Người duyệt:</span> ${esc(r.approver)}</div>
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:6px;padding-top:8px;border-top:1px solid var(--border)">
+                  ${
+                    r.status === "Chờ duyệt"
+                      ? `<button class="btn btn-xs btn-success" onclick="reviewRequest(${r.id}, 'Đã duyệt')">Duyệt</button>
+                         <button class="btn btn-xs btn-danger" onclick="reviewRequest(${r.id}, 'Từ chối')">Từ chối</button>`
+                      : `<button class="btn btn-xs btn-danger" onclick="deleteRequest(${r.id})">Xóa</button>`
+                  }
+                </div>
+              </div>
+            `
+              )
+              .join("")}
+          </div>`
+        : `<div class="card"><div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mã đơn</th><th>Nhân viên</th><th>Loại đơn</th>
+                    <th>Thời gian</th><th>Nội dung</th><th>Người duyệt</th>
+                    <th>Trạng thái</th><th class="center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows
+                    .map(
+                      (r) => `
+                    <tr>
+                      <td><strong>${esc(r.request_code)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${esc(r.created_at)}</div></td>
+                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td><strong>${esc(r.request_type)}</strong>${r.sub_type ? `<div style="font-size:12px;color:var(--accent)">${esc(r.sub_type)}</div>` : ""}</td>
+                      <td>${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? ` → ${esc(r.end_date)}` : ""}<div style="font-size:12px;color:var(--text-muted)">${esc(r.duration_text)}</div></td>
+                      <td style="max-width:250px">
+                        <div>${esc(r.reason)}</div>
+                        ${r.location ? `<div style="font-size:11.5px;color:var(--text-muted)">Địa điểm: ${esc(r.location)}</div>` : ""}
+                        ${r.attachment_note ? `<div style="font-size:11.5px;color:var(--success)">Hồ sơ: ${esc(r.attachment_note)}</div>` : ""}
+                      </td>
+                      <td>${esc(r.approver)}</td>
+                      <td>${statusBadge(r.status)}</td>
+                      <td class="center" style="white-space:nowrap">
+                        ${
+                          r.status === "Chờ duyệt"
+                            ? `<button class="btn btn-xs btn-success" onclick="reviewRequest(${r.id}, 'Đã duyệt')">Duyệt</button>
+                               <button class="btn btn-xs btn-danger" onclick="reviewRequest(${r.id}, 'Từ chối')">Từ chối</button>`
+                            : `<button class="btn btn-xs btn-danger" onclick="deleteRequest(${r.id})">Xóa</button>`
+                        }
+                      </td>
+                    </tr>
+                  `
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div></div>`
+    }
+  `;
+  document.getElementById("req-type-filter").onchange = (ev) => {
+    state.requestTypeFilter = ev.target.value;
+    renderRequests();
+  };
+}
+
+function setReqStatusFilter(st) {
+  state.requestStatusFilter = st;
+  renderRequests();
+}
+
+function setReqViewMode(m) {
+  state.requestViewMode = m;
+  renderRequests();
+}
+
+async function deleteRequest(id) {
+  if (!confirm("Xóa đơn từ này?")) return;
+  await api(`/api/requests/${id}`, { method: "DELETE" });
+  toast("Đã xóa đơn từ", "info");
+  await refreshGlobalState();
+  renderRequests();
+}
+
+async function reviewRequest(id, status) {
+  await api(`/api/requests/${id}/review`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status, review_note: status === "Đã duyệt" ? "Đã phê duyệt" : "Từ chối" }),
+  });
+  toast(`Đã ${status.toLowerCase()} đơn từ`, status === "Đã duyệt" ? "success" : "info");
+  await refreshGlobalState();
+  if (state.tab === "requests") renderRequests();
+}
+
+function openRequestModal(defaultType = REQUEST_TYPES[0]) {
+  if (!requireEmployeeOrNotify()) return;
+  const today = new Date().toISOString().slice(0, 10);
+  openModal("Tạo Đơn từ nhân sự", `
+    <form id="req-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Nhân viên đề xuất *</label>
+          <select class="select-input" name="employee_id">${state.employees.filter((e) => e.status !== "Đã nghỉ việc").map((e) => `<option value="${e.id}">${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Loại đơn *</label>
+          <select class="select-input" name="request_type" id="req-type-select">
+            ${REQUEST_TYPES.map((t) => `<option ${t === defaultType ? "selected" : ""}>${esc(t)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-field" id="sub-type-wrap"><label>Phân loại chi tiết</label>
+          <select class="select-input" name="sub_type" id="req-sub-type"></select>
+        </div>
+        <div class="form-field"><label>Người phê duyệt / Xác nhận</label>
+          <select class="select-input" name="approver">
+            <option>Phòng HCNS</option><option>Trưởng Chi nhánh</option><option>Giám đốc Kinh doanh</option><option>Phó Tổng Giám đốc</option>
+          </select>
+        </div>
+        <div class="form-field"><label>Từ ngày / Ngày áp dụng</label><input type="date" class="text-input" name="start_date" value="${today}"/></div>
+        <div class="form-field"><label id="end-label">Đến ngày / Ngày làm việc cuối</label><input type="date" class="text-input" name="end_date" value="${today}"/></div>
+        <div class="form-field"><label>Thời lượng hiển thị</label><input class="text-input" name="duration_text" placeholder="VD: 1 ngày / 08:00-09:00"/></div>
+        <div class="form-field"><label id="qty-label">Số ngày / Số giờ quy đổi</label><input type="number" step="0.5" class="text-input" name="days_or_hours" value="1"/></div>
+        <div class="form-field full hidden" id="location-wrap"><label>Địa điểm công tác</label><input class="text-input" name="location" placeholder="VD: Hải Phòng / Showroom đối tác"/></div>
+        <div class="form-field full hidden" id="attach-wrap"><label id="attach-label">Giấy tờ y tế / Hồ sơ chế độ</label><input class="text-input" name="attachment_note" placeholder="VD: Giấy ra viện / Giấy chứng sinh"/></div>
+        <div class="form-field full"><label>Lý do / Nội dung *</label><textarea class="textarea-input" name="reason" required placeholder="Nhập lý do chi tiết..."></textarea></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Gửi đơn phê duyệt</button>
+      </div>
+    </form>
+  `);
+
+  const typeSel = document.getElementById("req-type-select");
+  const subSel = document.getElementById("req-sub-type");
+  const locWrap = document.getElementById("location-wrap");
+  const attWrap = document.getElementById("attach-wrap");
+
+  function syncDynamicFields() {
+    const t = typeSel.value;
+    locWrap.classList.add("hidden");
+    attWrap.classList.add("hidden");
+    let opts = [];
+    if (t === "Đơn xin nghỉ phép") opts = ["Nghỉ phép năm", "Nghỉ việc riêng", "Nghỉ không lương"];
+    else if (t === "Đơn xin nghỉ ốm") { opts = ["Nghỉ ốm ngắn ngày", "Nghỉ ốm hưởng BHXH"]; attWrap.classList.remove("hidden"); document.getElementById("attach-label").textContent = "Giấy tờ y tế liên quan"; }
+    else if (t === "Đơn xin nghỉ thai sản") { opts = ["Chế độ thai sản (6 tháng)", "Khám thai định kỳ"]; attWrap.classList.remove("hidden"); document.getElementById("attach-label").textContent = "Hồ sơ chế độ thai sản"; }
+    else if (t === "Đơn xin nghỉ việc") { opts = ["Nghỉ việc theo nguyện vọng", "Thỏa thuận chấm dứt HĐ"]; document.getElementById("end-label").textContent = "Ngày làm việc cuối"; }
+    else if (t === "Đơn xin đi muộn/về sớm") opts = ["Đi muộn", "Về sớm"];
+    else if (t === "Đơn xin làm thêm giờ") { opts = ["OT ngày thường", "OT cuối tuần / ngày lễ"]; document.getElementById("qty-label").textContent = "Số giờ làm thêm (OT)"; }
+    else if (t === "Đơn xin công tác") { opts = ["Công tác tỉnh", "Gặp khách hàng / Đối tác"]; locWrap.classList.remove("hidden"); }
+    else if (t === "Đơn giải trình chấm công") opts = ["Bổ sung công", "Điều chỉnh dữ liệu chấm công"];
+    subSel.innerHTML = opts.map((o) => `<option>${esc(o)}</option>`).join("");
+  }
+
+  typeSel.onchange = syncDynamicFields;
+  syncDynamicFields();
+
+  document.getElementById("req-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.employee_id = Number(body.employee_id);
+    body.days_or_hours = Number(body.days_or_hours || 0);
+    await api("/api/requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast("Đã gửi đơn từ thành công", "success");
+    closeModal();
+    await refreshGlobalState();
+    if (state.tab === "requests") renderRequests();
+    else if (state.tab === "dashboard") renderDashboard();
+  };
+}
+
+// ---------- 8. KPI EVALUATION ----------
+
+async function renderKpi() {
+  const data = await api(
+    `/api/kpi?month=${encodeURIComponent(state.month)}&department=${encodeURIComponent(state.kpiDeptFilter)}&grade=${encodeURIComponent(state.kpiGradeFilter)}`
+  );
+  const area = document.getElementById("content-area");
+  const records = data.records;
+
+  const branchGroups = [];
+  records.forEach((r) => {
+    const last = branchGroups[branchGroups.length - 1];
+    if (last && last.department === r.department) last.items.push(r);
+    else branchGroups.push({ department: r.department, items: [r] });
+  });
+
+  const branchCardsHtml = data.branch_summary
+    .map(
+      (b) => `
+      <div class="branch-pill-card">
+        <div class="b-name">${esc(b.department)}</div>
+        <div class="b-score">${b.avg_score} <span style="font-size:11.5px;font-weight:500;color:var(--text-muted)">đ TB</span></div>
+        <div class="b-grades">A: ${b.A} • B: ${b.B} • C: ${b.C} • D: ${b.D} (${b.count} NV)</div>
+      </div>
+    `
+    )
+    .join("");
+
+  let bodyHtml = "";
+  if (records.length === 0) {
+    bodyHtml = `
+      <div class="card">
+        ${renderEmptyState(
+          "award",
+          `Chưa có dữ liệu KPI ${fmtMonthLabel(state.month)}`,
+          "Import file CSV bảng xếp hạng KPI theo chuẩn PKD Auto Đông Nam, tải file CSV mẫu hoặc khởi tạo từ danh sách nhân sự.",
+          `
+            <button class="btn btn-primary" onclick="openKpiImportModal()">Import CSV KPI</button>
+            <button class="btn" onclick="initKpiMonth()">Khởi tạo từ danh sách NV</button>
+            <a class="btn" href="/api/kpi/template-csv?month=${encodeURIComponent(state.month)}">Tải CSV mẫu</a>
+          `
+        )}
+      </div>
+    `;
+  } else if (state.kpiViewMode === "matrix") {
+    const criteria = data.criteria;
+    const renderCriterionRow = (c) => `
+      <tr>
+        <td class="sticky-col-1" title="${esc(c.method)}"><strong>${esc(c.name.split(" - ")[0])}</strong><div style="font-size:11px;color:var(--text-muted)">${esc(c.method)}</div></td>
+        <td class="sticky-col-2" style="font-size:11.5px;color:var(--text-secondary)">${esc(c.evaluator)}</td>
+        <td class="sticky-col-3"><strong>${c.max_score}</strong></td>
+        ${records
+          .map(
+            (r) => `<td class="score-cell ${r.unranked ? "unranked" : ""}" onclick='openKpiEditModal(${JSON.stringify(r)})'>${r.unranked ? "Chưa XL" : fmtScore(r[c.key])}</td>`
+          )
+          .join("")}
+      </tr>
+    `;
+
+    bodyHtml = `
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">BẢNG XẾP HẠNG KPI ${esc(fmtMonthLabel(state.month).toUpperCase())} — PKD AUTO ĐÔNG NAM</h3>
+          <span style="font-size:12px;color:var(--text-muted)">Chọn tên nhân viên hoặc ô điểm để chấm điểm</span>
+        </div>
+        <div class="kpi-matrix-wrap">
+          <table class="kpi-matrix">
+            <thead>
+              <tr>
+                <th class="sticky-col-1" rowspan="2">Tiêu chí đánh giá</th>
+                <th class="sticky-col-2" rowspan="2">Bộ phận đánh giá</th>
+                <th class="sticky-col-3" rowspan="2">Tối đa</th>
+                ${branchGroups.map((bg) => `<th class="branch-th" colspan="${bg.items.length}">${esc(bg.department)}</th>`).join("")}
+              </tr>
+              <tr>
+                ${records
+                  .map(
+                    (r) => `<th class="emp-th" onclick='openKpiEditModal(${JSON.stringify(r)})'>${esc(r.employee_name)}</th>`
+                  )
+                  .join("")}
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="group-row">
+                <td class="sticky-col-1">I. ĐÁNH GIÁ VỀ CHUYÊN MÔN KINH DOANH</td>
+                <td class="sticky-col-2">PKD - Data CRM</td>
+                <td class="sticky-col-3">50</td>
+                ${records.map((r) => `<td class="center">${fmtScore(r.business_score)}</td>`).join("")}
+              </tr>
+              ${criteria.slice(0, 4).map(renderCriterionRow).join("")}
+
+              <tr class="group-row">
+                <td class="sticky-col-1">II. ĐÁNH GIÁ VỀ TUÂN THỦ CHÍNH SÁCH MKT</td>
+                <td class="sticky-col-2">Marketing / PKD</td>
+                <td class="sticky-col-3">30</td>
+                ${records.map((r) => `<td class="center">${fmtScore(r.mkt_score)}</td>`).join("")}
+              </tr>
+              ${criteria.slice(4, 7).map(renderCriterionRow).join("")}
+
+              <tr class="group-row">
+                <td class="sticky-col-1">III. THỰC HIỆN NỀ NẾP QUY ĐỊNH CÔNG TY</td>
+                <td class="sticky-col-2">BP HCNS / PKD</td>
+                <td class="sticky-col-3">20</td>
+                ${records.map((r) => `<td class="center">${fmtScore(r.discipline_score)}</td>`).join("")}
+              </tr>
+              ${criteria.slice(7, 10).map(renderCriterionRow).join("")}
+
+              <tr class="total-row">
+                <td class="sticky-col-1">TỔNG ĐIỂM</td>
+                <td class="sticky-col-2"></td>
+                <td class="sticky-col-3">100</td>
+                ${records.map((r) => `<td class="center">${fmtScore(r.total_score)}</td>`).join("")}
+              </tr>
+              <tr class="grade-row">
+                <td class="sticky-col-1">PHÂN LOẠI</td>
+                <td class="sticky-col-2"></td>
+                <td class="sticky-col-3">A–D</td>
+                ${records.map((r) => `<td class="center">${gradeBadge(r.grade, r.unranked)}</td>`).join("")}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="kpi-legend-box">
+          <strong>Quy định xếp loại cuối năm:</strong>
+          <span><span class="grade-badge grade-A">A</span> Tốt &ge; 85</span>
+          <span><span class="grade-badge grade-B">B</span> Khá &ge; 75</span>
+          <span><span class="grade-badge grade-C">C</span> Trung bình &ge; 60</span>
+          <span><span class="grade-badge grade-D">D</span> Yếu &lt; 60 (Nghỉ &gt; 3 ngày trừ 1 hạng)</span>
+        </div>
+        <div class="signoff-grid">
+          <div>GIÁM ĐỐC KINH DOANH</div>
+          <div>PHÓ TỔNG GIÁM ĐỐC</div>
+          <div>PHÒNG HÀNH CHÍNH NHÂN SỰ</div>
+        </div>
+      </div>
+    `;
+  } else {
+    bodyHtml = `
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Nhân viên</th><th>Chi nhánh</th>
+                <th class="num">Chuyên môn (50)</th><th class="num">MKT (30)</th><th class="num">Nề nếp (20)</th>
+                <th class="num">Tổng điểm (100)</th><th class="center">Phân loại</th><th>Ghi chú</th><th class="center">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${records
+                .map(
+                  (r) => `
+                <tr>
+                  <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.employee_name)}</a></td>
+                  <td>${esc(r.department)}</td>
+                  <td class="num">${fmtScore(r.business_score)}</td>
+                  <td class="num">${fmtScore(r.mkt_score)}</td>
+                  <td class="num">${fmtScore(r.discipline_score)}</td>
+                  <td class="num"><strong>${fmtScore(r.total_score)}</strong></td>
+                  <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
+                  <td style="font-size:12px;color:var(--text-muted)">${esc(r.comment || "—")}</td>
+                  <td class="center"><button class="btn btn-xs" onclick='openKpiEditModal(${JSON.stringify(r)})'>Chấm điểm</button></td>
+                </tr>
+              `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  area.innerHTML = `
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <div class="segmented">
+          <button class="seg-btn ${state.kpiViewMode === "matrix" ? "active" : ""}" onclick="setKpiMode('matrix')">Bảng Ma trận</button>
+          <button class="seg-btn ${state.kpiViewMode === "list" ? "active" : ""}" onclick="setKpiMode('list')">Danh sách</button>
+        </div>
+        <select class="select-input" id="kpi-dept-filter">
+          <option value="">Tất cả chi nhánh</option>
+          ${["CN Mê Linh", "CN Thanh Trì", "CN Chương Mỹ", "CN Nam Định", "BP Hotline"].map((b) => `<option value="${esc(b)}" ${state.kpiDeptFilter === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
+        </select>
+        <select class="select-input" id="kpi-grade-filter">
+          <option value="">Tất cả hạng</option>
+          ${["A", "B", "C", "D"].map((g) => `<option value="${g}" ${state.kpiGradeFilter === g ? "selected" : ""}>Hạng ${g}</option>`).join("")}
+        </select>
+      </div>
+      <div class="toolbar-group">
+        <button class="btn btn-sm" onclick="openKpiGuideModal()">
+          <span class="btn-icon">${icon("book")}</span>
+          <span>Quy chế KPI</span>
+        </button>
+        <button class="btn btn-sm" onclick="syncAttendanceToKpi().then(renderKpi)">
+          <span class="btn-icon">${icon("refresh")}</span>
+          <span>Đồng bộ Nề nếp</span>
+        </button>
+        <button class="btn btn-sm" onclick="openKpiImportModal()">
+          <span class="btn-icon">${icon("upload")}</span>
+          <span>Import CSV</span>
+        </button>
+        ${records.length > 0 ? `<a class="btn btn-sm" href="/api/kpi/export-csv?month=${encodeURIComponent(state.month)}"><span class="btn-icon">${icon("download")}</span><span>Xuất CSV</span></a>` : ""}
+        <button class="btn btn-sm" onclick="openInitKpiPeriodModal()">Tạo kỳ mới</button>
+        <button class="btn btn-sm btn-primary" onclick="openAddKpiEmployeeModal()">
+          <span class="btn-icon">${icon("plus")}</span>
+          <span>Thêm NV</span>
+        </button>
+      </div>
+    </div>
+
+    ${branchCardsHtml ? `<div class="branch-strip">${branchCardsHtml}</div>` : ""}
+    ${bodyHtml}
+  `;
+
+  document.getElementById("kpi-dept-filter").onchange = (ev) => { state.kpiDeptFilter = ev.target.value; renderKpi(); };
+  document.getElementById("kpi-grade-filter").onchange = (ev) => { state.kpiGradeFilter = ev.target.value; renderKpi(); };
+}
+
+function setKpiMode(mode) {
+  state.kpiViewMode = mode;
+  renderKpi();
+}
+
+async function initKpiMonth() {
+  if (!requireEmployeeOrNotify()) return;
+  const res = await api(`/api/kpi/init-month?month=${encodeURIComponent(state.month)}`, { method: "POST" });
+  toast(`Đã khởi tạo bảng KPI cho ${res.created} nhân sự`, "success");
+  await refreshGlobalState();
+  renderKpi();
+}
+
+function openInitKpiPeriodModal() {
+  if (!requireEmployeeOrNotify()) return;
+  openModal("Khởi tạo kỳ đánh giá KPI mới", `
+    <form id="init-kpi-period-form">
+      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
+        Chọn tháng cần khởi tạo bảng chấm điểm 10 tiêu chí cho toàn bộ nhân sự kinh doanh & hotline đang làm việc.
+      </p>
+      <div class="form-field">
+        <label>Chọn Tháng / Năm *</label>
+        <input type="month" class="text-input" name="month" value="${esc(state.month)}" required/>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Khởi tạo bảng KPI</button>
+      </div>
+    </form>
+  `, 440);
+  document.getElementById("init-kpi-period-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const m = new FormData(ev.target).get("month");
+    state.month = m;
+    const res = await api(`/api/kpi/init-month?month=${encodeURIComponent(m)}`, { method: "POST" });
+    toast(`Đã khởi tạo ${fmtMonthLabel(m)} (${res.created} nhân sự)`, "success");
+    closeModal();
+    await refreshGlobalState();
+    renderKpi();
+  };
+}
+
+function openKpiGuideModal() {
+  openModal("Quy chế Đánh giá KPI — PKD Auto Đông Nam", `
+    <div style="font-size:13px;display:flex;flex-direction:column;gap:14px">
+      <div style="padding:12px 14px;background:var(--accent-soft);border:1px solid #c7d2fe;border-radius:8px">
+        <strong>Xếp loại xét thưởng cuối năm:</strong>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:12px">
+          <span><span class="grade-badge grade-A">A</span> Tốt: &ge; 85đ</span>
+          <span><span class="grade-badge grade-B">B</span> Khá: &ge; 75đ</span>
+          <span><span class="grade-badge grade-C">C</span> Trung bình: &ge; 60đ</span>
+          <span><span class="grade-badge grade-D">D</span> Yếu: &lt; 60đ</span>
+        </div>
+        <div style="margin-top:6px;font-size:12px;color:#3730a3">Lưu ý: Nghỉ quá 3 ngày/tháng (không lý do BKK) bị trừ 1 hạng xếp loại.</div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Tiêu chí đánh giá</th><th class="center">Tối đa</th><th>Cách thức đánh giá</th><th>Bộ phận ĐG</th></tr></thead>
+          <tbody>
+            <tr><td><strong>1. Doanh số HĐ mới (&ge;10tr)</strong></td><td class="center">30</td><td>Trừ theo tỷ lệ 30đ / tổng chỉ tiêu</td><td>PKD - Data CRM</td></tr>
+            <tr><td><strong>2. Chăm sóc KH định kỳ</strong></td><td class="center">5</td><td>Cuối tuần còn KH đừng quên -1đ</td><td>PKD - Data CRM</td></tr>
+            <tr><td><strong>3. Khai thác thông tin KH</strong></td><td class="center">10</td><td>Số thông tin / 30 (tối đa 10đ)</td><td>PKD - Data CRM</td></tr>
+            <tr><td><strong>4. Báo cáo KH ấm hot</strong></td><td class="center">5</td><td>Mỗi TH không báo cáo -2đ (&gt;3 TH về 0)</td><td>PKD - Data CRM</td></tr>
+            <tr><td><strong>5. Báo cáo MKT hàng ngày</strong></td><td class="center">10</td><td>1 ngày không đúng giờ/chính xác -1đ</td><td>Marketing</td></tr>
+            <tr><td><strong>6. Hoạt động MKT hệ thống</strong></td><td class="center">10</td><td>Mỗi kênh FB/Zalo/YT không đạt -3đ</td><td>Marketing</td></tr>
+            <tr><td><strong>7. Hoạt động giao xe</strong></td><td class="center">10</td><td>Mỗi xe giao không báo cáo -3đ</td><td>Marketing</td></tr>
+            <tr><td><strong>8. Đi muộn quá 5 phút</strong></td><td class="center">10</td><td>2 lần đầu nhắc nhở, từ lần 3 trừ 2đ/lần</td><td>BP HCNS</td></tr>
+            <tr><td><strong>9. Nghỉ quá quy định (1 lần/tháng)</strong></td><td class="center">5</td><td>Mỗi ngày vượt -2đ; quá 3 ngày hạ 1 hạng</td><td>BP HCNS</td></tr>
+            <tr><td><strong>10. Công việc tập thể</strong></td><td class="center">5</td><td>Tham gia hoạt động tập thể &amp; hỗ trợ đồng nghiệp</td><td>PKD - TCN</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `, 780);
+}
+
+function openKpiEditModal(r) {
+  openModal(`Chấm điểm KPI — ${r.employee_name} (${fmtMonthLabel(r.month)})`, `
+    <form id="kpi-edit-form">
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;background:#fafafa;border:1px solid var(--border);border-radius:8px;font-size:12.5px">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" name="unranked" ${r.unranked ? "checked" : ""}/> Chưa xếp loại
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" name="over_3_absences" ${r.over_3_absences ? "checked" : ""}/> Nghỉ quá 3 ngày (trừ 1 hạng xếp loại)
+        </label>
+      </div>
+      <div class="form-grid">
+        <div class="form-field"><label>1. Doanh số HĐ mới >=10tr (Tối đa 30)</label><input type="number" step="0.5" min="0" max="30" class="text-input" name="c1_sales" value="${r.c1_sales}"/></div>
+        <div class="form-field"><label>2. Chăm sóc KH định kỳ (Tối đa 5)</label><input type="number" step="0.5" min="0" max="5" class="text-input" name="c2_care" value="${r.c2_care}"/></div>
+        <div class="form-field"><label>3. Khai thác thông tin KH (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c3_info" value="${r.c3_info}"/></div>
+        <div class="form-field"><label>4. Báo cáo KH ấm hot (Tối đa 5)</label><input type="number" step="0.5" min="0" max="5" class="text-input" name="c4_hot" value="${r.c4_hot}"/></div>
+
+        <div class="form-field"><label>5. Báo cáo MKT hàng ngày (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c5_mkt_daily" value="${r.c5_mkt_daily}"/></div>
+        <div class="form-field"><label>6. Hoạt động MKT FB/Zalo/YT (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c6_mkt_system" value="${r.c6_mkt_system}"/></div>
+        <div class="form-field"><label>7. Hoạt động giao xe (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c7_delivery" value="${r.c7_delivery}"/></div>
+
+        <div class="form-field"><label>8. Đi muộn quá 5 phút (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c8_late" value="${r.c8_late}"/></div>
+        <div class="form-field"><label>9. Nghỉ quá quy định (Tối đa 5)</label><input type="number" step="0.5" min="0" max="5" class="text-input" name="c9_absence" value="${r.c9_absence}"/></div>
+        <div class="form-field"><label>10. Công việc tập thể (Tối đa 5)</label><input type="number" step="0.5" min="0" max="5" class="text-input" name="c10_teamwork" value="${r.c10_teamwork}"/></div>
+
+        <div class="form-field full"><label>Nhận xét</label><input class="text-input" name="comment" value="${esc(r.comment || "")}"/></div>
+      </div>
+      <div style="margin-top:14px;padding:10px 14px;background:var(--accent-soft);border:1px solid #c7d2fe;border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:13px">
+        <div>Tổng điểm dự kiến: <strong id="kpi-preview-total" style="font-size:16px">${fmtScore(r.total_score)}</strong> / 100</div>
+        <div>Xếp loại: <strong id="kpi-preview-grade" style="font-size:16px">${esc(r.grade)}</strong></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu điểm KPI</button>
+      </div>
+    </form>
+  `);
+
+  const form = document.getElementById("kpi-edit-form");
+  function updatePreview() {
+    const fd = new FormData(form);
+    if (fd.get("unranked")) {
+      document.getElementById("kpi-preview-total").textContent = "0";
+      document.getElementById("kpi-preview-grade").textContent = "D (Chưa XL)";
+      return;
+    }
+    const keys = ["c1_sales","c2_care","c3_info","c4_hot","c5_mkt_daily","c6_mkt_system","c7_delivery","c8_late","c9_absence","c10_teamwork"];
+    const sum = keys.reduce((acc, k) => acc + Number(fd.get(k) || 0), 0);
+    let g = sum >= 85 ? "A" : sum >= 75 ? "B" : sum >= 60 ? "C" : "D";
+    if (fd.get("over_3_absences")) g = { A: "B", B: "C", C: "D", D: "D" }[g];
+    document.getElementById("kpi-preview-total").textContent = fmtScore(sum);
+    document.getElementById("kpi-preview-grade").textContent = g;
+  }
+  form.addEventListener("input", updatePreview);
+
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(form);
+    const body = {
+      month: r.month,
+      employee_id: r.employee_id,
+      c1_sales: Number(fd.get("c1_sales") || 0),
+      c2_care: Number(fd.get("c2_care") || 0),
+      c3_info: Number(fd.get("c3_info") || 0),
+      c4_hot: Number(fd.get("c4_hot") || 0),
+      c5_mkt_daily: Number(fd.get("c5_mkt_daily") || 0),
+      c6_mkt_system: Number(fd.get("c6_mkt_system") || 0),
+      c7_delivery: Number(fd.get("c7_delivery") || 0),
+      c8_late: Number(fd.get("c8_late") || 0),
+      c9_absence: Number(fd.get("c9_absence") || 0),
+      c10_teamwork: Number(fd.get("c10_teamwork") || 0),
+      unranked: fd.get("unranked") ? 1 : 0,
+      over_3_absences: fd.get("over_3_absences") ? 1 : 0,
+      comment: fd.get("comment") || "",
+    };
+    const res = await api("/api/kpi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast(`Đã lưu KPI: ${res.total_score} điểm — Hạng ${res.grade}`, "success");
+    closeModal();
+    renderKpi();
+  };
+}
+
+function openAddKpiEmployeeModal() {
+  if (!requireEmployeeOrNotify()) return;
+  openModal(`Thêm nhân viên vào Bảng KPI ${fmtMonthLabel(state.month)}`, `
+    <form id="add-kpi-emp-form">
+      <div class="form-field">
+        <label>Chọn nhân viên</label>
+        <select class="select-input" name="employee_id">
+          ${state.employees.filter((e) => e.status !== "Đã nghỉ việc").map((e) => `<option value="${e.id}">${esc(e.full_name)} — ${esc(e.department)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Thêm vào bảng</button>
+      </div>
+    </form>
+  `, 460);
+  document.getElementById("add-kpi-emp-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const empId = Number(new FormData(ev.target).get("employee_id"));
+    await api("/api/kpi", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ month: state.month, employee_id: empId }),
+    });
+    toast("Đã thêm nhân viên vào bảng KPI", "success");
+    closeModal();
+    renderKpi();
+  };
+}
+
+function openKpiImportModal() {
+  openModal("Import Bảng xếp hạng KPI (CSV)", `
+    <form id="kpi-import-form">
+      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
+        Chọn file CSV theo cấu trúc <strong>BẢNG XẾP HẠNG KPI THÁNG ... - PKD AUTO ĐÔNG NAM</strong>. Hệ thống sẽ tự tạo hồ sơ nhân sự nếu chưa có.
+      </p>
+      <div class="form-grid">
+        <div class="form-field full"><label>File CSV *</label><input type="file" name="file" accept=".csv" required class="text-input" style="height:auto;padding:7px"/></div>
+        <div class="form-field full"><label>Tháng mặc định (nếu file không ghi rõ)</label><input type="text" name="default_month" value="${esc(state.month)}" class="text-input" placeholder="2026-12"/></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Tải lên & Nhập</button>
+      </div>
+    </form>
+  `, 500);
+  document.getElementById("kpi-import-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const res = await api("/api/kpi/import-csv", { method: "POST", body: fd });
+    toast(`Đã nhập ${res.imported} dòng KPI (${res.months.join(", ")})`, "success");
+    if (res.months && res.months.length) {
+      state.month = res.months[res.months.length - 1];
+    }
+    closeModal();
+    await refreshGlobalState();
+    renderKpi();
+  };
+}
+
+// ---------- 9. PAYROLL ----------
+
+async function renderPayroll() {
+  const data = await api(`/api/payroll?month=${encodeURIComponent(state.month)}`);
+  const t = data.totals;
+  document.getElementById("content-area").innerHTML = `
+    <div class="kpi-cards-grid">
+      <div class="stat-card"><div class="stat-label">Nhân sự tính lương</div><div class="stat-value">${t.count}</div><div class="stat-meta">${esc(fmtMonthLabel(state.month))}</div></div>
+      <div class="stat-card"><div class="stat-label">Tổng thưởng KPI <span class="stat-dot dot-green"></span></div><div class="stat-value" style="font-size:20px">${fmtMoney(t.total_kpi_bonus)}</div><div class="stat-meta">Khen thưởng khác: ${fmtMoney(t.total_rewards)}</div></div>
+      <div class="stat-card"><div class="stat-label">Khấu trừ BHXH & Phạt</div><div class="stat-value" style="font-size:20px">${fmtMoney(t.total_bhxh + t.total_penalties)}</div><div class="stat-meta">BHXH: ${fmtMoney(t.total_bhxh)} • Phạt: ${fmtMoney(t.total_penalties)}</div></div>
+      <div class="stat-card"><div class="stat-label">Tổng quỹ thực lĩnh <span class="stat-dot dot-indigo"></span></div><div class="stat-value" style="font-size:20px">${fmtMoney(t.total_net)}</div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Bảng Lương — ${esc(fmtMonthLabel(state.month))}</h3>
+        <div class="toolbar-group">
+          <button class="btn btn-sm btn-primary" onclick="openCalcPayrollModal()">Tính bảng lương</button>
+          ${data.rows.length > 0 ? `<button class="btn btn-sm btn-success" onclick="lockPayroll('Đã chi trả')">Đã chi trả</button><a class="btn btn-sm" href="/api/payroll/export-csv?month=${encodeURIComponent(state.month)}"><span class="btn-icon">${icon("download")}</span><span>Xuất CSV</span></a>` : ""}
+        </div>
+      </div>
+      ${
+        data.rows.length === 0
+          ? renderEmptyState("wallet", `Chưa có bảng lương ${fmtMonthLabel(state.month)}`, "Nhấn \"Tính bảng lương\" để hệ thống tự động tổng hợp từ công thực tế, phụ cấp, OT, thưởng KPI và BHXH.", `<button class="btn btn-primary" onclick="openCalcPayrollModal()">Tính bảng lương</button>`)
+          : `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nhân viên</th><th>Chi nhánh</th><th class="center">Công</th>
+                    <th class="num">Lương + PC</th><th class="center">KPI</th><th class="num">Thưởng KPI</th>
+                    <th class="num">Thưởng/Phạt</th><th class="num">BHXH</th>
+                    <th class="num">Thực lĩnh</th><th>Trạng thái</th><th class="center">Phiếu lương</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${data.rows
+                    .map(
+                      (r) => `
+                    <tr>
+                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.emp_code)}</div></td>
+                      <td>${esc(r.department)}</td>
+                      <td class="center">${r.actual_days}/${r.standard_days}${r.ot_hours ? `<div style="font-size:11px;color:var(--accent)">+${r.ot_hours}h OT</div>` : ""}</td>
+                      <td class="num">${fmtMoney(r.base_salary + r.allowance)}</td>
+                      <td class="center">${r.kpi_grade ? gradeBadge(r.kpi_grade) : "—"}</td>
+                      <td class="num" style="color:var(--success);font-weight:500">${fmtMoney(r.kpi_bonus)}</td>
+                      <td class="num">
+                        ${r.reward_amount ? `<div style="color:var(--success)">+${fmtMoney(r.reward_amount)}</div>` : ""}
+                        ${r.penalty_amount ? `<div style="color:var(--danger)">-${fmtMoney(r.penalty_amount)}</div>` : ""}
+                        ${!r.reward_amount && !r.penalty_amount ? "0 ₫" : ""}
+                      </td>
+                      <td class="num" style="color:var(--text-muted)">-${fmtMoney(r.bhxh_deduction)}</td>
+                      <td class="num"><strong>${fmtMoney(r.net_salary)}</strong></td>
+                      <td>${statusBadge(r.status)}</td>
+                      <td class="center"><button class="btn btn-xs" onclick='openPayslipModal(${JSON.stringify(r)})'>Phiếu lương</button></td>
+                    </tr>
+                  `
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+    </div>
+  `;
+}
+
+function openCalcPayrollModal() {
+  if (!requireEmployeeOrNotify()) return;
+  openModal(`Tính bảng lương ${fmtMonthLabel(state.month)}`, `
+    <form id="calc-pay-form">
+      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">Tổng hợp từ Công thực tế, OT, Khen thưởng/Kỷ luật, Khấu trừ BHXH và xếp loại KPI tháng ${esc(state.month)}.</p>
+      <div class="form-grid">
+        <div class="form-field"><label>Thưởng KPI Hạng A (Tốt)</label><input type="number" class="text-input" name="bonus_a" value="3000000"/></div>
+        <div class="form-field"><label>Thưởng KPI Hạng B (Khá)</label><input type="number" class="text-input" name="bonus_b" value="1500000"/></div>
+        <div class="form-field"><label>Thưởng KPI Hạng C (TB)</label><input type="number" class="text-input" name="bonus_c" value="500000"/></div>
+        <div class="form-field"><label>Thưởng KPI Hạng D (Yếu)</label><input type="number" class="text-input" name="bonus_d" value="0"/></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Tính & Cập nhật</button>
+      </div>
+    </form>
+  `, 500);
+  document.getElementById("calc-pay-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = Object.fromEntries(new FormData(ev.target).entries());
+    const body = {
+      month: state.month,
+      bonus_a: Number(fd.bonus_a),
+      bonus_b: Number(fd.bonus_b),
+      bonus_c: Number(fd.bonus_c),
+      bonus_d: Number(fd.bonus_d),
+    };
+    const res = await api("/api/payroll/calculate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast(`Đã tính lương cho ${res.calculated} nhân viên`, "success");
+    closeModal();
+    renderPayroll();
+  };
+}
+
+async function lockPayroll(status) {
+  await api("/api/payroll/status", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ month: state.month, status }),
+  });
+  toast(`Đã cập nhật trạng thái: ${status}`, "success");
+  renderPayroll();
+}
+
+function openPayslipModal(r) {
+  const proratedBase = r.standard_days ? Math.round((r.base_salary / r.standard_days) * r.actual_days) : r.base_salary;
+  openModal(`Phiếu lương — ${r.full_name} (${fmtMonthLabel(r.month)})`, `
+    <div class="payslip-box" id="print-area">
+      <div class="payslip-head">
+        <div>
+          <div style="font-weight:700;font-size:15px;color:var(--text)">CÔNG TY Ô TÔ ĐÔNG NAM</div>
+          <div style="font-size:12px;color:var(--text-muted)">Phiếu thông báo thu nhập cá nhân • ${esc(fmtMonthLabel(r.month))}</div>
+        </div>
+        <span class="badge badge-slate">${esc(r.emp_code)}</span>
+      </div>
+      <div class="payslip-grid">
+        <div>Họ và tên: <strong>${esc(r.full_name)}</strong></div>
+        <div>Chi nhánh: <strong>${esc(r.department)}</strong></div>
+        <div>Chức danh: <strong>${esc(r.position)}</strong></div>
+        <div>Ngày công: <strong>${r.actual_days} / ${r.standard_days} ngày</strong></div>
+        <div>Ngân hàng: <strong>${esc(r.bank_name || "—")}</strong></div>
+        <div>Số tài khoản: <strong>${esc(r.bank_account || "—")}</strong></div>
+      </div>
+      <div>
+        <div class="payslip-row"><span>1. Lương cơ bản theo ngày công (${r.actual_days}/${r.standard_days})</span><strong>${fmtMoney(proratedBase)}</strong></div>
+        <div class="payslip-row"><span>2. Phụ cấp cố định</span><strong>${fmtMoney(r.allowance)}</strong></div>
+        <div class="payslip-row"><span>3. Tiền làm thêm giờ (${r.ot_hours || 0} giờ OT)</span><strong>${fmtMoney(r.ot_pay)}</strong></div>
+        <div class="payslip-row"><span>4. Thưởng KPI (${r.kpi_score || 0}đ — Hạng ${esc(r.kpi_grade || "—")})</span><strong style="color:var(--success)">+${fmtMoney(r.kpi_bonus)}</strong></div>
+        <div class="payslip-row"><span>5. Khen thưởng / Kỷ luật khác</span><strong>${r.reward_amount ? `+${fmtMoney(r.reward_amount)}` : ""}${r.penalty_amount ? ` -${fmtMoney(r.penalty_amount)}` : ""}${!r.reward_amount && !r.penalty_amount ? "0 ₫" : ""}</strong></div>
+        <div class="payslip-row"><span>6. Khấu trừ BHXH, BHYT, BHTN (10.5%)</span><strong style="color:var(--danger)">-${fmtMoney(r.bhxh_deduction)}</strong></div>
+      </div>
+      <div class="payslip-total">
+        <span style="font-weight:700;color:var(--success)">TỔNG THU NHẬP THỰC LĨNH</span>
+        <span style="font-size:20px;font-weight:800;color:var(--success)">${fmtMoney(r.net_salary)}</span>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+      <button type="button" class="btn btn-primary" onclick="printPayslip()">
+        <span class="btn-icon">${icon("printer")}</span>
+        <span>In phiếu lương</span>
+      </button>
+    </div>
+  `, 620);
+}
+
+function printPayslip() {
+  document.body.classList.add("printing-modal");
+  window.print();
+  setTimeout(() => document.body.classList.remove("printing-modal"), 400);
+}
+
+// ---------- 10. REWARDS & DISCIPLINE ----------
+
+async function renderRewards() {
+  const rows = await api(`/api/rewards?category=${encodeURIComponent(state.rewardCatFilter)}`);
+  document.getElementById("content-area").innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div class="toolbar-group">
+          <h3 class="card-title">Quyết định Khen thưởng & Kỷ luật</h3>
+          <div class="segmented">
+            ${["", "Khen thưởng", "Kỷ luật"].map((c) => `<button class="seg-btn ${state.rewardCatFilter === c ? "active" : ""}" onclick="setRewardCatFilter('${c}')">${c || "Tất cả"}</button>`).join("")}
+          </div>
+        </div>
+        <button class="btn btn-primary" onclick="openRewardModal()">
+          <span class="btn-icon">${icon("plus")}</span>
+          <span>Lập quyết định</span>
+        </button>
+      </div>
+      ${
+        rows.length === 0
+          ? renderEmptyState("scale", "Chưa có quyết định Khen thưởng / Kỷ luật", "Ban hành quyết định thưởng nóng, bằng khen hoặc xử lý vi phạm để tự động cộng/trừ vào bảng lương.", `<button class="btn btn-primary" onclick="openRewardModal()">Lập quyết định</button>`)
+          : `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Số QĐ</th><th>Nhân viên</th><th>Phân loại</th><th>Hình thức</th>
+                    <th>Tháng</th><th class="num">Mức thưởng / phạt</th><th>Lý do</th><th class="center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rows
+                    .map(
+                      (r) => `
+                    <tr>
+                      <td><strong>${esc(r.decision_no)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${esc(r.decision_date)}</div></td>
+                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td>${statusBadge(r.category)}</td>
+                      <td>${esc(r.action_type)}</td>
+                      <td>${esc(fmtMonthLabel(r.month))}</td>
+                      <td class="num" style="font-weight:600;color:${r.category === "Khen thưởng" ? "var(--success)" : "var(--danger)"}">${r.category === "Khen thưởng" ? "+" : "-"}${fmtMoney(r.amount)}</td>
+                      <td style="max-width:260px">${esc(r.reason)}</td>
+                      <td class="center"><button class="btn btn-xs btn-danger" onclick="deleteReward(${r.id})">Xóa</button></td>
+                    </tr>
+                  `
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+    </div>
+  `;
+}
+
+function setRewardCatFilter(c) {
+  state.rewardCatFilter = c;
+  renderRewards();
+}
+
+async function deleteReward(id) {
+  if (!confirm("Xóa quyết định này?")) return;
+  await api(`/api/rewards/${id}`, { method: "DELETE" });
+  toast("Đã xóa quyết định", "info");
+  renderRewards();
+}
+
+function openRewardModal() {
+  if (!requireEmployeeOrNotify()) return;
+  const today = new Date().toISOString().slice(0, 10);
+  openModal("Lập quyết định Khen thưởng / Kỷ luật", `
+    <form id="rd-form">
+      <div class="form-grid">
+        <div class="form-field"><label>Nhân viên *</label>
+          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}">${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Loại quyết định</label>
+          <select class="select-input" name="category"><option>Khen thưởng</option><option>Kỷ luật</option></select>
+        </div>
+        <div class="form-field"><label>Hình thức / Mức xử lý</label>
+          <select class="select-input" name="action_type"><option>Thưởng nóng</option><option>Thưởng doanh số</option><option>Bằng khen</option><option>Nhắc nhở</option><option>Khiển trách</option><option>Phạt vi phạm</option></select>
+        </div>
+        <div class="form-field"><label>Tháng tính vào lương</label><input class="text-input" name="month" value="${esc(state.month)}"/></div>
+        <div class="form-field"><label>Ngày quyết định</label><input type="date" class="text-input" name="decision_date" value="${today}"/></div>
+        <div class="form-field"><label>Số tiền thưởng / phạt (VNĐ)</label><input type="number" class="text-input" name="amount" value="500000"/></div>
+        <div class="form-field"><label>Người phê duyệt</label><input class="text-input" name="approver" value="Giám đốc Kinh doanh"/></div>
+        <div class="form-field full"><label>Nội dung / Lý do *</label><textarea class="textarea-input" name="reason" required></textarea></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu quyết định</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("rd-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target).entries());
+    body.employee_id = Number(body.employee_id);
+    body.amount = Number(body.amount);
+    await api("/api/rewards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    toast("Đã ban hành quyết định", "success");
+    closeModal();
+    renderRewards();
+  };
+}
+
+// ---------- 11. REPORTS ----------
+
+async function renderReports() {
+  const data = await api("/api/reports/overview");
+  const area = document.getElementById("content-area");
+
+  const tabsHtml = `
+    <div class="toolbar">
+      <div class="segmented">
+        <button class="seg-btn ${state.reportTab === "annual_kpi" ? "active" : ""}" onclick="setReportTab('annual_kpi')">KPI xét thưởng cuối năm</button>
+        <button class="seg-btn ${state.reportTab === "payroll" ? "active" : ""}" onclick="setReportTab('payroll')">Quỹ lương & Chi phí</button>
+        <button class="seg-btn ${state.reportTab === "hr" ? "active" : ""}" onclick="setReportTab('hr')">Cơ cấu & Biến động nhân sự</button>
+      </div>
+      <button class="btn btn-sm" onclick="window.print()">
+        <span class="btn-icon">${icon("printer")}</span>
+        <span>In báo cáo</span>
+      </button>
+    </div>
+  `;
+
+  let inner = "";
+  if (state.reportTab === "annual_kpi") {
+    inner = `
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Tổng hợp KPI các tháng & Xếp loại xét thưởng cuối năm</h3></div>
+        ${
+          data.annual_kpi.length === 0
+            ? renderEmptyState("barChart", "Chưa có dữ liệu tổng kết KPI", "Báo cáo sẽ tự động tổng hợp khi bạn chấm điểm hoặc Import dữ liệu KPI.")
+            : `<div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mã NV</th><th>Họ và tên</th><th>Chi nhánh</th><th>Trạng thái</th>
+                      <th class="center">Số tháng ĐG</th><th class="num">Điểm TB</th>
+                      <th class="center">A</th><th class="center">B</th><th class="center">C</th><th class="center">D</th>
+                      <th>Xếp loại cuối năm</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${data.annual_kpi
+                      .map(
+                        (r) => `
+                      <tr>
+                        <td style="color:var(--text-muted)">${esc(r.code)}</td>
+                        <td><a href="#" onclick="openEmployeeProfile(${r.id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
+                        <td>${esc(r.department)}</td>
+                        <td>${statusBadge(r.status)}</td>
+                        <td class="center">${r.months_evaluated}</td>
+                        <td class="num"><strong>${r.avg_score || 0}</strong></td>
+                        <td class="center"><span class="badge badge-green">${r.count_a}</span></td>
+                        <td class="center"><span class="badge badge-blue">${r.count_b}</span></td>
+                        <td class="center"><span class="badge badge-amber">${r.count_c}</span></td>
+                        <td class="center"><span class="badge badge-red">${r.count_d}</span></td>
+                        <td><strong>${esc(r.year_end_rank)}</strong></td>
+                      </tr>
+                    `
+                      )
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>`
+        }
+      </div>
+    `;
+  } else if (state.reportTab === "payroll") {
+    inner = data.payroll_by_month.length === 0
+      ? `<div class="card">${renderEmptyState("wallet", "Chưa có dữ liệu quỹ lương", "Tính bảng lương tháng để xem báo cáo biến động quỹ lương và chi phí theo chi nhánh.")}</div>`
+      : `
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Biến động Quỹ lương theo tháng</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tháng</th><th class="center">Số NV</th><th class="num">Lương CB + PC</th><th class="num">Thưởng KPI</th><th class="num">Tổng Thực lĩnh</th></tr></thead>
+              <tbody>
+                ${data.payroll_by_month
+                  .map(
+                    (m) => `<tr>
+                    <td><strong>${esc(fmtMonthLabel(m.month))}</strong></td>
+                    <td class="center">${m.headcount}</td>
+                    <td class="num">${fmtMoney(m.sum_base + m.sum_allowance)}</td>
+                    <td class="num" style="color:var(--success)">${fmtMoney(m.sum_kpi_bonus)}</td>
+                    <td class="num"><strong>${fmtMoney(m.sum_net)}</strong></td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Chi phí nhân sự theo Chi nhánh (Tháng gần nhất)</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Chi nhánh</th><th class="center">Nhân sự</th><th class="num">Thưởng KPI</th><th class="num">Lương TB/NV</th><th class="num">Tổng chi phí</th></tr></thead>
+              <tbody>
+                ${data.payroll_by_dept
+                  .map(
+                    (d) => `<tr>
+                    <td><strong>${esc(d.department)}</strong></td>
+                    <td class="center">${d.records}</td>
+                    <td class="num">${fmtMoney(d.total_kpi_bonus)}</td>
+                    <td class="num">${fmtMoney(d.avg_net)}</td>
+                    <td class="num"><strong>${fmtMoney(d.total_net)}</strong></td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    inner = data.dept_hr.length === 0
+      ? `<div class="card">${renderEmptyState("users", "Chưa có dữ liệu nhân sự", "Thêm nhân viên để xem báo cáo cơ cấu chi nhánh và tình hình tham gia BHXH.")}</div>`
+      : `
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Cơ cấu & Biến động nhân sự theo Chi nhánh</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Chi nhánh / BP</th><th class="center">Đang làm</th><th class="center">Đã nghỉ</th><th class="center">Nam</th><th class="center">Nữ</th></tr></thead>
+              <tbody>
+                ${data.dept_hr
+                  .map(
+                    (d) => `<tr>
+                    <td><strong>${esc(d.department)}</strong></td>
+                    <td class="center"><span class="badge badge-green">${d.active}</span></td>
+                    <td class="center"><span class="badge badge-slate">${d.resigned}</span></td>
+                    <td class="center">${d.male}</td>
+                    <td class="center">${d.female}</td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Tổng hợp Bảo hiểm xã hội</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Trạng thái BHXH</th><th class="center">Số lao động</th><th class="num">Tổng quỹ lương đóng BHXH</th></tr></thead>
+              <tbody>
+                ${
+                  data.bhxh_summary.length === 0
+                    ? `<tr><td colspan="3" class="center" style="color:var(--text-muted)">Chưa có hồ sơ BHXH</td></tr>`
+                    : data.bhxh_summary
+                        .map(
+                          (b) => `<tr>
+                          <td>${statusBadge(b.status)}</td>
+                          <td class="center"><strong>${b.count}</strong></td>
+                          <td class="num">${fmtMoney(b.total_base)}</td>
+                        </tr>`
+                        )
+                        .join("")
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  area.innerHTML = tabsHtml + inner;
+}
+
+function setReportTab(t) {
+  state.reportTab = t;
+  renderReports();
+}
+
+// ---------- Boot ----------
+
+document.addEventListener("DOMContentLoaded", async () => {
+  document.querySelectorAll("[data-icon]").forEach((el) => {
+    el.innerHTML = icon(el.dataset.icon);
+  });
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  document.getElementById("global-month").addEventListener("change", (ev) => {
+    state.month = ev.target.value;
+    renderCurrentTab();
+  });
+
+  document.getElementById("menu-toggle").addEventListener("click", () => {
+    document.getElementById("sidebar").classList.toggle("open");
+  });
+
+  document.getElementById("modal-close").addEventListener("click", closeModal);
+  document.getElementById("modal-backdrop").addEventListener("click", (ev) => {
+    if (ev.target.id === "modal-backdrop") closeModal();
+  });
+
+  document.getElementById("btn-quick-request").addEventListener("click", () => openRequestModal());
+
+  await refreshGlobalState();
+  switchTab("dashboard");
+});
