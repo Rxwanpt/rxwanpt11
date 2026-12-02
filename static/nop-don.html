@@ -195,20 +195,16 @@
       <h2 class="card-title">Thông tin đơn từ</h2>
       <form id="public-req-form" class="grid-2">
         <div class="field">
-          <label for="inp-code">Mã nhân viên (nếu nhớ)</label>
-          <input id="inp-code" name="employee_code" class="input" placeholder="VD: ADN-001" />
-        </div>
-        <div class="field">
-          <label for="inp-phone">Số điện thoại đã đăng ký *</label>
-          <input id="inp-phone" name="phone" class="input" placeholder="VD: 0912345678" />
-        </div>
-        <div class="field">
           <label for="inp-name">Họ và tên *</label>
           <input id="inp-name" name="full_name" class="input" required placeholder="Nhập đầy đủ họ tên của bạn" />
         </div>
         <div class="field">
+          <label for="inp-phone">Số điện thoại đã đăng ký *</label>
+          <input id="inp-phone" name="phone" class="input" required placeholder="VD: 0912345678" />
+        </div>
+        <div class="field full">
           <label for="inp-mgr">Quản lý trực tiếp (Trưởng phòng)</label>
-          <input id="inp-mgr" name="manager_name" class="input" placeholder="VD: Nguyễn Quốc Bảo (tùy chọn)" />
+          <input id="inp-mgr" name="manager_name" class="input" placeholder="Nhập tên quản lý trực tiếp nếu cần (tùy chọn)" />
         </div>
         <div class="field full" style="margin-top:-6px;">
           <div class="hint">Đơn sẽ được gửi tới <strong>Quản lý trực tiếp</strong> xác nhận trước khi tổng hợp lên hệ thống công ty. Dữ liệu nhân sự khác được bảo mật tuyệt đối.</div>
@@ -281,8 +277,8 @@
           <input id="lk-id" type="number" min="1" required class="input" placeholder="VD: 12" />
         </div>
         <div class="field">
-          <label for="lk-verify">SĐT hoặc Mã NV xác minh</label>
-          <input id="lk-verify" required class="input" placeholder="VD: 0912345678 hoặc ADN-001" />
+          <label for="lk-verify">Số điện thoại xác minh</label>
+          <input id="lk-verify" required class="input" placeholder="VD: 0912345678" />
         </div>
         <div class="field full">
           <button type="submit" class="btn btn-full">Kiểm tra kết quả duyệt</button>
@@ -359,7 +355,7 @@
             </div>`;
           fb.classList.remove("hidden");
           document.getElementById("lk-id").value = data.request_id;
-          document.getElementById("lk-verify").value = body.phone || body.employee_code || "";
+          document.getElementById("lk-verify").value = body.phone || "";
           document.getElementById("inp-reason").value = "";
         } catch (err) {
           fb.innerHTML = `<div class="alert alert-error">${err.message}</div>`;

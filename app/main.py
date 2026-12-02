@@ -1316,6 +1316,54 @@ def update_employee(emp_id: int, payload: EmployeeIn):
         conn.close()
 
 
+@app.delete("/api/employees")
+def clear_all_employees():
+    conn = get_conn()
+    try:
+        cnt = conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
+        exec_batch(
+            conn,
+            [
+                ("UPDATE candidates SET converted_employee_id = NULL WHERE converted_employee_id IS NOT NULL", ()),
+                ("DELETE FROM employees", ()),
+            ],
+        )
+        conn.commit()
+        return {"ok": True, "deleted": cnt}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/system/reset-data")
+def reset_all_system_data():
+    conn = get_conn()
+    try:
+        exec_batch(
+            conn,
+            [
+                ("DELETE FROM payroll", ()),
+                ("DELETE FROM rewards_discipline", ()),
+                ("DELETE FROM kpi_evaluations", ()),
+                ("DELETE FROM hr_requests", ()),
+                ("DELETE FROM attendance", ()),
+                ("DELETE FROM social_insurance", ()),
+                ("DELETE FROM contracts", ()),
+                ("DELETE FROM candidates", ()),
+                ("DELETE FROM employees", ()),
+                ("DELETE FROM recruitment_candidates", ()),
+                ("DELETE FROM recruitment_bank", ()),
+                ("DELETE FROM recruitment_deleted", ()),
+                ("DELETE FROM recruitment_snapshots", ()),
+                ("DELETE FROM recruitment_settings", ()),
+                ("DELETE FROM sync_meta WHERE key != 'public_token_secret'", ()),
+            ],
+        )
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
 @app.delete("/api/employees/{emp_id}")
 def delete_employee(emp_id: int):
     conn = get_conn()

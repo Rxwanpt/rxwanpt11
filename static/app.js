@@ -18,6 +18,7 @@ const ICONS = {
   printer: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>`,
   book: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
   external: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+  trash: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`,
 };
 
 function icon(name) {
@@ -387,6 +388,12 @@ async function renderDashboard() {
   const isFresh = s.active_employees === 0 && s.left_employees === 0 && dash.monthly_trends.length === 0;
 
   area.innerHTML = `
+    <div style="display:flex;justify-content:flex-end;margin-bottom:14px">
+      <button class="btn btn-danger btn-sm" onclick="resetAllSystemData()" title="Xóa sạch toàn bộ nhân viên, hợp đồng, chấm công, KPI, đơn từ, bảng lương và tuyển dụng">
+        <span class="btn-icon">${icon("trash")}</span>
+        <span>Xóa toàn bộ dữ liệu</span>
+      </button>
+    </div>
     <div class="kpi-cards-grid">
       <div class="stat-card stat-card--indigo">
         <div class="stat-label"><span>Nhân sự hoạt động</span><span class="stat-icon-pill stat-pill-indigo">${icon("users")}</span></div>
@@ -585,7 +592,7 @@ async function renderEmployees() {
           <div class="toolbar-group">
             <div class="input-with-icon">
               <span class="input-icon">${icon("search")}</span>
-              <input type="text" class="text-input" id="emp-search" placeholder="Tìm tên, mã NV, chức vụ, SĐT, email..." style="width:260px" />
+              <input type="text" class="text-input" id="emp-search" placeholder="Tìm họ tên, chức vụ, phòng ban, SĐT, email..." style="width:275px" />
             </div>
             <select class="select-input" id="emp-dept">
               <option value="">Tất cả phòng ban / BP</option>
@@ -600,6 +607,10 @@ async function renderEmployees() {
             </select>
           </div>
           <div class="toolbar-group">
+            <button class="btn btn-danger" onclick="clearAllEmployees()">
+              <span class="btn-icon">${icon("trash")}</span>
+              <span>Xóa danh sách</span>
+            </button>
             <button class="btn" onclick="openEmployeeImportModal()">
               <span class="btn-icon">${icon("upload")}</span>
               <span>Nhập Excel / CSV</span>
@@ -640,7 +651,7 @@ async function renderEmployees() {
         <table>
           <thead>
             <tr>
-              <th>Mã NV</th><th>Họ và tên</th><th>Phòng ban / BP</th>
+              <th>Họ và tên</th><th>Phòng ban / BP</th>
               <th>Chức vụ</th><th>Liên hệ</th><th class="num">Lương CB</th><th>Trạng thái</th><th class="center">Thao tác</th>
             </tr>
           </thead>
@@ -649,7 +660,6 @@ async function renderEmployees() {
               .map(
                 (e) => `
               <tr>
-                <td style="color:var(--text-muted);font-variant-numeric:tabular-nums">${esc(e.code)}</td>
                 <td><a href="#" onclick="openEmployeeProfile(${e.id});return false;" class="link-btn">${esc(e.full_name)}</a></td>
                 <td>${esc(e.department)}</td>
                 <td style="color:var(--text-secondary)">${esc(e.position)}</td>
@@ -688,11 +698,28 @@ async function deleteEmployee(id, name) {
   renderEmployees();
 }
 
+async function clearAllEmployees() {
+  const total = (state.employees || []).length;
+  if (!confirm(`Bạn chắc chắn muốn XÓA TOÀN BỘ danh sách nhân sự (${total} hồ sơ) cùng hợp đồng, chấm công, KPI, bảng lương và đơn từ liên quan?`)) return;
+  const res = await api("/api/employees", { method: "DELETE" });
+  toast(`Đã xóa toàn bộ danh sách (${res.deleted || total} nhân sự)`, "info");
+  await refreshGlobalState();
+  renderEmployees();
+}
+
+async function resetAllSystemData() {
+  if (!confirm("Bạn chắc chắn muốn XÓA SẠCH TOÀN BỘ DỮ LIỆU trên hệ thống (nhân viên, hợp đồng, chấm công, KPI, đơn từ, bảng lương và tuyển dụng)? Thao tác này không thể hoàn tác.")) return;
+  await api("/api/system/reset-data", { method: "DELETE" });
+  toast("Đã xóa sạch toàn bộ dữ liệu trên hệ thống", "success");
+  await refreshGlobalState();
+  renderCurrentTab();
+}
+
 async function openEmployeeProfile(empId) {
   const data = await api(`/api/employees/${empId}`);
   const e = data.employee;
   openModal(
-    `Hồ sơ 360° — ${e.full_name} (${e.code})`,
+    `Hồ sơ 360° — ${e.full_name}`,
     `
       <div class="profile-kv">
         <div><div class="k">Họ và tên / Giới tính</div><div class="v">${esc(e.full_name)} (${esc(e.gender)})</div></div>
@@ -791,9 +818,9 @@ async function openEmployeeForm(empId = null) {
           </datalist>
         </div>
         <div class="form-field full"><label>Quản lý trực tiếp (Trưởng phòng / Quản lý)</label>
-          <input class="text-input" name="manager_name" list="emp-mgr-list" placeholder="Chọn hoặc nhập tên/mã quản lý trực tiếp..." value="${esc(emp.manager_name || "")}"/>
+          <input class="text-input" name="manager_name" list="emp-mgr-list" placeholder="Chọn hoặc nhập tên quản lý trực tiếp..." value="${esc(emp.manager_name || "")}"/>
           <datalist id="emp-mgr-list">
-            ${mgrOpts.map((m) => `<option value="${esc(m.full_name)}">${esc(m.code)} • ${esc(m.position)} (${esc(m.department)})</option>`).join("")}
+            ${mgrOpts.map((m) => `<option value="${esc(m.full_name)}">${esc(m.position)} (${esc(m.department)})</option>`).join("")}
           </datalist>
         </div>
         <div class="form-field"><label>Số điện thoại</label><input class="text-input" name="phone" value="${esc(emp.phone)}"/></div>
@@ -907,7 +934,6 @@ function mapSpreadsheetRowToEmployee(rawRow) {
   const notes = [rawNote, birthPlace ? `Nơi sinh: ${birthPlace}` : ""].filter(Boolean).join(" • ");
 
   return {
-    code: pick(["ma_nv", "ma_nhan_vien", "ma", "code", "employee_code", "id"]),
     full_name: full_name.replace(/\s+/g, " ").trim(),
     department,
     position: position.replace(/\s+/g, " ").trim(),
@@ -941,7 +967,6 @@ async function downloadEmployeeTemplateXlsx() {
     return;
   }
   const headers = [
-    "Mã NV",
     "Họ và tên",
     "Phòng ban / Chi nhánh",
     "Chức vụ",
@@ -980,7 +1005,6 @@ async function exportEmployeesXlsx() {
     return;
   }
   const data = rows.map((e) => ({
-    "Mã NV": e.code || "",
     "Họ và tên": e.full_name || "",
     "Phòng ban / Chi nhánh": e.department || "",
     "Chức vụ": e.position || "",
@@ -1032,7 +1056,7 @@ function openEmployeeImportModal() {
 
       <label class="modern-check-row">
         <input type="checkbox" id="emp-import-update" checked />
-        <span>Cập nhật tự động nếu trùng Mã NV, Số điện thoại hoặc Họ tên + Phòng ban</span>
+        <span>Cập nhật tự động nếu trùng Số điện thoại hoặc Họ tên + Phòng ban</span>
       </label>
 
       <div id="emp-import-preview"></div>
@@ -1088,12 +1112,11 @@ function openEmployeeImportModal() {
         <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:12px">
           <table>
             <thead>
-              <tr><th>Mã NV</th><th>Họ và tên</th><th>Phòng ban</th><th>Chức vụ</th><th>Liên hệ</th></tr>
+              <tr><th>Họ và tên</th><th>Phòng ban</th><th>Chức vụ</th><th>Liên hệ</th></tr>
             </thead>
             <tbody>
               ${sample.map((r) => `
                 <tr>
-                  <td>${esc(r.code || "Tự động")}</td>
                   <td><strong>${esc(r.full_name)}</strong></td>
                   <td>${esc(r.department)}</td>
                   <td>${esc(r.position)}</td>
@@ -1314,7 +1337,7 @@ function openHireCandidateModal(c) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    toast(`Đã tạo nhân viên ${res.code} kèm hợp đồng ${body.contract_type}`, "success");
+    toast(`Đã tạo hồ sơ nhân viên mới kèm hợp đồng ${body.contract_type}`, "success");
     closeModal();
     await refreshGlobalState();
     renderRecruitment();
@@ -1712,7 +1735,7 @@ async function renderAttendance() {
                     .map(
                       (r) => `
                     <tr>
-                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.emp_code)}</div></td>
+                      <td><strong>${esc(r.full_name)}</strong></td>
                       <td>${esc(r.department)}</td>
                       <td class="num">${r.standard_days}</td>
                       <td class="num"><strong>${r.actual_days}</strong></td>
@@ -2532,7 +2555,7 @@ async function renderPayroll() {
                     .map(
                       (r) => `
                     <tr>
-                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.emp_code)}</div></td>
+                      <td><strong>${esc(r.full_name)}</strong></td>
                       <td>${esc(r.department)}</td>
                       <td class="center">${r.actual_days}/${r.standard_days}${r.ot_hours ? `<div style="font-size:11px;color:var(--accent)">+${r.ot_hours}h OT</div>` : ""}</td>
                       <td class="num">${fmtMoney(r.base_salary + r.allowance)}</td>
@@ -2609,10 +2632,9 @@ function openPayslipModal(r) {
     <div class="payslip-box" id="print-area">
       <div class="payslip-head">
         <div>
-          <div style="font-weight:700;font-size:15px;color:var(--text)">CÔNG TY Ô TÔ ĐÔNG NAM</div>
+          <div style="font-weight:700;font-size:15px;color:var(--text)">PHIẾU LƯƠNG NHÂN SỰ</div>
           <div style="font-size:12px;color:var(--text-muted)">Phiếu thông báo thu nhập cá nhân • ${esc(fmtMonthLabel(r.month))}</div>
         </div>
-        <span class="badge badge-slate">${esc(r.emp_code)}</span>
       </div>
       <div class="payslip-grid">
         <div>Họ và tên: <strong>${esc(r.full_name)}</strong></div>
@@ -2788,7 +2810,7 @@ async function renderReports() {
                 <table>
                   <thead>
                     <tr>
-                      <th>Mã NV</th><th>Họ và tên</th><th>Chi nhánh</th><th>Trạng thái</th>
+                      <th>Họ và tên</th><th>Chi nhánh</th><th>Trạng thái</th>
                       <th class="center">Số tháng ĐG</th><th class="num">Điểm TB</th>
                       <th class="center">A</th><th class="center">B</th><th class="center">C</th><th class="center">D</th>
                       <th>Xếp loại cuối năm</th>
@@ -2799,7 +2821,6 @@ async function renderReports() {
                       .map(
                         (r) => `
                       <tr>
-                        <td style="color:var(--text-muted)">${esc(r.code)}</td>
                         <td><a href="#" onclick="openEmployeeProfile(${r.id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
                         <td>${esc(r.department)}</td>
                         <td>${statusBadge(r.status)}</td>

@@ -127,8 +127,8 @@
       <p class="hint" style="margin-top:-6px;margin-bottom:14px;">Chỉ xem và duyệt đơn thuộc nhân sự do bạn phụ trách, không truy cập dữ liệu lương hoặc phòng ban khác.</p>
       <form id="mgr-login-form" class="grid-2">
         <div class="field full">
-          <label for="mgr-ident">Mã nhân viên hoặc Họ tên *</label>
-          <input id="mgr-ident" required class="input" placeholder="VD: QL-01 hoặc Nguyễn Quốc Bảo" />
+          <label for="mgr-ident">Họ và tên *</label>
+          <input id="mgr-ident" required class="input" placeholder="Nhập họ tên quản lý của bạn" />
         </div>
         <div class="field full">
           <label for="mgr-phone">Số điện thoại đã đăng ký *</label>
@@ -266,7 +266,7 @@
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
                 <div>
                   <div class="hint">${esc(r.request_code)} • Gửi ngày ${esc(r.created_at)}</div>
-                  <div style="font-weight:700;font-size:15.5px;">${esc(r.full_name)} <span class="hint">(${esc(r.emp_code)} • ${esc(r.position)})</span></div>
+                  <div style="font-weight:700;font-size:15.5px;">${esc(r.full_name)} <span class="hint">(${esc(r.position)})</span></div>
                 </div>
                 ${statusPill(r.status)}
               </div>
@@ -337,12 +337,12 @@
 
       function enterWorkspace(mgr, members) {
         teamMembers = members || [];
-        document.getElementById("mgr-title").textContent = `${mgr.full_name} (${mgr.code})`;
+        document.getElementById("mgr-title").textContent = mgr.full_name;
         document.getElementById("mgr-sub").textContent = `${mgr.position} • ${mgr.department} • Phụ trách ${teamMembers.length} nhân sự`;
         const sel = document.getElementById("ms-emp");
         sel.innerHTML = teamMembers.length === 0
           ? '<option value="">Chưa có nhân sự nào thuộc nhóm này</option>'
-          : teamMembers.map(m => `<option value="${m.id}">${esc(m.full_name)} (${esc(m.code)} • ${esc(m.position)})</option>`).join("");
+          : teamMembers.map(m => `<option value="${m.id}">${esc(m.full_name)} (${esc(m.position)})</option>`).join("");
         document.getElementById("login-card").classList.add("hidden");
         document.getElementById("mgr-workspace").classList.remove("hidden");
         loadRequests();
