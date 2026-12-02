@@ -307,9 +307,10 @@ function renderTrendSvg(trends) {
 function switchTab(tab) {
   state.tab = tab;
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  const [title, sub] = TAB_META[tab] || ["Hệ thống HR", ""];
+  const [title] = TAB_META[tab] || ["Hệ thống HR", ""];
   document.getElementById("page-title").textContent = title;
-  document.getElementById("page-subtitle").textContent = sub;
+  const subEl = document.getElementById("page-subtitle");
+  if (subEl) subEl.remove();
   document.getElementById("sidebar").classList.remove("open");
   renderCurrentTab();
 }
