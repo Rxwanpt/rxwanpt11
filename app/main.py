@@ -227,6 +227,7 @@ class EmployeeIn(BaseModel):
     cccd_place: str = "Cục CSQLHC về TTXH"
     phone: str = ""
     email: str = ""
+    contact_other: str = ""
     address: str = ""
     department: str
     position: str
@@ -237,6 +238,11 @@ class EmployeeIn(BaseModel):
     bank_account: str = ""
     bank_name: str = "MB Bank"
     notes: str = ""
+
+
+class EmployeeImportIn(BaseModel):
+    rows: List[Dict[str, Any]] = Field(default_factory=list)
+    update_existing: bool = True
 
 
 class ContractIn(BaseModel):
@@ -520,9 +526,13 @@ def list_employees(search: str = "", department: str = "", status: str = ""):
         sql = "SELECT * FROM employees WHERE 1=1"
         params: List[Any] = []
         if search:
-            sql += " AND (LOWER(full_name) LIKE ? OR LOWER(code) LIKE ? OR cccd LIKE ? OR phone LIKE ?)"
+            sql += (
+                " AND (LOWER(full_name) LIKE ? OR LOWER(code) LIKE ? OR cccd LIKE ? "
+                "OR phone LIKE ? OR LOWER(email) LIKE ? OR LOWER(contact_other) LIKE ? "
+                "OR LOWER(position) LIKE ? OR LOWER(department) LIKE ?)"
+            )
             q = f"%{search.lower()}%"
-            params.extend([q, q, q, q])
+            params.extend([q, q, q, q, q, q, q, q])
         if department:
             sql += " AND department = ?"
             params.append(department)
@@ -571,14 +581,14 @@ def create_employee(payload: EmployeeIn):
             """
             INSERT INTO employees (
                 code, full_name, gender, dob, cccd, cccd_date, cccd_place,
-                phone, email, address, department, position, join_date, status,
+                phone, email, contact_other, address, department, position, join_date, status,
                 base_salary, allowance, bank_account, bank_name, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 code, payload.full_name, payload.gender, payload.dob, payload.cccd,
                 payload.cccd_date, payload.cccd_place, payload.phone, payload.email,
-                payload.address, payload.department, payload.position,
+                payload.contact_other, payload.address, payload.department, payload.position,
                 payload.join_date or date.today().isoformat(), payload.status,
                 payload.base_salary, payload.allowance, payload.bank_account,
                 payload.bank_name, payload.notes,
@@ -586,6 +596,148 @@ def create_employee(payload: EmployeeIn):
         )
         conn.commit()
         return dict(conn.execute("SELECT * FROM employees WHERE id=?", (cur.lastrowid,)).fetchone())
+    finally:
+        conn.close()
+
+
+@app.post("/api/employees/import")
+def import_employees_bulk(payload: EmployeeImportIn):
+    conn = get_conn()
+    try:
+        created = 0
+        updated = 0
+        skipped = 0
+
+        existing_rows = conn.execute("SELECT * FROM employees").fetchall()
+        used_codes = {str(r["code"]).strip().upper() for r in existing_rows if r["code"]}
+        next_num = (conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM employees").fetchone()[0]) or 1
+
+        def _next_emp_code() -> str:
+            nonlocal next_num
+            while True:
+                cand = f"ADN-{next_num:03d}"
+                next_num += 1
+                if cand.upper() not in used_codes:
+                    used_codes.add(cand.upper())
+                    return cand
+
+        def _norm_phone(val: Any) -> str:
+            raw = str(val or "").strip()
+            digits = re.sub(r"\D+", "", raw)
+            if len(digits) == 9 and digits[0] in "35789":
+                return "0" + digits
+            return raw
+
+        def _parse_money(val: Any, default: Optional[int] = None) -> Optional[int]:
+            if val is None or str(val).strip() == "":
+                return default
+            digits = re.sub(r"[^\d-]", "", str(val))
+            if not digits or digits == "-":
+                return default
+            try:
+                return int(digits)
+            except ValueError:
+                return default
+
+        for item in payload.rows:
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            full_name = str(item.get("full_name") or "").strip()
+            if not full_name:
+                skipped += 1
+                continue
+
+            code = str(item.get("code") or "").strip()
+            phone = _norm_phone(item.get("phone"))
+            phone_digits = re.sub(r"\D+", "", phone)
+            email = str(item.get("email") or "").strip()
+            contact_other = str(item.get("contact_other") or "").strip()
+            department = str(item.get("department") or "").strip() or "Phòng HCNS"
+            position = str(item.get("position") or "").strip() or "Nhân viên"
+            gender = str(item.get("gender") or "").strip() or "Nam"
+            dob = str(item.get("dob") or "").strip()
+            cccd = str(item.get("cccd") or "").strip()
+            address = str(item.get("address") or "").strip()
+            join_date = str(item.get("join_date") or "").strip() or date.today().isoformat()
+            status = str(item.get("status") or "").strip() or "Đang làm việc"
+            base_salary = _parse_money(item.get("base_salary"), None)
+            allowance = _parse_money(item.get("allowance"), None)
+            bank_account = str(item.get("bank_account") or "").strip()
+            bank_name = str(item.get("bank_name") or "").strip()
+            notes = str(item.get("notes") or "").strip()
+
+            existing = None
+            if code:
+                existing = conn.execute("SELECT * FROM employees WHERE LOWER(code)=LOWER(?)", (code,)).fetchone()
+            if not existing and phone_digits:
+                for er in conn.execute("SELECT * FROM employees WHERE phone != ''").fetchall():
+                    if re.sub(r"\D+", "", str(er["phone"] or "")) == phone_digits:
+                        existing = er
+                        break
+            if not existing:
+                existing = conn.execute(
+                    "SELECT * FROM employees WHERE LOWER(full_name)=LOWER(?) AND LOWER(department)=LOWER(?)",
+                    (full_name, department),
+                ).fetchone()
+
+            if existing:
+                if not payload.update_existing:
+                    skipped += 1
+                    continue
+                conn.execute(
+                    """
+                    UPDATE employees SET
+                        full_name=?, gender=?, dob=?, cccd=?, phone=?, email=?, contact_other=?,
+                        address=?, department=?, position=?, join_date=?, status=?,
+                        base_salary=?, allowance=?, bank_account=?, bank_name=?, notes=?
+                    WHERE id=?
+                    """,
+                    (
+                        full_name,
+                        gender if item.get("gender") else existing["gender"],
+                        dob or existing["dob"],
+                        cccd or existing["cccd"],
+                        phone or existing["phone"],
+                        email or existing["email"],
+                        contact_other or (existing["contact_other"] if "contact_other" in existing.keys() else ""),
+                        address or existing["address"],
+                        str(item.get("department") or "").strip() or existing["department"],
+                        str(item.get("position") or "").strip() or existing["position"],
+                        str(item.get("join_date") or "").strip() or existing["join_date"],
+                        str(item.get("status") or "").strip() or existing["status"],
+                        base_salary if base_salary is not None else existing["base_salary"],
+                        allowance if allowance is not None else existing["allowance"],
+                        bank_account or existing["bank_account"],
+                        bank_name or existing["bank_name"],
+                        notes or existing["notes"],
+                        existing["id"],
+                    ),
+                )
+                updated += 1
+            else:
+                final_code = code if (code and code.upper() not in used_codes) else _next_emp_code()
+                used_codes.add(final_code.upper())
+                conn.execute(
+                    """
+                    INSERT INTO employees (
+                        code, full_name, gender, dob, cccd, cccd_date, cccd_place,
+                        phone, email, contact_other, address, department, position, join_date, status,
+                        base_salary, allowance, bank_account, bank_name, notes
+                    ) VALUES (?, ?, ?, ?, ?, '', 'Cục CSQLHC về TTXH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        final_code, full_name, gender, dob, cccd,
+                        phone, email, contact_other, address, department, position, join_date, status,
+                        base_salary if base_salary is not None else 9000000,
+                        allowance if allowance is not None else 1500000,
+                        bank_account, bank_name or "MB Bank", notes,
+                    ),
+                )
+                created += 1
+
+        conn.commit()
+        return {"ok": True, "created": created, "updated": updated, "skipped": skipped, "total": created + updated}
     finally:
         conn.close()
 
@@ -601,14 +753,14 @@ def update_employee(emp_id: int, payload: EmployeeIn):
             """
             UPDATE employees SET
                 full_name=?, gender=?, dob=?, cccd=?, cccd_date=?, cccd_place=?,
-                phone=?, email=?, address=?, department=?, position=?, join_date=?,
+                phone=?, email=?, contact_other=?, address=?, department=?, position=?, join_date=?,
                 status=?, base_salary=?, allowance=?, bank_account=?, bank_name=?, notes=?
             WHERE id=?
             """,
             (
                 payload.full_name, payload.gender, payload.dob, payload.cccd,
                 payload.cccd_date, payload.cccd_place, payload.phone, payload.email,
-                payload.address, payload.department, payload.position, payload.join_date,
+                payload.contact_other, payload.address, payload.department, payload.position, payload.join_date,
                 payload.status, payload.base_salary, payload.allowance, payload.bank_account,
                 payload.bank_name, payload.notes, emp_id,
             ),

@@ -51,6 +51,27 @@ const BRANCHES = [
   "Ban Giám đốc",
 ];
 
+const SUGGESTED_POSITIONS = [
+  "Giám đốc",
+  "Phó Giám đốc",
+  "Quản lý chi nhánh",
+  "Trưởng phòng",
+  "Phó phòng",
+  "Nhân viên Kinh doanh",
+  "NV Hotline / CSKH",
+  "Kế toán",
+  "Hành chính - Nhân sự",
+  "Marketing",
+];
+
+function getAllDepartments() {
+  const set = new Set([...BRANCHES, "Phòng Kế toán", "Phòng Marketing", "Quản lý"]);
+  (state.employees || []).forEach((e) => {
+    if (e.department) set.add(e.department);
+  });
+  return Array.from(set);
+}
+
 const REQUEST_TYPES = [
   "Đơn xin nghỉ phép",
   "Đơn xin nghỉ ốm",
@@ -533,6 +554,7 @@ async function renderDashboard() {
 
 async function renderEmployees() {
   const area = document.getElementById("content-area");
+  const deptOpts = getAllDepartments();
   area.innerHTML = `
     <div class="card">
       <div class="card-body">
@@ -540,11 +562,11 @@ async function renderEmployees() {
           <div class="toolbar-group">
             <div class="input-with-icon">
               <span class="input-icon">${icon("search")}</span>
-              <input type="text" class="text-input" id="emp-search" placeholder="Tìm tên, mã NV, CCCD, SĐT..." style="width:240px" />
+              <input type="text" class="text-input" id="emp-search" placeholder="Tìm tên, mã NV, chức vụ, SĐT, email..." style="width:260px" />
             </div>
             <select class="select-input" id="emp-dept">
-              <option value="">Tất cả chi nhánh / BP</option>
-              ${BRANCHES.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join("")}
+              <option value="">Tất cả phòng ban / BP</option>
+              ${deptOpts.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join("")}
             </select>
             <select class="select-input" id="emp-status">
               <option value="">Tất cả trạng thái</option>
@@ -554,10 +576,20 @@ async function renderEmployees() {
               <option value="Đã nghỉ việc">Đã nghỉ việc</option>
             </select>
           </div>
-          <button class="btn btn-primary" onclick="openEmployeeForm()">
-            <span class="btn-icon">${icon("plus")}</span>
-            <span>Thêm nhân viên</span>
-          </button>
+          <div class="toolbar-group">
+            <button class="btn" onclick="openEmployeeImportModal()">
+              <span class="btn-icon">${icon("upload")}</span>
+              <span>Nhập Excel / CSV</span>
+            </button>
+            <button class="btn" onclick="exportEmployeesXlsx()">
+              <span class="btn-icon">${icon("download")}</span>
+              <span>Xuất Excel</span>
+            </button>
+            <button class="btn btn-primary" onclick="openEmployeeForm()">
+              <span class="btn-icon">${icon("plus")}</span>
+              <span>Thêm nhân viên</span>
+            </button>
+          </div>
         </div>
         <div id="emp-table-wrap"></div>
       </div>
@@ -574,8 +606,9 @@ async function renderEmployees() {
       wrap.innerHTML = renderEmptyState(
         "users",
         "Chưa có hồ sơ nhân sự",
-        "Thêm nhân viên mới, tiếp nhận ứng viên từ Web Tuyển Dụng hoặc Import file CSV KPI.",
-        `<button class="btn btn-primary" onclick="openEmployeeForm()">Thêm nhân viên đầu tiên</button>`
+        "Thêm nhân viên/quản lý mới, nhập từ file Excel/CSV hoặc tiếp nhận từ Web Tuyển dụng.",
+        `<button class="btn btn-primary" onclick="openEmployeeForm()">Thêm nhân viên đầu tiên</button>
+         <button class="btn" onclick="openEmployeeImportModal()">Nhập file Excel / CSV</button>`
       );
       return;
     }
@@ -584,8 +617,8 @@ async function renderEmployees() {
         <table>
           <thead>
             <tr>
-              <th>Mã NV</th><th>Họ và tên</th><th>Chi nhánh / BP</th>
-              <th>Chức danh</th><th>Điện thoại</th><th class="num">Lương CB</th><th>Trạng thái</th><th class="center">Thao tác</th>
+              <th>Mã NV</th><th>Họ và tên</th><th>Phòng ban / BP</th>
+              <th>Chức vụ</th><th>Liên hệ</th><th class="num">Lương CB</th><th>Trạng thái</th><th class="center">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -597,7 +630,10 @@ async function renderEmployees() {
                 <td><a href="#" onclick="openEmployeeProfile(${e.id});return false;" class="link-btn">${esc(e.full_name)}</a></td>
                 <td>${esc(e.department)}</td>
                 <td style="color:var(--text-secondary)">${esc(e.position)}</td>
-                <td style="font-variant-numeric:tabular-nums">${esc(e.phone || "—")}</td>
+                <td style="font-variant-numeric:tabular-nums">
+                  <div>${esc(e.phone || "—")}</div>
+                  ${(e.email || e.contact_other) ? `<div style="font-size:12px;color:var(--text-muted)">${esc([e.email, e.contact_other].filter(Boolean).join(" • "))}</div>` : ""}
+                </td>
                 <td class="num">${fmtMoney(e.base_salary)}</td>
                 <td>${statusBadge(e.status)}</td>
                 <td class="center" style="white-space:nowrap">
@@ -641,8 +677,10 @@ async function openEmployeeProfile(empId) {
         <div><div class="k">Trạng thái</div><div class="v">${statusBadge(e.status)}</div></div>
         <div><div class="k">Số CCCD</div><div class="v">${esc(e.cccd || "—")} ${e.cccd_date ? `(${esc(e.cccd_date)})` : ""}</div></div>
         <div><div class="k">Chi nhánh / Bộ phận</div><div class="v">${esc(e.department)}</div></div>
-        <div><div class="k">Chức danh</div><div class="v">${esc(e.position)}</div></div>
-        <div><div class="k">Liên hệ</div><div class="v">${esc(e.phone || "—")} ${e.email ? `• ${esc(e.email)}` : ""}</div></div>
+        <div><div class="k">Chức vụ / Chức danh</div><div class="v">${esc(e.position)}</div></div>
+        <div><div class="k">SĐT &amp; Email</div><div class="v">${esc(e.phone || "—")}${e.email ? ` • ${esc(e.email)}` : ""}</div></div>
+        <div><div class="k">Phương thức liên lạc khác</div><div class="v">${esc(e.contact_other || "—")}</div></div>
+        <div><div class="k">Địa chỉ</div><div class="v">${esc(e.address || "—")}</div></div>
         <div><div class="k">Lương CB + Phụ cấp</div><div class="v">${fmtMoney(e.base_salary)} + ${fmtMoney(e.allowance)}</div></div>
         <div><div class="k">Tài khoản ngân hàng</div><div class="v">${esc(e.bank_name)} ${e.bank_account ? `— ${esc(e.bank_account)}` : ""}</div></div>
       </div>
@@ -689,7 +727,7 @@ async function openEmployeeProfile(empId) {
 async function openEmployeeForm(empId = null) {
   let emp = {
     full_name: "", gender: "Nam", dob: "", cccd: "", cccd_date: "", cccd_place: "Cục CSQLHC về TTXH",
-    phone: "", email: "", address: "", department: "CN Mê Linh", position: "Nhân viên Kinh doanh",
+    phone: "", email: "", contact_other: "", address: "", department: "CN Mê Linh", position: "Nhân viên Kinh doanh",
     join_date: new Date().toISOString().slice(0, 10), status: "Đang làm việc",
     base_salary: 9000000, allowance: 1800000, bank_account: "", bank_name: "MB Bank", notes: "",
   };
@@ -698,7 +736,8 @@ async function openEmployeeForm(empId = null) {
     emp = res.employee;
   }
 
-  openModal(empId ? `Cập nhật — ${emp.full_name}` : "Thêm mới nhân viên", `
+  const deptOpts = getAllDepartments();
+  openModal(empId ? `Cập nhật — ${emp.full_name}` : "Thêm mới nhân viên / quản lý", `
     <form id="emp-form">
       <div class="form-grid">
         <div class="form-field"><label>Họ và tên *</label><input class="text-input" name="full_name" required value="${esc(emp.full_name)}"/></div>
@@ -710,14 +749,21 @@ async function openEmployeeForm(empId = null) {
         </div>
         <div class="form-field"><label>Số CCCD</label><input class="text-input" name="cccd" value="${esc(emp.cccd)}"/></div>
         <div class="form-field"><label>Ngày sinh</label><input type="text" class="text-input" name="dob" placeholder="VD: 1996 hoặc 1996-05-12" value="${esc(emp.dob)}"/></div>
-        <div class="form-field"><label>Chi nhánh / Phòng ban *</label>
-          <select class="select-input" name="department">
-            ${BRANCHES.map((b) => `<option value="${esc(b)}" ${emp.department === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
-          </select>
+        <div class="form-field"><label>Phòng ban / Chi nhánh *</label>
+          <input class="text-input" name="department" list="emp-dept-list" required value="${esc(emp.department)}"/>
+          <datalist id="emp-dept-list">
+            ${deptOpts.map((b) => `<option value="${esc(b)}">`).join("")}
+          </datalist>
         </div>
-        <div class="form-field"><label>Chức danh *</label><input class="text-input" name="position" required value="${esc(emp.position)}"/></div>
+        <div class="form-field"><label>Chức vụ / Chức danh *</label>
+          <input class="text-input" name="position" list="emp-pos-list" required value="${esc(emp.position)}"/>
+          <datalist id="emp-pos-list">
+            ${SUGGESTED_POSITIONS.map((p) => `<option value="${esc(p)}">`).join("")}
+          </datalist>
+        </div>
         <div class="form-field"><label>Số điện thoại</label><input class="text-input" name="phone" value="${esc(emp.phone)}"/></div>
         <div class="form-field"><label>Email</label><input class="text-input" name="email" value="${esc(emp.email)}"/></div>
+        <div class="form-field full"><label>Phương thức liên lạc khác (Zalo / Facebook / Teams...)</label><input class="text-input" name="contact_other" placeholder="VD: Zalo 0901234567, fb.com/..." value="${esc(emp.contact_other || "")}"/></div>
         <div class="form-field"><label>Ngày vào làm</label><input type="date" class="text-input" name="join_date" value="${esc(emp.join_date)}"/></div>
         <div class="form-field"><label>Trạng thái</label>
           <select class="select-input" name="status">
@@ -729,6 +775,7 @@ async function openEmployeeForm(empId = null) {
         <div class="form-field"><label>Số tài khoản</label><input class="text-input" name="bank_account" value="${esc(emp.bank_account)}"/></div>
         <div class="form-field"><label>Ngân hàng</label><input class="text-input" name="bank_name" value="${esc(emp.bank_name)}"/></div>
         <div class="form-field full"><label>Địa chỉ</label><input class="text-input" name="address" value="${esc(emp.address)}"/></div>
+        <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes" value="${esc(emp.notes || "")}"/></div>
       </div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Hủy</button>
@@ -752,6 +799,234 @@ async function openEmployeeForm(empId = null) {
     closeModal();
     await refreshGlobalState();
     renderEmployees();
+  };
+}
+
+function normalizeSpreadsheetHeader(h) {
+  return String(h || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function mapSpreadsheetRowToEmployee(rawRow) {
+  const normMap = {};
+  Object.entries(rawRow || {}).forEach(([k, v]) => {
+    const nk = normalizeSpreadsheetHeader(k);
+    if (nk && v !== undefined && v !== null && String(v).trim() !== "") {
+      normMap[nk] = String(v).trim();
+    }
+  });
+  const pick = (keys) => {
+    for (const k of keys) {
+      if (normMap[k] !== undefined) return normMap[k];
+    }
+    return "";
+  };
+
+  const full_name = pick(["ho_va_ten", "ho_ten", "ten", "nhan_vien", "quan_ly", "name", "full_name"]);
+  if (!full_name) return null;
+
+  return {
+    code: pick(["ma_nv", "ma_nhan_vien", "ma", "code", "employee_code", "id"]),
+    full_name,
+    department: pick(["phong_ban_chi_nhanh", "phong_ban", "chi_nhanh", "bo_phan", "khoi", "department", "branch"]) || "Phòng HCNS",
+    position: pick(["chuc_vu_chuc_danh", "chuc_vu", "chuc_danh", "vi_tri", "vai_tro", "position", "role", "title"]) || "Nhân viên",
+    gender: pick(["gioi_tinh", "gender"]) || "Nam",
+    dob: pick(["ngay_sinh", "nam_sinh", "dob"]),
+    phone: pick(["so_dien_thoai", "dien_thoai", "sdt", "phone", "mobile", "tel", "hotline"]),
+    email: pick(["email", "mail", "gmail"]),
+    contact_other: pick(["lien_he_khac_zalo_fb", "phuong_thuc_lien_lac", "lien_he_khac", "lien_he", "lien_lac", "zalo", "facebook", "fb", "contact", "contact_other"]),
+    address: pick(["dia_chi", "que_quan", "address"]),
+    cccd: pick(["cccd", "so_cccd", "cmnd"]),
+    join_date: pick(["ngay_vao_lam", "ngay_nhan_viec", "join_date"]),
+    status: pick(["trang_thai", "status"]) || "Đang làm việc",
+    base_salary: pick(["luong_co_ban", "luong_cb", "luong", "base_salary", "salary"]),
+    allowance: pick(["phu_cap", "allowance"]),
+    bank_account: pick(["so_tai_khoan", "stk", "bank_account"]),
+    bank_name: pick(["ngan_hang", "bank", "bank_name"]),
+    notes: pick(["ghi_chu", "notes", "note"]),
+  };
+}
+
+function downloadEmployeeTemplateXlsx() {
+  if (typeof XLSX === "undefined") {
+    toast("Không tải được bộ tạo file Excel", "error");
+    return;
+  }
+  const headers = [
+    "Mã NV",
+    "Họ và tên",
+    "Phòng ban / Chi nhánh",
+    "Chức vụ",
+    "Giới tính",
+    "Ngày sinh",
+    "Số điện thoại",
+    "Email",
+    "Liên hệ khác (Zalo/FB)",
+    "Địa chỉ",
+    "CCCD",
+    "Ngày vào làm",
+    "Trạng thái",
+    "Lương cơ bản",
+    "Phụ cấp",
+    "Số tài khoản",
+    "Ngân hàng",
+    "Ghi chú",
+  ];
+  const ws = XLSX.utils.aoa_to_sheet([headers]);
+  ws["!cols"] = headers.map((h) => ({ wch: Math.max(16, h.length + 4) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Danh_Sach_Nhan_Su");
+  XLSX.writeFile(wb, "Mau_Danh_Sach_Nhan_Su.xlsx");
+}
+
+async function exportEmployeesXlsx() {
+  if (typeof XLSX === "undefined") {
+    toast("Không tải được bộ xuất file Excel", "error");
+    return;
+  }
+  const rows = await api("/api/employees");
+  if (!rows || rows.length === 0) {
+    toast("Chưa có nhân viên nào để xuất Excel", "warn");
+    return;
+  }
+  const data = rows.map((e) => ({
+    "Mã NV": e.code || "",
+    "Họ và tên": e.full_name || "",
+    "Phòng ban / Chi nhánh": e.department || "",
+    "Chức vụ": e.position || "",
+    "Giới tính": e.gender || "",
+    "Ngày sinh": e.dob || "",
+    "Số điện thoại": e.phone || "",
+    "Email": e.email || "",
+    "Liên hệ khác (Zalo/FB)": e.contact_other || "",
+    "Địa chỉ": e.address || "",
+    "CCCD": e.cccd || "",
+    "Ngày vào làm": e.join_date || "",
+    "Trạng thái": e.status || "",
+    "Lương cơ bản": e.base_salary || 0,
+    "Phụ cấp": e.allowance || 0,
+    "Số tài khoản": e.bank_account || "",
+    "Ngân hàng": e.bank_name || "",
+    "Ghi chú": e.notes || "",
+  }));
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Nhan_Su");
+  XLSX.writeFile(wb, `Danh_Sach_Nhan_Su_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+function openEmployeeImportModal() {
+  let parsedRows = [];
+
+  openModal("Nhập tệp danh sách Nhân viên / Quản lý (Excel, CSV)", `
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div style="padding:12px 14px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;font-size:13.5px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          Hỗ trợ <strong>.xlsx, .xls, .csv</strong> với các cột: Họ tên, Phòng ban, Chức vụ, SĐT, Email, Zalo/FB, Lương...
+        </div>
+        <button type="button" class="btn btn-sm" onclick="downloadEmployeeTemplateXlsx()">
+          <span class="btn-icon">${icon("download")}</span>
+          <span>Tải file Excel mẫu</span>
+        </button>
+      </div>
+
+      <div class="form-field">
+        <label>Chọn file Excel hoặc CSV *</label>
+        <input type="file" id="emp-import-file" accept=".xlsx,.xls,.csv" class="text-input" style="height:auto;padding:8px" />
+      </div>
+
+      <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer">
+        <input type="checkbox" id="emp-import-update" checked />
+        <span>Cập nhật nếu đã có (khớp theo Mã NV, Số điện thoại hoặc Họ tên + Phòng ban)</span>
+      </label>
+
+      <div id="emp-import-preview"></div>
+
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="button" class="btn btn-primary" id="btn-confirm-emp-import" disabled>Xác nhận nhập vào hệ thống</button>
+      </div>
+    </div>
+  `, 760);
+
+  const fileInput = document.getElementById("emp-import-file");
+  const previewEl = document.getElementById("emp-import-preview");
+  const confirmBtn = document.getElementById("btn-confirm-emp-import");
+
+  fileInput.onchange = async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    if (typeof XLSX === "undefined") {
+      toast("Bộ đọc Excel chưa sẵn sàng, hãy tải lại trang", "error");
+      return;
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array" });
+      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+      const rawJson = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+      parsedRows = rawJson.map(mapSpreadsheetRowToEmployee).filter(Boolean);
+
+      if (parsedRows.length === 0) {
+        confirmBtn.disabled = true;
+        previewEl.innerHTML = `<div style="padding:10px 12px;background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:8px;color:var(--warning)">Không tìm thấy dòng hợp lệ nào (cần ít nhất cột <strong>Họ và tên</strong>).</div>`;
+        return;
+      }
+
+      confirmBtn.disabled = false;
+      const sample = parsedRows.slice(0, 8);
+      previewEl.innerHTML = `
+        <div style="font-weight:600;margin-bottom:8px;color:var(--success)">Tìm thấy ${parsedRows.length} hồ sơ nhân sự/quản lý sẵn sàng nhập:</div>
+        <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:8px">
+          <table>
+            <thead>
+              <tr><th>Mã NV</th><th>Họ và tên</th><th>Phòng ban</th><th>Chức vụ</th><th>Liên hệ</th></tr>
+            </thead>
+            <tbody>
+              ${sample.map((r) => `
+                <tr>
+                  <td>${esc(r.code || "Tự động")}</td>
+                  <td><strong>${esc(r.full_name)}</strong></td>
+                  <td>${esc(r.department)}</td>
+                  <td>${esc(r.position)}</td>
+                  <td>${esc([r.phone, r.email, r.contact_other].filter(Boolean).join(" • ") || "—")}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+        ${parsedRows.length > 8 ? `<div style="font-size:12.5px;color:var(--text-muted);margin-top:6px">...và ${parsedRows.length - 8} người khác.</div>` : ""}
+      `;
+    } catch (err) {
+      confirmBtn.disabled = true;
+      previewEl.innerHTML = `<div style="padding:10px 12px;background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:8px;color:var(--danger)">Không đọc được file: ${esc(err.message)}</div>`;
+    }
+  };
+
+  confirmBtn.onclick = async () => {
+    if (parsedRows.length === 0) return;
+    confirmBtn.disabled = true;
+    try {
+      const update_existing = document.getElementById("emp-import-update").checked;
+      const res = await api("/api/employees/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rows: parsedRows, update_existing }),
+      });
+      toast(`Đã nhập ${res.created} mới, cập nhật ${res.updated}` + (res.skipped ? `, bỏ qua ${res.skipped}` : ""), "success");
+      closeModal();
+      await refreshGlobalState();
+      renderEmployees();
+    } catch (err) {
+      confirmBtn.disabled = false;
+      toast(`Lỗi nhập danh sách: ${err.message}`, "error");
+    }
   };
 }
 

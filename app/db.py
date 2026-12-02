@@ -49,6 +49,7 @@ def init_schema(conn: Any) -> None:
             cccd_place TEXT DEFAULT 'Cục CSQLHC về TTXH',
             phone TEXT DEFAULT '',
             email TEXT DEFAULT '',
+            contact_other TEXT DEFAULT '',
             address TEXT DEFAULT '',
             department TEXT NOT NULL,
             position TEXT NOT NULL,
@@ -245,6 +246,9 @@ def init_schema(conn: Any) -> None:
         );
         """
     )
+    emp_cols = {r[1] for r in conn.execute("PRAGMA table_info(employees)").fetchall()}
+    if "contact_other" not in emp_cols:
+        conn.execute("ALTER TABLE employees ADD COLUMN contact_other TEXT DEFAULT ''")
     conn.commit()
 
 
