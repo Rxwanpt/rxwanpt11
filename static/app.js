@@ -396,7 +396,7 @@ async function renderDashboard() {
                 <span class="onboard-step">2</span>
                 <div>
                   <div style="font-weight:600">Thêm hồ sơ nhân sự hoặc Import bảng KPI CSV</div>
-                  <div style="font-size:12.5px;color:var(--text-muted)">Nhập nhân viên thủ công hoặc tải file CSV KPI PKD Auto Đông Nam để tự động tạo danh sách nhân sự.</div>
+                  <div style="font-size:12.5px;color:var(--text-muted)">Nhập nhân viên thủ công hoặc tải file CSV bảng xếp hạng KPI để tự động tạo danh sách nhân sự.</div>
                 </div>
               </div>
               <div style="display:flex;gap:8px">
@@ -1666,7 +1666,7 @@ async function renderKpi() {
         ${renderEmptyState(
           "award",
           `Chưa có dữ liệu KPI ${fmtMonthLabel(state.month)}`,
-          "Import file CSV bảng xếp hạng KPI theo chuẩn PKD Auto Đông Nam, tải file CSV mẫu hoặc khởi tạo từ danh sách nhân sự.",
+          "Import file CSV bảng xếp hạng KPI theo chuẩn mẫu, tải file CSV mẫu hoặc khởi tạo từ danh sách nhân sự.",
           `
             <button class="btn btn-primary" onclick="openKpiImportModal()">Import CSV KPI</button>
             <button class="btn" onclick="initKpiMonth()">Khởi tạo từ danh sách NV</button>
@@ -1693,7 +1693,7 @@ async function renderKpi() {
     bodyHtml = `
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">BẢNG XẾP HẠNG KPI ${esc(fmtMonthLabel(state.month).toUpperCase())} — PKD AUTO ĐÔNG NAM</h3>
+          <h3 class="card-title">BẢNG XẾP HẠNG KPI ${esc(fmtMonthLabel(state.month).toUpperCase())}</h3>
           <span style="font-size:12px;color:var(--text-muted)">Chọn tên nhân viên hoặc ô điểm để chấm điểm</span>
         </div>
         <div class="kpi-matrix-wrap">
@@ -1893,7 +1893,7 @@ function openInitKpiPeriodModal() {
 }
 
 function openKpiGuideModal() {
-  openModal("Quy chế Đánh giá KPI — PKD Auto Đông Nam", `
+  openModal("Quy chế Đánh giá KPI", `
     <div style="font-size:13px;display:flex;flex-direction:column;gap:14px">
       <div style="padding:12px 14px;background:var(--accent-soft);border:1px solid #c7d2fe;border-radius:8px">
         <strong>Xếp loại xét thưởng cuối năm:</strong>
@@ -2042,7 +2042,7 @@ function openKpiImportModal() {
   openModal("Import Bảng xếp hạng KPI (CSV)", `
     <form id="kpi-import-form">
       <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
-        Chọn file CSV theo cấu trúc <strong>BẢNG XẾP HẠNG KPI THÁNG ... - PKD AUTO ĐÔNG NAM</strong>. Hệ thống sẽ tự tạo hồ sơ nhân sự nếu chưa có.
+        Chọn file CSV theo cấu trúc bảng xếp hạng KPI chuẩn (giống file CSV mẫu). Hệ thống sẽ tự tạo hồ sơ nhân sự nếu chưa có.
       </p>
       <div class="form-grid">
         <div class="form-field full"><label>File CSV *</label><input type="file" name="file" accept=".csv" required class="text-input" style="height:auto;padding:7px"/></div>
