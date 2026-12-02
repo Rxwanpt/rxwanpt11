@@ -766,17 +766,13 @@ async function renderRecruitment() {
   document.getElementById("content-area").innerHTML = `
     <div class="sync-banner">
       <div>
-        <div style="font-weight:600;font-size:13.5px">Liên kết Hệ thống Tuyển dụng</div>
-        <div style="font-size:12px;color:var(--text-muted);margin-top:2px">
-          Nguồn: <code>${esc(syncInfo.firebase_workspace)}</code> • Lần đồng bộ gần nhất: <strong>${esc(syncInfo.last_sync || "Chưa đồng bộ")}</strong>
+        <div style="font-weight:600;font-size:15.5px">Liên kết Hệ thống Tuyển dụng</div>
+        <div style="font-size:13.5px;color:var(--text-muted);margin-top:2px">
+          <strong>${syncInfo.last_sync ? "Đã đồng bộ" : "Chưa đồng bộ"}</strong>
         </div>
       </div>
       <div class="toolbar-group">
         ${syncInfo.recruitment_mounted ? `<a href="${esc(syncInfo.recruitment_web_url)}" target="_blank" class="btn btn-sm"><span>Mở Web Tuyển dụng</span><span class="btn-icon">${icon("external")}</span></a>` : ""}
-        <button class="btn btn-sm" onclick="openImportRecruitmentJsonModal()">
-          <span class="btn-icon">${icon("upload")}</span>
-          <span>Import JSON</span>
-        </button>
         <button class="btn btn-sm btn-primary" onclick="syncRecruitmentCloud()">
           <span class="btn-icon">${icon("refresh")}</span>
           <span>Đồng bộ từ Web Tuyển dụng</span>
@@ -859,29 +855,12 @@ async function renderRecruitment() {
 
 async function syncRecruitmentCloud() {
   try {
-    const res = await api("/api/recruitment/sync-firebase", { method: "POST" });
+    const res = await api("/api/recruitment/sync-workspace", { method: "POST" });
     toast(`Đã đồng bộ ${res.created} mới, ${res.updated} cập nhật từ Web Tuyển dụng`, "success");
     await refreshGlobalState();
     renderRecruitment();
-  } catch (serverErr) {
-    // Fallback: fetch Firebase directly from browser and push to local bridge endpoint
-    try {
-      const info = await api("/api/recruitment/sync-info");
-      const fbRes = await fetch(info.firebase_latest_url);
-      if (!fbRes.ok) throw new Error(`HTTP ${fbRes.status}`);
-      const fbJson = await fbRes.json();
-      const items = (fbJson && Array.isArray(fbJson.data)) ? fbJson.data : [];
-      const res = await api("/api/recruitment/bridge-sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ candidates: items, source: "he-thong-tuyen-dung" }),
-      });
-      toast(`Đã đồng bộ ${res.created} mới, ${res.updated} cập nhật từ Cloud`, "success");
-      await refreshGlobalState();
-      renderRecruitment();
-    } catch (browserErr) {
-      toast(`Không thể đồng bộ Cloud: ${serverErr.message}`, "error");
-    }
+  } catch (err) {
+    toast(`Không thể đồng bộ từ Web Tuyển dụng: ${err.message}`, "error");
   }
 }
 

@@ -840,6 +840,19 @@ def bridge_sync_candidates(payload: BridgeSyncIn):
         conn.close()
 
 
+@app.post("/api/recruitment/sync-workspace")
+def sync_candidates_from_python_workspace():
+    conn = get_conn()
+    try:
+        ws = _td_read_workspace(conn)
+        items = ws.get("data") or []
+        res = _upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung")
+        res["total_in_workspace"] = len(items)
+        return res
+    finally:
+        conn.close()
+
+
 @app.post("/api/recruitment/sync-firebase")
 def sync_candidates_from_firebase():
     cfg = _read_recruitment_firebase_config()
