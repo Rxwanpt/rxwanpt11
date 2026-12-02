@@ -652,7 +652,7 @@ async function renderEmployees() {
           <thead>
             <tr>
               <th>Họ và tên</th><th>Phòng ban / BP</th>
-              <th>Chức vụ</th><th>Liên hệ</th><th class="num">Lương CB</th><th>Trạng thái</th><th class="center">Thao tác</th>
+              <th>Chức vụ</th><th>Số điện thoại</th><th>Email</th><th>Liên hệ khi cần / Khác</th><th class="num">Lương CB</th><th>Trạng thái</th><th class="center">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -663,10 +663,9 @@ async function renderEmployees() {
                 <td><a href="#" onclick="openEmployeeProfile(${e.id});return false;" class="link-btn">${esc(e.full_name)}</a></td>
                 <td>${esc(e.department)}</td>
                 <td style="color:var(--text-secondary)">${esc(e.position)}</td>
-                <td style="font-variant-numeric:tabular-nums">
-                  <div>${esc(e.phone || "—")}</div>
-                  ${(e.email || e.contact_other) ? `<div style="font-size:12px;color:var(--text-muted)">${esc([e.email, e.contact_other].filter(Boolean).join(" • "))}</div>` : ""}
-                </td>
+                <td style="font-variant-numeric:tabular-nums;white-space:nowrap">${esc(e.phone || "—")}</td>
+                <td style="color:var(--text-secondary)">${esc(e.email || "—")}</td>
+                <td style="color:var(--text-secondary)">${esc(e.contact_other || "—")}</td>
                 <td class="num">${fmtMoney(e.base_salary)}</td>
                 <td>${statusBadge(e.status)}</td>
                 <td class="center" style="white-space:nowrap">
@@ -729,8 +728,9 @@ async function openEmployeeProfile(empId) {
         <div><div class="k">Chi nhánh / Bộ phận</div><div class="v">${esc(e.department)}</div></div>
         <div><div class="k">Chức vụ / Chức danh</div><div class="v">${esc(e.position)}</div></div>
         <div><div class="k">Quản lý trực tiếp</div><div class="v">${esc(e.manager_name || "Chưa gán")}</div></div>
-        <div><div class="k">SĐT &amp; Email</div><div class="v">${esc(e.phone || "—")}${e.email ? ` • ${esc(e.email)}` : ""}</div></div>
-        <div><div class="k">Phương thức liên lạc khác</div><div class="v">${esc(e.contact_other || "—")}</div></div>
+        <div><div class="k">Số điện thoại</div><div class="v" style="font-variant-numeric:tabular-nums">${esc(e.phone || "—")}</div></div>
+        <div><div class="k">Email</div><div class="v">${esc(e.email || "—")}</div></div>
+        <div><div class="k">Liên hệ khi cần / Khác</div><div class="v">${esc(e.contact_other || "—")}</div></div>
         <div><div class="k">Địa chỉ</div><div class="v">${esc(e.address || "—")}</div></div>
         <div><div class="k">Lương CB + Phụ cấp</div><div class="v">${fmtMoney(e.base_salary)} + ${fmtMoney(e.allowance)}</div></div>
         <div><div class="k">Tài khoản ngân hàng</div><div class="v">${esc(e.bank_name)} ${e.bank_account ? `— ${esc(e.bank_account)}` : ""}</div></div>
@@ -825,7 +825,7 @@ async function openEmployeeForm(empId = null) {
         </div>
         <div class="form-field"><label>Số điện thoại</label><input class="text-input" name="phone" value="${esc(emp.phone)}"/></div>
         <div class="form-field"><label>Email</label><input class="text-input" name="email" value="${esc(emp.email)}"/></div>
-        <div class="form-field full"><label>Phương thức liên lạc khác (Zalo / Facebook / Teams...)</label><input class="text-input" name="contact_other" placeholder="VD: Zalo 0901234567, fb.com/..." value="${esc(emp.contact_other || "")}"/></div>
+        <div class="form-field full"><label>Người liên hệ khi cần / Liên hệ khác (SĐT người thân, Zalo, FB...)</label><input class="text-input" name="contact_other" placeholder="VD: Bố 0983513716 hoặc Zalo 0901234567" value="${esc(emp.contact_other || "")}"/></div>
         <div class="form-field"><label>Ngày vào làm</label><input type="date" class="text-input" name="join_date" value="${esc(emp.join_date)}"/></div>
         <div class="form-field"><label>Trạng thái</label>
           <select class="select-input" name="status">
@@ -975,7 +975,7 @@ async function downloadEmployeeTemplateXlsx() {
     "Ngày sinh",
     "Số điện thoại",
     "Email",
-    "Liên hệ khác (Zalo/FB)",
+    "Liên hệ khi cần / Khác",
     "Địa chỉ",
     "CCCD",
     "Ngày vào làm",
@@ -1013,7 +1013,7 @@ async function exportEmployeesXlsx() {
     "Ngày sinh": e.dob || "",
     "Số điện thoại": e.phone || "",
     "Email": e.email || "",
-    "Liên hệ khác (Zalo/FB)": e.contact_other || "",
+    "Liên hệ khi cần / Khác": e.contact_other || "",
     "Địa chỉ": e.address || "",
     "CCCD": e.cccd || "",
     "Ngày vào làm": e.join_date || "",
@@ -1066,7 +1066,7 @@ function openEmployeeImportModal() {
         <button type="button" class="btn btn-primary" id="btn-confirm-emp-import" disabled>Xác nhận nhập vào hệ thống</button>
       </div>
     </div>
-  `, 760);
+  `, 920);
 
   const dropzone = document.getElementById("emp-dropzone");
   const dzTitle = document.getElementById("emp-dropzone-title");
@@ -1112,7 +1112,7 @@ function openEmployeeImportModal() {
         <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:12px">
           <table>
             <thead>
-              <tr><th>Họ và tên</th><th>Phòng ban</th><th>Chức vụ</th><th>Liên hệ</th></tr>
+              <tr><th>Họ và tên</th><th>Phòng ban</th><th>Chức vụ</th><th>Số điện thoại</th><th>Email</th><th>Liên hệ khi cần / Khác</th></tr>
             </thead>
             <tbody>
               ${sample.map((r) => `
@@ -1120,7 +1120,9 @@ function openEmployeeImportModal() {
                   <td><strong>${esc(r.full_name)}</strong></td>
                   <td>${esc(r.department)}</td>
                   <td>${esc(r.position)}</td>
-                  <td>${esc([r.phone, r.email, r.contact_other].filter(Boolean).join(" • ") || "—")}</td>
+                  <td style="white-space:nowrap">${esc(r.phone || "—")}</td>
+                  <td>${esc(r.email || "—")}</td>
+                  <td>${esc(r.contact_other || "—")}</td>
                 </tr>
               `).join("")}
             </tbody>
