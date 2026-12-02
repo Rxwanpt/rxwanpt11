@@ -187,6 +187,8 @@ function statusBadge(st) {
     "Tạm hoãn thai sản": "badge-amber",
     "Giảm hẳn": "badge-red",
     "Chờ duyệt": "badge-amber",
+    "Chờ quản lý duyệt": "badge-amber",
+    "Quản lý từ chối": "badge-red",
     "Đã duyệt": "badge-green",
     "Từ chối": "badge-red",
     "Mới nộp": "badge-slate",
@@ -230,7 +232,8 @@ async function refreshGlobalState() {
   state.employees = emps;
   state.kpiMonths = monthsData.months || [];
 
-  const baseMonths = Array.from({ length: 12 }, (_, idx) => `2026-${String(idx + 1).padStart(2, "0")}`);
+  const yr = Number(String(state.month || "").slice(0, 4)) || new Date().getFullYear();
+  const baseMonths = Array.from({ length: 12 }, (_, idx) => `${yr}-${String(idx + 1).padStart(2, "0")}`);
   const allMonths = Array.from(new Set([...baseMonths, ...state.kpiMonths, state.month])).sort();
   const sel = document.getElementById("global-month");
   sel.innerHTML = allMonths
@@ -420,37 +423,40 @@ async function renderDashboard() {
               <div style="display:flex;align-items:center;gap:12px">
                 <span class="onboard-step">1</span>
                 <div>
-                  <div style="font-weight:600">Đồng bộ ứng viên từ Web Tuyển Dụng</div>
-                  <div style="font-size:12.5px;color:var(--text-muted)">Kéo trực tiếp danh sách ứng viên từ hệ thống Tuyển dụng (Firebase / API) để tiếp nhận người trúng tuyển thành nhân viên.</div>
+                  <div style="font-weight:600">Tuyển dụng &amp; Tiếp nhận ứng viên</div>
+                  <div style="font-size:13px;color:var(--text-muted)">Quét CV/ảnh bên Web Tuyển dụng, ứng viên trúng tuyển sẽ tự đồng bộ sang đây để tiếp nhận thành nhân viên.</div>
                 </div>
               </div>
-              <div style="display:flex;gap:8px">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <a href="/tuyen-dung/" target="_blank" class="btn btn-sm">Mở Web Tuyển dụng</a>
-                <button class="btn btn-sm btn-primary" onclick="switchTab('recruitment');setTimeout(()=>syncRecruitmentCloud(),150)">Đồng bộ ngay</button>
+                <button class="btn btn-sm btn-primary" onclick="switchTab('recruitment')">Xem Ứng viên</button>
               </div>
             </div>
             <div class="onboard-item">
               <div style="display:flex;align-items:center;gap:12px">
                 <span class="onboard-step">2</span>
                 <div>
-                  <div style="font-weight:600">Thêm hồ sơ nhân sự hoặc Import bảng KPI CSV</div>
-                  <div style="font-size:12.5px;color:var(--text-muted)">Nhập nhân viên thủ công hoặc tải file CSV bảng xếp hạng KPI để tự động tạo danh sách nhân sự.</div>
+                  <div style="font-weight:600">Nhập danh sách Nhân viên &amp; Quản lý</div>
+                  <div style="font-size:13px;color:var(--text-muted)">Thêm trực tiếp hoặc nhập hàng loạt từ file Excel/CSV gồm phòng ban, chức vụ và phương thức liên lạc.</div>
                 </div>
               </div>
-              <div style="display:flex;gap:8px">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button class="btn btn-sm" onclick="switchTab('employees');setTimeout(()=>openEmployeeForm(),100)">Thêm nhân viên</button>
-                <button class="btn btn-sm btn-primary" onclick="switchTab('kpi');setTimeout(()=>openKpiImportModal(),100)">Import CSV KPI</button>
+                <button class="btn btn-sm btn-primary" onclick="switchTab('employees');setTimeout(()=>openEmployeeImportModal(),100)">Nhập Excel / CSV</button>
               </div>
             </div>
             <div class="onboard-item">
               <div style="display:flex;align-items:center;gap:12px">
                 <span class="onboard-step">3</span>
                 <div>
-                  <div style="font-weight:600">Quản lý Hợp đồng, BHXH, Chấm công, Đơn từ & Tiền lương</div>
-                  <div style="font-size:12.5px;color:var(--text-muted)">Hỗ trợ đủ 8 loại đơn từ, nhắc hợp đồng hết hạn và tự động tính bảng lương kèm in phiếu lương.</div>
+                  <div style="font-weight:600">Gửi link Nộp đơn cho Nhân viên &amp; Theo dõi theo tháng</div>
+                  <div style="font-size:13px;color:var(--text-muted)">Nhân viên nộp đơn qua cổng riêng, đơn được duyệt tự động cộng vào Chấm công, KPI và Bảng lương hàng tháng.</div>
                 </div>
               </div>
-              <button class="btn btn-sm" onclick="switchTab('requests')">Mở Đơn từ</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-sm" onclick="copyPublicRequestLink()">Copy link Nộp đơn NV</button>
+                <button class="btn btn-sm btn-primary" onclick="switchTab('requests')">Mở Đơn từ</button>
+              </div>
             </div>
           </div>
         </div>
@@ -695,6 +701,7 @@ async function openEmployeeProfile(empId) {
         <div><div class="k">Số CCCD</div><div class="v">${esc(e.cccd || "—")} ${e.cccd_date ? `(${esc(e.cccd_date)})` : ""}</div></div>
         <div><div class="k">Chi nhánh / Bộ phận</div><div class="v">${esc(e.department)}</div></div>
         <div><div class="k">Chức vụ / Chức danh</div><div class="v">${esc(e.position)}</div></div>
+        <div><div class="k">Quản lý trực tiếp</div><div class="v">${esc(e.manager_name || "Chưa gán")}</div></div>
         <div><div class="k">SĐT &amp; Email</div><div class="v">${esc(e.phone || "—")}${e.email ? ` • ${esc(e.email)}` : ""}</div></div>
         <div><div class="k">Phương thức liên lạc khác</div><div class="v">${esc(e.contact_other || "—")}</div></div>
         <div><div class="k">Địa chỉ</div><div class="v">${esc(e.address || "—")}</div></div>
@@ -745,6 +752,7 @@ async function openEmployeeForm(empId = null) {
   let emp = {
     full_name: "", gender: "Nam", dob: "", cccd: "", cccd_date: "", cccd_place: "Cục CSQLHC về TTXH",
     phone: "", email: "", contact_other: "", address: "", department: "CN Mê Linh", position: "Nhân viên Kinh doanh",
+    manager_name: "",
     join_date: new Date().toISOString().slice(0, 10), status: "Đang làm việc",
     base_salary: 9000000, allowance: 1800000, bank_account: "", bank_name: "MB Bank", notes: "",
   };
@@ -754,6 +762,10 @@ async function openEmployeeForm(empId = null) {
   }
 
   const deptOpts = getAllDepartments();
+  const mgrOpts = (state.employees || []).filter(m => {
+    const pos = String(m.position || "").toLowerCase();
+    return /quản lý|trưởng|giám đốc|phó|leader|chủ quản/.test(pos);
+  });
   openModal(empId ? `Cập nhật — ${emp.full_name}` : "Thêm mới nhân viên / quản lý", `
     <form id="emp-form">
       <div class="form-grid">
@@ -776,6 +788,12 @@ async function openEmployeeForm(empId = null) {
           <input class="text-input" name="position" list="emp-pos-list" required value="${esc(emp.position)}"/>
           <datalist id="emp-pos-list">
             ${SUGGESTED_POSITIONS.map((p) => `<option value="${esc(p)}">`).join("")}
+          </datalist>
+        </div>
+        <div class="form-field full"><label>Quản lý trực tiếp (Trưởng phòng / Quản lý)</label>
+          <input class="text-input" name="manager_name" list="emp-mgr-list" placeholder="Chọn hoặc nhập tên/mã quản lý trực tiếp..." value="${esc(emp.manager_name || "")}"/>
+          <datalist id="emp-mgr-list">
+            ${mgrOpts.map((m) => `<option value="${esc(m.full_name)}">${esc(m.code)} • ${esc(m.position)} (${esc(m.department)})</option>`).join("")}
           </datalist>
         </div>
         <div class="form-field"><label>Số điện thoại</label><input class="text-input" name="phone" value="${esc(emp.phone)}"/></div>
@@ -853,6 +871,7 @@ function mapSpreadsheetRowToEmployee(rawRow) {
     full_name,
     department: pick(["phong_ban_chi_nhanh", "phong_ban", "chi_nhanh", "bo_phan", "khoi", "department", "branch"]) || "Phòng HCNS",
     position: pick(["chuc_vu_chuc_danh", "chuc_vu", "chuc_danh", "vi_tri", "vai_tro", "position", "role", "title"]) || "Nhân viên",
+    manager_name: pick(["quan_ly_truc_tiep", "quan_ly", "truong_phong", "cap_tren", "manager", "manager_name"]),
     gender: pick(["gioi_tinh", "gender"]) || "Nam",
     dob: pick(["ngay_sinh", "nam_sinh", "dob"]),
     phone: pick(["so_dien_thoai", "dien_thoai", "sdt", "phone", "mobile", "tel", "hotline"]),
@@ -881,6 +900,7 @@ async function downloadEmployeeTemplateXlsx() {
     "Họ và tên",
     "Phòng ban / Chi nhánh",
     "Chức vụ",
+    "Quản lý trực tiếp",
     "Giới tính",
     "Ngày sinh",
     "Số điện thoại",
@@ -919,6 +939,7 @@ async function exportEmployeesXlsx() {
     "Họ và tên": e.full_name || "",
     "Phòng ban / Chi nhánh": e.department || "",
     "Chức vụ": e.position || "",
+    "Quản lý trực tiếp": e.manager_name || "",
     "Giới tính": e.gender || "",
     "Ngày sinh": e.dob || "",
     "Số điện thoại": e.phone || "",
@@ -1746,6 +1767,18 @@ function copyPublicRequestLink() {
   }
 }
 
+function copyManagerPortalLink() {
+  const url = `${window.location.origin}/quan-ly/`;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(
+      () => toast(`Đã copy link cho Quản lý trực tiếp: ${url}`, "success"),
+      () => window.prompt("Copy link cho Quản lý trực tiếp:", url)
+    );
+  } else {
+    window.prompt("Copy link cho Quản lý trực tiếp:", url);
+  }
+}
+
 async function renderRequests() {
   const rows = await api(
     `/api/requests?request_type=${encodeURIComponent(state.requestTypeFilter)}&status=${encodeURIComponent(state.requestStatusFilter)}`
@@ -1754,8 +1787,8 @@ async function renderRequests() {
     <div class="toolbar">
       <div class="toolbar-group">
         <div class="segmented">
-          ${["", "Chờ duyệt", "Đã duyệt", "Từ chối"]
-            .map((st) => `<button class="seg-btn ${state.requestStatusFilter === st ? "active" : ""}" onclick="setReqStatusFilter('${st}')">${st || "Tất cả"}</button>`)
+          ${["", "Chờ duyệt", "Chờ quản lý duyệt", "Đã duyệt", "Từ chối", "Quản lý từ chối"]
+            .map((st) => `<button class="seg-btn ${state.requestStatusFilter === st ? "active" : ""}" onclick="setReqStatusFilter('${st}')">${st === "Chờ duyệt" ? "Chờ HCNS duyệt" : st || "Tất cả"}</button>`)
             .join("")}
         </div>
         <select class="select-input" id="req-type-filter">
@@ -1770,7 +1803,11 @@ async function renderRequests() {
       <div class="toolbar-group">
         <button class="btn" onclick="copyPublicRequestLink()">
           <span class="btn-icon">${icon("external")}</span>
-          <span>Copy link Nộp đơn NV</span>
+          <span>Copy link NV (/nop-don)</span>
+        </button>
+        <button class="btn" onclick="copyManagerPortalLink()">
+          <span class="btn-icon">${icon("external")}</span>
+          <span>Copy link Quản lý (/quan-ly)</span>
         </button>
         <button class="btn btn-primary" onclick="openRequestModal()">
           <span class="btn-icon">${icon("plus")}</span>
@@ -1803,7 +1840,7 @@ async function renderRequests() {
                     <div><span style="color:var(--text-muted)">Nội dung:</span> ${esc(r.reason)}</div>
                     ${r.location ? `<div><span style="color:var(--text-muted)">Địa điểm:</span> ${esc(r.location)}</div>` : ""}
                     ${r.attachment_note ? `<div><span style="color:var(--text-muted)">Hồ sơ:</span> ${esc(r.attachment_note)}</div>` : ""}
-                    <div><span style="color:var(--text-muted)">Người duyệt:</span> ${esc(r.approver)}</div>
+                    <div><span style="color:var(--text-muted)">Người duyệt:</span> ${esc(r.approver)}${r.manager_approver ? ` • QL trực tiếp: <strong>${esc(r.manager_approver)}</strong>${r.manager_reviewed_at ? ` (${esc(r.manager_reviewed_at)})` : ""}` : ""}</div>
                   </div>
                 </div>
                 <div style="display:flex;justify-content:flex-end;gap:6px;padding-top:8px;border-top:1px solid var(--border)">
@@ -1842,7 +1879,7 @@ async function renderRequests() {
                         ${r.location ? `<div style="font-size:11.5px;color:var(--text-muted)">Địa điểm: ${esc(r.location)}</div>` : ""}
                         ${r.attachment_note ? `<div style="font-size:11.5px;color:var(--success)">Hồ sơ: ${esc(r.attachment_note)}</div>` : ""}
                       </td>
-                      <td>${esc(r.approver)}</td>
+                      <td>${esc(r.approver)}${r.manager_approver ? `<div style="font-size:12px;color:var(--accent)">QL: ${esc(r.manager_approver)}${r.manager_reviewed_at ? ` (${esc(r.manager_reviewed_at)})` : ""}</div>` : ""}</td>
                       <td>${statusBadge(r.status)}</td>
                       <td class="center" style="white-space:nowrap">
                         ${

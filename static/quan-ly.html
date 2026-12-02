@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cổng Quản Lý Trực Tiếp — Duyệt &amp; Tổng Hợp Đơn</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-size='26' font-weight='700' fill='%23FFFFFF'%3EQL%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: #d5dce6;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #4f46e5;
+      --success: #15803d;
+      --success-bg: #f0fdf4;
+      --success-border: #bbf7d0;
+      --danger: #b91c1c;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      background-color: var(--bg);
+      background-image: radial-gradient(900px 360px at 50% -100px, rgba(79, 70, 229, 0.08), transparent);
+      color: var(--text);
+      font-size: 15px;
+      line-height: 1.55;
+      padding: 24px 16px 48px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .hidden { display: none !important; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 20px -4px rgba(15, 23, 42, 0.04);
+    }
+    .hero-badge {
+      display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 999px;
+      background: #eef2ff; color: #4f46e5; font-size: 13px; font-weight: 600; margin-bottom: 6px;
+    }
+    h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+    h2 { margin: 0 0 12px; font-size: 16.5px; font-weight: 600; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    @media (max-width: 640px) { .grid-2 { grid-template-columns: 1fr; } .card { padding: 16px; } }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field.full { grid-column: 1 / -1; }
+    label { font-size: 13.5px; font-weight: 500; color: var(--text-secondary); }
+    .input, .select, .textarea {
+      width: 100%; border: 1px solid var(--border-strong); border-radius: 10px;
+      padding: 0 12px; height: 40px; font-size: 14.5px; font-family: inherit;
+      background: #fff; color: var(--text); outline: none; transition: border-color 0.14s, box-shadow 0.14s;
+    }
+    .textarea { height: auto; min-height: 84px; padding: 10px 12px; resize: vertical; }
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--accent); box-shadow: 0 0 0 3.5px rgba(79, 70, 229, 0.12);
+    }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 38px; padding: 0 15px; border-radius: 10px; font-size: 14px; font-weight: 600;
+      font-family: inherit; border: 1px solid var(--border-strong); background: #fff; color: var(--text);
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .btn:hover { background: #f1f5f9; }
+    .btn-primary {
+      background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+      color: #fff; border-color: #4f46e5;
+      box-shadow: 0 4px 12px -2px rgba(79, 70, 229, 0.35);
+    }
+    .btn-primary:hover { background: linear-gradient(135deg, #4338ca 0%, #4f46e5 100%); }
+    .btn-success { background: var(--success-bg); color: var(--success); border-color: var(--success-border); }
+    .btn-danger { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
+    .btn-sm { height: 33px; padding: 0 12px; font-size: 13px; }
+    .segmented {
+      display: inline-flex; gap: 4px; background: #eef1f6; padding: 4px; border-radius: 10px; flex-wrap: wrap;
+    }
+    .seg-btn {
+      border: none; background: transparent; padding: 6px 13px; border-radius: 8px;
+      font-family: inherit; font-size: 13.5px; font-weight: 500; color: var(--text-secondary); cursor: pointer;
+    }
+    .seg-btn.active { background: #fff; color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); }
+    .pill {
+      display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    }
+    .pill-wait-mgr { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
+    .pill-wait-hr { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
+    .pill-ok { background: var(--success-bg); color: var(--success); border: 1px solid var(--success-border); }
+    .pill-no { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-border); }
+    .req-item {
+      border: 1px solid var(--border); border-radius: 14px; padding: 16px; background: #fff;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .req-meta {
+      background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 13.5px;
+    }
+    .alert { padding: 12px 14px; border-radius: 10px; font-size: 14px; border: 1px solid transparent; }
+    .alert-error { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+    .alert-success { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
+    .hint { font-size: 12.5px; color: var(--text-muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <div class="hero-badge">Cổng Quản Lý Trực Tiếp</div>
+      <h1>Duyệt đơn nhân viên &amp; Chuyển lên hệ thống</h1>
+    </div>
+
+    <!-- Login Card -->
+    <div id="login-card" class="card" style="max-width:480px;width:100%;">
+      <h2>Đăng nhập Quản lý / Trưởng phòng</h2>
+      <p class="hint" style="margin-top:-6px;margin-bottom:14px;">Chỉ xem và duyệt đơn thuộc nhân sự do bạn phụ trách, không truy cập dữ liệu lương hoặc phòng ban khác.</p>
+      <form id="mgr-login-form" class="grid-2">
+        <div class="field full">
+          <label for="mgr-ident">Mã nhân viên hoặc Họ tên *</label>
+          <input id="mgr-ident" required class="input" placeholder="VD: QL-01 hoặc Nguyễn Quốc Bảo" />
+        </div>
+        <div class="field full">
+          <label for="mgr-phone">Số điện thoại đã đăng ký *</label>
+          <input id="mgr-phone" required class="input" placeholder="VD: 0909111222" />
+        </div>
+        <div id="login-err" class="field full hidden"></div>
+        <div class="field full">
+          <button type="submit" class="btn btn-primary" style="width:100%;">Vào trang duyệt đơn nhóm</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Workspace Card -->
+    <div id="mgr-workspace" class="hidden" style="display:flex;flex-direction:column;gap:16px;">
+      <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 20px;">
+        <div>
+          <div style="font-weight:700;font-size:16px;" id="mgr-title">—</div>
+          <div class="hint" id="mgr-sub">—</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btn-mgr-refresh" class="btn btn-sm">Tải lại</button>
+          <button type="button" id="btn-mgr-logout" class="btn btn-sm">Đăng xuất</button>
+        </div>
+      </div>
+
+      <div class="segmented" id="mgr-tabs">
+        <button type="button" class="seg-btn active" data-tab="pending">Đơn chờ tôi duyệt (<span id="cnt-wait">0</span>)</button>
+        <button type="button" class="seg-btn" data-tab="create">Lập &amp; gửi đơn hộ nhân viên</button>
+        <button type="button" class="seg-btn" data-tab="history">Tất cả đơn của nhóm</button>
+      </div>
+
+      <div id="tab-pending" class="card">
+        <div id="pending-list" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+
+      <div id="tab-create" class="card hidden">
+        <h2>Lập đơn cho nhân viên và chuyển thẳng lên hệ thống</h2>
+        <form id="mgr-submit-form" class="grid-2">
+          <div class="field full">
+            <label for="ms-emp">Chọn nhân viên thuộc nhóm *</label>
+            <select id="ms-emp" required class="select"></select>
+          </div>
+          <div class="field">
+            <label for="ms-type">Loại đơn *</label>
+            <select id="ms-type" required class="select">
+              <option>Đơn xin nghỉ phép</option>
+              <option>Đơn xin nghỉ ốm</option>
+              <option>Đơn xin nghỉ thai sản</option>
+              <option>Đơn xin nghỉ việc</option>
+              <option>Đơn xin đi muộn/về sớm</option>
+              <option>Đơn xin làm thêm giờ</option>
+              <option>Đơn xin công tác</option>
+              <option>Đơn giải trình chấm công</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ms-sub">Phân loại chi tiết</label>
+            <input id="ms-sub" class="input" placeholder="VD: Nghỉ phép năm / Nghỉ việc riêng không lương" />
+          </div>
+          <div class="field">
+            <label for="ms-start">Từ ngày *</label>
+            <input id="ms-start" type="date" required class="input" />
+          </div>
+          <div class="field">
+            <label for="ms-end">Đến ngày *</label>
+            <input id="ms-end" type="date" required class="input" />
+          </div>
+          <div class="field">
+            <label for="ms-num">Số ngày / Số giờ</label>
+            <input id="ms-num" type="number" step="0.5" min="0.5" value="1" class="input" />
+          </div>
+          <div class="field">
+            <label for="ms-dur">Thời lượng hiển thị</label>
+            <input id="ms-dur" value="1 ngày" class="input" />
+          </div>
+          <div class="field full">
+            <label for="ms-reason">Lý do chi tiết *</label>
+            <textarea id="ms-reason" required class="textarea" placeholder="Ghi rõ nội dung để chuyển lên hệ thống tổng hợp..."></textarea>
+          </div>
+          <div id="ms-feedback" class="field full hidden"></div>
+          <div class="field full">
+            <button type="submit" class="btn btn-primary" style="width:100%;">Xác nhận &amp; Đẩy đơn lên web tổng hợp</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="tab-history" class="card hidden">
+        <div id="history-list" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const TOKEN_KEY = "mgr_portal_token_v1";
+      let token = localStorage.getItem(TOKEN_KEY) || "";
+      let teamMembers = [];
+      let allRows = [];
+
+      const today = new Date().toISOString().slice(0, 10);
+      document.getElementById("ms-start").value = today;
+      document.getElementById("ms-end").value = today;
+
+      function esc(v) {
+        return String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      function statusPill(st) {
+        if (st === "Chờ quản lý duyệt") return '<span class="pill pill-wait-mgr">Chờ quản lý duyệt</span>';
+        if (st === "Chờ duyệt") return '<span class="pill pill-wait-hr">Đã chuyển HCNS tổng hợp</span>';
+        if (st === "Đã duyệt") return '<span class="pill pill-ok">HCNS đã duyệt</span>';
+        return `<span class="pill pill-no">${esc(st)}</span>`;
+      }
+
+      function switchMgrTab(tab) {
+        document.querySelectorAll("#mgr-tabs .seg-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+        ["pending", "create", "history"].forEach(t => {
+          document.getElementById("tab-" + t).classList.toggle("hidden", t !== tab);
+        });
+      }
+
+      document.querySelectorAll("#mgr-tabs .seg-btn").forEach(b => {
+        b.addEventListener("click", () => switchMgrTab(b.dataset.tab));
+      });
+
+      function renderLists() {
+        const pending = allRows.filter(r => r.status === "Chờ quản lý duyệt");
+        document.getElementById("cnt-wait").textContent = pending.length;
+
+        const pEl = document.getElementById("pending-list");
+        pEl.innerHTML = pending.length === 0
+          ? '<div class="hint" style="text-align:center;padding:24px;">Không có đơn nào đang chờ bạn duyệt.</div>'
+          : pending.map(r => `
+            <div class="req-item">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+                <div>
+                  <div class="hint">${esc(r.request_code)} • Gửi ngày ${esc(r.created_at)}</div>
+                  <div style="font-weight:700;font-size:15.5px;">${esc(r.full_name)} <span class="hint">(${esc(r.emp_code)} • ${esc(r.position)})</span></div>
+                </div>
+                ${statusPill(r.status)}
+              </div>
+              <div class="req-meta">
+                <div><strong>${esc(r.request_type)}</strong>${r.sub_type ? " — " + esc(r.sub_type) : ""}</div>
+                <div>Thời gian: <strong>${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? " → " + esc(r.end_date) : ""}</strong> (${esc(r.duration_text)})</div>
+                <div>Lý do: ${esc(r.reason)}</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input type="text" class="input" id="note-${r.id}" placeholder="Ghi chú duyệt / lý do từ chối (tùy chọn)..." style="flex:1;min-width:200px;height:34px;" />
+                <button type="button" class="btn btn-sm btn-success" onclick="window.__mgrDecide(${r.id}, 'approve')">Duyệt &amp; Chuyển lên web</button>
+                <button type="button" class="btn btn-sm btn-danger" onclick="window.__mgrDecide(${r.id}, 'reject')">Từ chối</button>
+              </div>
+            </div>
+          `).join("");
+
+        const hEl = document.getElementById("history-list");
+        hEl.innerHTML = allRows.length === 0
+          ? '<div class="hint" style="text-align:center;padding:24px;">Nhóm chưa có đơn từ nào.</div>'
+          : allRows.map(r => `
+            <div class="req-item">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+                <div>
+                  <div class="hint">${esc(r.request_code)} • ${esc(r.created_at)}</div>
+                  <div style="font-weight:600;">${esc(r.full_name)} — ${esc(r.request_type)}</div>
+                </div>
+                ${statusPill(r.status)}
+              </div>
+              <div class="req-meta">
+                <div>Thời gian: ${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? " → " + esc(r.end_date) : ""} (${esc(r.duration_text)})</div>
+                <div>Lý do: ${esc(r.reason)}</div>
+                ${r.manager_note ? `<div>Ghi chú QL: ${esc(r.manager_note)}</div>` : ""}
+                ${r.review_note ? `<div>Phản hồi HCNS: ${esc(r.review_note)}</div>` : ""}
+              </div>
+            </div>
+          `).join("");
+      }
+
+      async function loadRequests() {
+        const res = await fetch("/api/public/manager/requests", { headers: { "X-Manager-Token": token } });
+        if (res.status === 401) {
+          localStorage.removeItem(TOKEN_KEY);
+          token = "";
+          document.getElementById("mgr-workspace").classList.add("hidden");
+          document.getElementById("login-card").classList.remove("hidden");
+          return;
+        }
+        const data = await res.json();
+        allRows = data.rows || [];
+        renderLists();
+      }
+
+      window.__mgrDecide = async function (reqId, action) {
+        const noteEl = document.getElementById("note-" + reqId);
+        const note = noteEl ? noteEl.value.trim() : "";
+        const res = await fetch(`/api/public/manager/requests/${reqId}/decision`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Manager-Token": token },
+          body: JSON.stringify({ action, note }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.detail || "Không xử lý được");
+          return;
+        }
+        await loadRequests();
+      };
+
+      function enterWorkspace(mgr, members) {
+        teamMembers = members || [];
+        document.getElementById("mgr-title").textContent = `${mgr.full_name} (${mgr.code})`;
+        document.getElementById("mgr-sub").textContent = `${mgr.position} • ${mgr.department} • Phụ trách ${teamMembers.length} nhân sự`;
+        const sel = document.getElementById("ms-emp");
+        sel.innerHTML = teamMembers.length === 0
+          ? '<option value="">Chưa có nhân sự nào thuộc nhóm này</option>'
+          : teamMembers.map(m => `<option value="${m.id}">${esc(m.full_name)} (${esc(m.code)} • ${esc(m.position)})</option>`).join("");
+        document.getElementById("login-card").classList.add("hidden");
+        document.getElementById("mgr-workspace").classList.remove("hidden");
+        loadRequests();
+      }
+
+      document.getElementById("mgr-login-form").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const errEl = document.getElementById("login-err");
+        errEl.classList.add("hidden");
+        const code_or_name = document.getElementById("mgr-ident").value.trim();
+        const phone = document.getElementById("mgr-phone").value.trim();
+        try {
+          const res = await fetch("/api/public/manager/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code_or_name, phone }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Đăng nhập thất bại");
+          token = data.token;
+          localStorage.setItem(TOKEN_KEY, token);
+          localStorage.setItem("mgr_portal_info_v1", JSON.stringify({ manager: data.manager, team_members: data.team_members }));
+          enterWorkspace(data.manager, data.team_members);
+        } catch (err) {
+          errEl.innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
+          errEl.classList.remove("hidden");
+        }
+      });
+
+      document.getElementById("mgr-submit-form").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const fb = document.getElementById("ms-feedback");
+        fb.classList.add("hidden");
+        const empId = Number(document.getElementById("ms-emp").value);
+        if (!empId) return;
+        const body = {
+          employee_id: empId,
+          request_type: document.getElementById("ms-type").value,
+          sub_type: document.getElementById("ms-sub").value,
+          start_date: document.getElementById("ms-start").value,
+          end_date: document.getElementById("ms-end").value,
+          days_or_hours: Number(document.getElementById("ms-num").value || 1),
+          duration_text: document.getElementById("ms-dur").value,
+          reason: document.getElementById("ms-reason").value,
+        };
+        const res = await fetch("/api/public/manager/submit-request", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Manager-Token": token },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          fb.innerHTML = `<div class="alert alert-error">${esc(data.detail || "Không gửi được đơn")}</div>`;
+          fb.classList.remove("hidden");
+          return;
+        }
+        fb.innerHTML = `<div class="alert alert-success">Đã lập đơn <strong>${esc(data.request_code)}</strong> và đẩy thẳng lên hệ thống tổng hợp!</div>`;
+        fb.classList.remove("hidden");
+        document.getElementById("ms-reason").value = "";
+        await loadRequests();
+      });
+
+      document.getElementById("btn-mgr-refresh").addEventListener("click", loadRequests);
+      document.getElementById("btn-mgr-logout").addEventListener("click", () => {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem("mgr_portal_info_v1");
+        token = "";
+        document.getElementById("mgr-workspace").classList.add("hidden");
+        document.getElementById("login-card").classList.remove("hidden");
+      });
+
+      if (token) {
+        try {
+          const cached = JSON.parse(localStorage.getItem("mgr_portal_info_v1") || "{}");
+          if (cached.manager) enterWorkspace(cached.manager, cached.team_members || []);
+        } catch (_) {}
+      }
+    })();
+  </script>
+</body>
+</html>

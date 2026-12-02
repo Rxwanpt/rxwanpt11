@@ -59,6 +59,7 @@ def init_schema(conn: Any) -> None:
             address TEXT DEFAULT '',
             department TEXT NOT NULL,
             position TEXT NOT NULL,
+            manager_name TEXT DEFAULT '',
             join_date TEXT DEFAULT '',
             status TEXT NOT NULL DEFAULT 'Đang làm việc',
             base_salary INTEGER NOT NULL DEFAULT 9000000,
@@ -153,6 +154,9 @@ def init_schema(conn: Any) -> None:
             reason TEXT DEFAULT '',
             approver TEXT DEFAULT 'Phòng HCNS',
             status TEXT NOT NULL DEFAULT 'Chờ duyệt',
+            manager_approver TEXT DEFAULT '',
+            manager_reviewed_at TEXT DEFAULT '',
+            manager_note TEXT DEFAULT '',
             created_at TEXT NOT NULL,
             reviewed_at TEXT DEFAULT '',
             review_note TEXT DEFAULT ''
@@ -255,6 +259,12 @@ def init_schema(conn: Any) -> None:
     emp_cols = {r[1] for r in conn.execute("PRAGMA table_info(employees)").fetchall()}
     if "contact_other" not in emp_cols:
         conn.execute("ALTER TABLE employees ADD COLUMN contact_other TEXT DEFAULT ''")
+    if "manager_name" not in emp_cols:
+        conn.execute("ALTER TABLE employees ADD COLUMN manager_name TEXT DEFAULT ''")
+    req_cols = {r[1] for r in conn.execute("PRAGMA table_info(hr_requests)").fetchall()}
+    for col_name in ("manager_approver", "manager_reviewed_at", "manager_note"):
+        if col_name not in req_cols:
+            conn.execute(f"ALTER TABLE hr_requests ADD COLUMN {col_name} TEXT DEFAULT ''")
     conn.commit()
 
 

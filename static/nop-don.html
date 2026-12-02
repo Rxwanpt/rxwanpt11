@@ -202,10 +202,16 @@
           <label for="inp-phone">Số điện thoại đã đăng ký *</label>
           <input id="inp-phone" name="phone" class="input" placeholder="VD: 0912345678" />
         </div>
-        <div class="field full">
+        <div class="field">
           <label for="inp-name">Họ và tên *</label>
           <input id="inp-name" name="full_name" class="input" required placeholder="Nhập đầy đủ họ tên của bạn" />
-          <div class="hint">Hệ thống dùng Họ tên + SĐT/Mã NV để chuyển đúng đơn cho bộ phận HCNS, thông tin nhân sự khác được bảo mật tuyệt đối.</div>
+        </div>
+        <div class="field">
+          <label for="inp-mgr">Quản lý trực tiếp (Trưởng phòng)</label>
+          <input id="inp-mgr" name="manager_name" class="input" placeholder="VD: Nguyễn Quốc Bảo (tùy chọn)" />
+        </div>
+        <div class="field full" style="margin-top:-6px;">
+          <div class="hint">Đơn sẽ được gửi tới <strong>Quản lý trực tiếp</strong> xác nhận trước khi tổng hợp lên hệ thống công ty. Dữ liệu nhân sự khác được bảo mật tuyệt đối.</div>
         </div>
 
         <div class="field">
@@ -347,9 +353,9 @@
 
           fb.innerHTML = `
             <div class="alert alert-success">
-              <strong>Đã gửi đơn thành công!</strong><br/>
-              Mã đơn của bạn: <strong>#${data.request_id}</strong> • Nhân sự: <strong>${data.employee_name}</strong> (${data.department})<br/>
-              Trạng thái: <strong>Chờ duyệt</strong>. Hãy lưu lại số <strong>#${data.request_id}</strong> để tra cứu kết quả bên dưới.
+              <strong>Đã gửi đơn tới Quản lý trực tiếp!</strong><br/>
+              Mã đơn của bạn: <strong>#${data.request_id}</strong> (${data.request_code || ""}) • Nhân sự: <strong>${data.employee_name}</strong><br/>
+              Trạng thái: <strong>Chờ quản lý duyệt</strong>${data.manager_approver ? ` (chuyển tới <strong>${data.manager_approver}</strong>)` : ""}. Hãy lưu số <strong>#${data.request_id}</strong> để theo dõi bên dưới.
             </div>`;
           fb.classList.remove("hidden");
           document.getElementById("lk-id").value = data.request_id;
@@ -379,15 +385,20 @@
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Không tìm thấy đơn");
-          const pillCls = data.status === "Đã duyệt" ? "pill-ok" : data.status === "Từ chối" ? "pill-no" : "pill-wait";
+          const pillCls = data.status === "Đã duyệt" ? "pill-ok"
+            : (data.status === "Từ chối" || data.status === "Quản lý từ chối") ? "pill-no"
+            : "pill-wait";
+          const stText = data.status === "Chờ duyệt" ? "Quản lý đã duyệt (Chờ HCNS tổng hợp)" : data.status;
           box.innerHTML = `
             <div class="alert" style="background:#f8fafc;border-color:rgba(15,23,42,0.1)">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
                 <strong>Đơn #${data.id} — ${data.request_type}</strong>
-                <span class="pill ${pillCls}">${data.status}</span>
+                <span class="pill ${pillCls}">${stText}</span>
               </div>
               <div class="hint" style="margin-top:6px">
                 Thời gian: ${data.start_date}${data.end_date && data.end_date !== data.start_date ? " → " + data.end_date : ""} (${data.duration_text || ""})
+                ${data.manager_approver ? `<br/>Quản lý trực tiếp: <strong>${data.manager_approver}</strong>` : ""}
+                ${data.manager_note ? `<br/>Ý kiến Quản lý: <strong>${data.manager_note}</strong>` : ""}
                 ${data.review_note ? `<br/>Phản hồi HCNS: <strong>${data.review_note}</strong>` : ""}
               </div>
             </div>`;

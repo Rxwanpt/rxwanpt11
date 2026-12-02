@@ -1,10 +1,12 @@
 import base64
 import csv
+import hashlib
 import hmac
 import io
 import json
 import os
 import re
+import secrets
 import time
 import urllib.request
 from contextlib import asynccontextmanager
@@ -62,7 +64,7 @@ async def optional_basic_auth_middleware(request: Request, call_next):
     path = request.url.path
     is_public_path = (
         path == "/api/health"
-        or path in ("/nop-don", "/nop-don/")
+        or path in ("/nop-don", "/nop-don/", "/quan-ly", "/quan-ly/")
         or path.startswith("/api/public/")
     )
     if access_password and not is_public_path and request.method != "OPTIONS":
@@ -246,6 +248,7 @@ class EmployeeIn(BaseModel):
     address: str = ""
     department: str
     position: str
+    manager_name: str = ""
     join_date: str = ""
     status: str = "Đang làm việc"
     base_salary: int = 9000000
@@ -413,10 +416,120 @@ def serve_public_request_portal():
     return FileResponse(str(STATIC_DIR / "nop-don.html"))
 
 
+@app.get("/quan-ly")
+@app.get("/quan-ly/")
+def serve_manager_portal():
+    return FileResponse(str(STATIC_DIR / "quan-ly.html"))
+
+
+_MANAGER_POS_KEYWORDS = ("quản lý", "trưởng phòng", "trưởng bộ phận", "giám đốc", "phó phòng", "leader", "team lead", "giám sát", "chủ quản", "trưởng nhóm")
+
+
+def _get_or_create_token_secret(conn) -> str:
+    row = conn.execute("SELECT value FROM sync_meta WHERE key='public_token_secret'").fetchone()
+    if row and row["value"]:
+        return str(row["value"])
+    sec = secrets.token_hex(32)
+    conn.execute(
+        "INSERT INTO sync_meta (key, value) VALUES ('public_token_secret', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (sec,),
+    )
+    conn.commit()
+    return sec
+
+
+def _sign_manager_token(conn, emp_id: int) -> str:
+    sec = _get_or_create_token_secret(conn)
+    exp = int(time.time()) + 7 * 86400
+    msg = f"{emp_id}:{exp}"
+    sig = hmac.new(sec.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{msg}:{sig}"
+
+
+def _verify_manager_token(conn, token: str) -> Optional[Dict[str, Any]]:
+    parts = str(token or "").strip().split(":")
+    if len(parts) != 3:
+        return None
+    emp_id_str, exp_str, sig = parts
+    try:
+        emp_id = int(emp_id_str)
+        exp = int(exp_str)
+    except ValueError:
+        return None
+    if exp < int(time.time()):
+        return None
+    sec = _get_or_create_token_secret(conn)
+    expected = hmac.new(sec.encode("utf-8"), f"{emp_id}:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    emp = conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone()
+    if not emp:
+        return None
+    if not _is_manager_employee(conn, emp):
+        return None
+    return dict(emp)
+
+
+def _is_manager_employee(conn, emp_row) -> bool:
+    pos_low = str(emp_row["position"] or "").lower()
+    dept_low = str(emp_row["department"] or "").lower()
+    if any(k in pos_low for k in _MANAGER_POS_KEYWORDS) or "ban giám đốc" in dept_low:
+        return True
+    code_low = str(emp_row["code"] or "").strip().lower()
+    name_low = str(emp_row["full_name"] or "").strip().lower()
+    sub = conn.execute(
+        "SELECT id FROM employees WHERE LOWER(TRIM(manager_name)) IN (?, ?) LIMIT 1",
+        (code_low, name_low),
+    ).fetchone()
+    return bool(sub)
+
+
+def _is_subordinate_for_manager(mgr: Dict[str, Any], emp: Dict[str, Any], req: Optional[Dict[str, Any]] = None) -> bool:
+    mgr_code = str(mgr.get("code") or "").strip().lower()
+    mgr_name = str(mgr.get("full_name") or "").strip().lower()
+    mgr_dept = str(mgr.get("department") or "").strip().lower()
+    mgr_pos = str(mgr.get("position") or "").strip().lower()
+
+    emp_mgr = str(emp.get("manager_name") or "").strip().lower()
+    emp_dept = str(emp.get("department") or "").strip().lower()
+    req_mgr = str((req or {}).get("manager_approver") or "").strip().lower()
+
+    if req_mgr and req_mgr in (mgr_code, mgr_name):
+        return True
+    if emp_mgr and emp_mgr in (mgr_code, mgr_name):
+        return True
+    if emp["id"] == mgr["id"]:
+        return False
+    if not emp_mgr and (not req_mgr) and emp_dept and emp_dept == mgr_dept:
+        return True
+    if not emp_mgr and ("ban giám đốc" in mgr_dept or "giám đốc" in mgr_pos):
+        return True
+    return False
+
+
+def _resolve_manager_label(conn, emp_row, hint: str = "") -> str:
+    h = (hint or "").strip()
+    if h:
+        return h
+    configured = str(emp_row["manager_name"] or "").strip() if "manager_name" in emp_row.keys() else ""
+    if configured:
+        return configured
+    dept_rows = conn.execute(
+        "SELECT id, full_name, position FROM employees WHERE department=? AND id != ?",
+        (emp_row["department"], emp_row["id"]),
+    ).fetchall()
+    for r in dept_rows:
+        pos_low = str(r["position"] or "").lower()
+        if any(k in pos_low for k in _MANAGER_POS_KEYWORDS):
+            return str(r["full_name"])
+    return ""
+
+
 class PublicRequestIn(BaseModel):
     employee_code: str = ""
     full_name: str = ""
     phone: str = ""
+    manager_name: str = ""
     request_type: str
     sub_type: str = ""
     start_date: str
@@ -429,6 +542,27 @@ class PublicRequestIn(BaseModel):
 class PublicRequestLookupIn(BaseModel):
     request_id: int
     verify: str
+
+
+class ManagerLoginIn(BaseModel):
+    code_or_name: str
+    phone: str
+
+
+class ManagerDecisionIn(BaseModel):
+    action: str
+    note: str = ""
+
+
+class ManagerSubmitRequestIn(BaseModel):
+    employee_id: int
+    request_type: str
+    sub_type: str = ""
+    start_date: str
+    end_date: str = ""
+    duration_text: str = ""
+    days_or_hours: float = 1
+    reason: str
 
 
 @app.post("/api/public/requests")
@@ -469,12 +603,14 @@ def submit_public_hr_request(payload: PublicRequestIn):
         end_date = (payload.end_date or "").strip() or payload.start_date
         nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM hr_requests").fetchone()[0]
         rcode = f"DN-{date.today().year}-{nxt:03d}"
+        mgr_label = _resolve_manager_label(conn, emp, payload.manager_name)
         cur = conn.execute(
             """
             INSERT INTO hr_requests (
                 request_code, employee_id, request_type, sub_type, start_date, end_date,
-                duration_text, days_or_hours, reason, status, approver, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Chờ duyệt', 'Phòng HCNS', ?)
+                duration_text, days_or_hours, reason, status, approver,
+                manager_approver, manager_reviewed_at, manager_note, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Chờ quản lý duyệt', 'Phòng HCNS', ?, '', '', ?)
             """,
             (
                 rcode,
@@ -486,6 +622,7 @@ def submit_public_hr_request(payload: PublicRequestIn):
                 (payload.duration_text or f"{payload.days_or_hours:g} ngày").strip(),
                 float(payload.days_or_hours or 1),
                 payload.reason.strip(),
+                mgr_label,
                 now_str,
             ),
         )
@@ -496,7 +633,8 @@ def submit_public_hr_request(payload: PublicRequestIn):
             "request_code": rcode,
             "employee_name": emp["full_name"],
             "department": emp["department"],
-            "status": "Chờ duyệt",
+            "manager_approver": mgr_label,
+            "status": "Chờ quản lý duyệt",
             "created_at": now_str,
         }
     finally:
@@ -514,8 +652,9 @@ def check_public_request_status(payload: PublicRequestLookupIn):
     try:
         row = conn.execute(
             """
-            SELECT r.id, r.request_type, r.sub_type, r.start_date, r.end_date,
-                   r.duration_text, r.status, r.review_note, r.created_at,
+            SELECT r.id, r.request_code, r.request_type, r.sub_type, r.start_date, r.end_date,
+                   r.duration_text, r.status, r.review_note, r.manager_approver, r.manager_reviewed_at,
+                   r.manager_note, r.created_at,
                    e.code as emp_code, e.phone as emp_phone
             FROM hr_requests r
             JOIN employees e ON r.employee_id = e.id
@@ -536,15 +675,204 @@ def check_public_request_status(payload: PublicRequestLookupIn):
         return {
             "ok": True,
             "id": row["id"],
+            "request_code": row["request_code"],
             "request_type": row["request_type"],
             "sub_type": row["sub_type"],
             "start_date": row["start_date"],
             "end_date": row["end_date"],
             "duration_text": row["duration_text"],
             "status": row["status"],
+            "manager_approver": row["manager_approver"] if "manager_approver" in row.keys() else "",
+            "manager_reviewed_at": row["manager_reviewed_at"] if "manager_reviewed_at" in row.keys() else "",
+            "manager_note": row["manager_note"] if "manager_note" in row.keys() else "",
             "review_note": row["review_note"],
             "created_at": row["created_at"],
         }
+    finally:
+        conn.close()
+
+
+@app.post("/api/public/manager/login")
+def manager_portal_login(payload: ManagerLoginIn):
+    ident = (payload.code_or_name or "").strip()
+    phone_q = re.sub(r"\D+", "", payload.phone or "")
+    if not ident or not phone_q:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập Mã NV / Họ tên và Số điện thoại")
+
+    conn = get_conn()
+    try:
+        mgr = conn.execute(
+            "SELECT * FROM employees WHERE LOWER(code)=LOWER(?) OR LOWER(TRIM(full_name))=LOWER(?)",
+            (ident, ident),
+        ).fetchone()
+        if not mgr:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ quản lý")
+        mgr_phone = re.sub(r"\D+", "", str(mgr["phone"] or ""))
+        if not mgr_phone or mgr_phone != phone_q:
+            raise HTTPException(status_code=401, detail="Số điện thoại xác minh không khớp")
+        if not _is_manager_employee(conn, mgr):
+            raise HTTPException(status_code=403, detail="Tài khoản này chưa được phân quyền chức danh Quản lý / Trưởng phòng")
+
+        mgr_dict = dict(mgr)
+        all_emps = _rows_to_dicts(conn.execute("SELECT id, code, full_name, department, position, manager_name, status FROM employees WHERE status != 'Đã nghỉ việc' ORDER BY id ASC").fetchall())
+        team_members = [
+            {k: e[k] for k in ("id", "code", "full_name", "department", "position")}
+            for e in all_emps
+            if _is_subordinate_for_manager(mgr_dict, e)
+        ]
+        token = _sign_manager_token(conn, mgr_dict["id"])
+        return {
+            "ok": True,
+            "token": token,
+            "manager": {
+                "id": mgr_dict["id"],
+                "code": mgr_dict["code"],
+                "full_name": mgr_dict["full_name"],
+                "department": mgr_dict["department"],
+                "position": mgr_dict["position"],
+            },
+            "team_members": team_members,
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/public/manager/requests")
+def manager_list_team_requests(request: Request, status: str = ""):
+    token = request.headers.get("X-Manager-Token", "")
+    conn = get_conn()
+    try:
+        mgr = _verify_manager_token(conn, token)
+        if not mgr:
+            raise HTTPException(status_code=401, detail="Phiên đăng nhập quản lý hết hạn hoặc không hợp lệ")
+
+        rows = _rows_to_dicts(
+            conn.execute(
+                """
+                SELECT r.*, e.code as emp_code, e.full_name, e.department, e.position, e.manager_name
+                FROM hr_requests r
+                JOIN employees e ON r.employee_id = e.id
+                ORDER BY r.id DESC
+                """
+            ).fetchall()
+        )
+        filtered = []
+        for r in rows:
+            emp_stub = {"id": r["employee_id"], "department": r["department"], "manager_name": r.get("manager_name", "")}
+            if _is_subordinate_for_manager(mgr, emp_stub, r):
+                if status and r["status"] != status:
+                    continue
+                filtered.append({
+                    "id": r["id"],
+                    "request_code": r["request_code"],
+                    "employee_id": r["employee_id"],
+                    "emp_code": r["emp_code"],
+                    "full_name": r["full_name"],
+                    "department": r["department"],
+                    "position": r["position"],
+                    "request_type": r["request_type"],
+                    "sub_type": r["sub_type"],
+                    "start_date": r["start_date"],
+                    "end_date": r["end_date"],
+                    "duration_text": r["duration_text"],
+                    "days_or_hours": r["days_or_hours"],
+                    "reason": r["reason"],
+                    "status": r["status"],
+                    "manager_approver": r.get("manager_approver", ""),
+                    "manager_reviewed_at": r.get("manager_reviewed_at", ""),
+                    "manager_note": r.get("manager_note", ""),
+                    "review_note": r.get("review_note", ""),
+                    "created_at": r["created_at"],
+                })
+        return {"ok": True, "rows": filtered}
+    finally:
+        conn.close()
+
+
+@app.post("/api/public/manager/requests/{req_id}/decision")
+def manager_decide_request(req_id: int, payload: ManagerDecisionIn, request: Request):
+    token = request.headers.get("X-Manager-Token", "")
+    if payload.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="Hành động không hợp lệ")
+    conn = get_conn()
+    try:
+        mgr = _verify_manager_token(conn, token)
+        if not mgr:
+            raise HTTPException(status_code=401, detail="Phiên đăng nhập quản lý hết hạn hoặc không hợp lệ")
+
+        row = conn.execute(
+            """
+            SELECT r.*, e.department, e.manager_name
+            FROM hr_requests r JOIN employees e ON r.employee_id = e.id
+            WHERE r.id = ?
+            """,
+            (req_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy đơn từ")
+        row_d = dict(row)
+        emp_stub = {"id": row_d["employee_id"], "department": row_d["department"], "manager_name": row_d.get("manager_name", "")}
+        if not _is_subordinate_for_manager(mgr, emp_stub, row_d):
+            raise HTTPException(status_code=403, detail="Bạn không quản lý nhân sự của đơn này")
+        if row_d["status"] != "Chờ quản lý duyệt":
+            raise HTTPException(status_code=400, detail="Đơn này đã được xử lý trước đó")
+
+        new_status = "Chờ duyệt" if payload.action == "approve" else "Quản lý từ chối"
+        today_str = date.today().isoformat()
+        conn.execute(
+            """
+            UPDATE hr_requests SET
+                status=?, manager_approver=?, manager_reviewed_at=?, manager_note=?
+            WHERE id=?
+            """,
+            (new_status, mgr["full_name"], today_str, (payload.note or "").strip(), req_id),
+        )
+        conn.commit()
+        return {"ok": True, "status": new_status, "manager_approver": mgr["full_name"], "manager_reviewed_at": today_str}
+    finally:
+        conn.close()
+
+
+@app.post("/api/public/manager/submit-request")
+def manager_submit_for_employee(payload: ManagerSubmitRequestIn, request: Request):
+    token = request.headers.get("X-Manager-Token", "")
+    if not (payload.reason or "").strip():
+        raise HTTPException(status_code=400, detail="Vui lòng nhập lý do chi tiết")
+    conn = get_conn()
+    try:
+        mgr = _verify_manager_token(conn, token)
+        if not mgr:
+            raise HTTPException(status_code=401, detail="Phiên đăng nhập quản lý hết hạn hoặc không hợp lệ")
+
+        emp = conn.execute("SELECT * FROM employees WHERE id=?", (payload.employee_id,)).fetchone()
+        if not emp:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
+        emp_d = dict(emp)
+        if not _is_subordinate_for_manager(mgr, emp_d):
+            raise HTTPException(status_code=403, detail="Bạn không quản lý nhân sự này")
+
+        now_str = date.today().isoformat()
+        end_date = (payload.end_date or "").strip() or payload.start_date
+        nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM hr_requests").fetchone()[0]
+        rcode = f"DN-{date.today().year}-{nxt:03d}"
+        cur = conn.execute(
+            """
+            INSERT INTO hr_requests (
+                request_code, employee_id, request_type, sub_type, start_date, end_date,
+                duration_text, days_or_hours, reason, status, approver,
+                manager_approver, manager_reviewed_at, manager_note, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Chờ duyệt', 'Phòng HCNS', ?, ?, 'Quản lý trực tiếp lập & gửi lên', ?)
+            """,
+            (
+                rcode, emp_d["id"], payload.request_type.strip(), (payload.sub_type or "").strip(),
+                payload.start_date.strip(), end_date,
+                (payload.duration_text or f"{payload.days_or_hours:g} ngày").strip(),
+                float(payload.days_or_hours or 1), payload.reason.strip(),
+                mgr["full_name"], now_str, now_str,
+            ),
+        )
+        conn.commit()
+        return {"ok": True, "request_id": cur.lastrowid, "request_code": rcode, "status": "Chờ duyệt"}
     finally:
         conn.close()
 
@@ -790,14 +1118,15 @@ def create_employee(payload: EmployeeIn):
             """
             INSERT INTO employees (
                 code, full_name, gender, dob, cccd, cccd_date, cccd_place,
-                phone, email, contact_other, address, department, position, join_date, status,
+                phone, email, contact_other, address, department, position, manager_name, join_date, status,
                 base_salary, allowance, bank_account, bank_name, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 code, payload.full_name, payload.gender, payload.dob, payload.cccd,
                 payload.cccd_date, payload.cccd_place, payload.phone, payload.email,
                 payload.contact_other, payload.address, payload.department, payload.position,
+                payload.manager_name,
                 payload.join_date or date.today().isoformat(), payload.status,
                 payload.base_salary, payload.allowance, payload.bank_account,
                 payload.bank_name, payload.notes,
@@ -864,6 +1193,7 @@ def import_employees_bulk(payload: EmployeeImportIn):
             contact_other = str(item.get("contact_other") or "").strip()
             department = str(item.get("department") or "").strip() or "Phòng HCNS"
             position = str(item.get("position") or "").strip() or "Nhân viên"
+            manager_name = str(item.get("manager_name") or "").strip()
             gender = str(item.get("gender") or "").strip() or "Nam"
             dob = str(item.get("dob") or "").strip()
             cccd = str(item.get("cccd") or "").strip()
@@ -898,7 +1228,7 @@ def import_employees_bulk(payload: EmployeeImportIn):
                     """
                     UPDATE employees SET
                         full_name=?, gender=?, dob=?, cccd=?, phone=?, email=?, contact_other=?,
-                        address=?, department=?, position=?, join_date=?, status=?,
+                        address=?, department=?, position=?, manager_name=?, join_date=?, status=?,
                         base_salary=?, allowance=?, bank_account=?, bank_name=?, notes=?
                     WHERE id=?
                     """,
@@ -913,6 +1243,7 @@ def import_employees_bulk(payload: EmployeeImportIn):
                         address or existing["address"],
                         str(item.get("department") or "").strip() or existing["department"],
                         str(item.get("position") or "").strip() or existing["position"],
+                        manager_name or (existing["manager_name"] if "manager_name" in existing.keys() else ""),
                         str(item.get("join_date") or "").strip() or existing["join_date"],
                         str(item.get("status") or "").strip() or existing["status"],
                         base_salary if base_salary is not None else existing["base_salary"],
@@ -931,13 +1262,13 @@ def import_employees_bulk(payload: EmployeeImportIn):
                     """
                     INSERT INTO employees (
                         code, full_name, gender, dob, cccd, cccd_date, cccd_place,
-                        phone, email, contact_other, address, department, position, join_date, status,
+                        phone, email, contact_other, address, department, position, manager_name, join_date, status,
                         base_salary, allowance, bank_account, bank_name, notes
-                    ) VALUES (?, ?, ?, ?, ?, '', 'Cục CSQLHC về TTXH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, '', 'Cục CSQLHC về TTXH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         final_code, full_name, gender, dob, cccd,
-                        phone, email, contact_other, address, department, position, join_date, status,
+                        phone, email, contact_other, address, department, position, manager_name, join_date, status,
                         base_salary if base_salary is not None else 9000000,
                         allowance if allowance is not None else 1500000,
                         bank_account, bank_name or "MB Bank", notes,
@@ -962,14 +1293,15 @@ def update_employee(emp_id: int, payload: EmployeeIn):
             """
             UPDATE employees SET
                 full_name=?, gender=?, dob=?, cccd=?, cccd_date=?, cccd_place=?,
-                phone=?, email=?, contact_other=?, address=?, department=?, position=?, join_date=?,
+                phone=?, email=?, contact_other=?, address=?, department=?, position=?, manager_name=?, join_date=?,
                 status=?, base_salary=?, allowance=?, bank_account=?, bank_name=?, notes=?
             WHERE id=?
             """,
             (
                 payload.full_name, payload.gender, payload.dob, payload.cccd,
                 payload.cccd_date, payload.cccd_place, payload.phone, payload.email,
-                payload.contact_other, payload.address, payload.department, payload.position, payload.join_date,
+                payload.contact_other, payload.address, payload.department, payload.position,
+                payload.manager_name, payload.join_date,
                 payload.status, payload.base_salary, payload.allowance, payload.bank_account,
                 payload.bank_name, payload.notes, emp_id,
             ),
@@ -2052,13 +2384,16 @@ def review_request(req_id: int, payload: HrRequestReviewIn):
 
             rtype = req["request_type"]
             val = req["days_or_hours"] or 0
+            sub_low = (req["sub_type"] or "").lower()
             if rtype == "Đơn xin nghỉ phép":
-                if req["sub_type"] == "Nghỉ không lương":
+                if "không lương" in sub_low:
                     conn.execute("UPDATE attendance SET unpaid_leave_days = unpaid_leave_days + ?, actual_days = MAX(0, actual_days - ?) WHERE id=?", (val, val, att["id"]))
                 else:
                     conn.execute("UPDATE attendance SET paid_leave_days = paid_leave_days + ? WHERE id=?", (val, att["id"]))
             elif rtype == "Đơn xin nghỉ ốm":
                 conn.execute("UPDATE attendance SET paid_leave_days = paid_leave_days + ? WHERE id=?", (val, att["id"]))
+            elif rtype == "Đơn xin đi muộn/về sớm":
+                conn.execute("UPDATE attendance SET late_count = late_count + 1 WHERE id=?", (att["id"],))
             elif rtype == "Đơn xin làm thêm giờ":
                 conn.execute("UPDATE attendance SET ot_hours = ot_hours + ? WHERE id=?", (val, att["id"]))
             elif rtype == "Đơn giải trình chấm công":
