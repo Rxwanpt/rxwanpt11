@@ -1197,6 +1197,8 @@ def import_employees_bulk(payload: EmployeeImportIn):
             gender = str(item.get("gender") or "").strip() or "Nam"
             dob = str(item.get("dob") or "").strip()
             cccd = str(item.get("cccd") or "").strip()
+            cccd_date = str(item.get("cccd_date") or "").strip()
+            cccd_place = str(item.get("cccd_place") or "").strip()
             address = str(item.get("address") or "").strip()
             join_date = str(item.get("join_date") or "").strip() or date.today().isoformat()
             status = str(item.get("status") or "").strip() or "Đang làm việc"
@@ -1227,7 +1229,7 @@ def import_employees_bulk(payload: EmployeeImportIn):
                 conn.execute(
                     """
                     UPDATE employees SET
-                        full_name=?, gender=?, dob=?, cccd=?, phone=?, email=?, contact_other=?,
+                        full_name=?, gender=?, dob=?, cccd=?, cccd_date=?, cccd_place=?, phone=?, email=?, contact_other=?,
                         address=?, department=?, position=?, manager_name=?, join_date=?, status=?,
                         base_salary=?, allowance=?, bank_account=?, bank_name=?, notes=?
                     WHERE id=?
@@ -1237,6 +1239,8 @@ def import_employees_bulk(payload: EmployeeImportIn):
                         gender if item.get("gender") else existing["gender"],
                         dob or existing["dob"],
                         cccd or existing["cccd"],
+                        cccd_date or existing["cccd_date"],
+                        cccd_place or existing["cccd_place"],
                         phone or existing["phone"],
                         email or existing["email"],
                         contact_other or (existing["contact_other"] if "contact_other" in existing.keys() else ""),
@@ -1264,10 +1268,10 @@ def import_employees_bulk(payload: EmployeeImportIn):
                         code, full_name, gender, dob, cccd, cccd_date, cccd_place,
                         phone, email, contact_other, address, department, position, manager_name, join_date, status,
                         base_salary, allowance, bank_account, bank_name, notes
-                    ) VALUES (?, ?, ?, ?, ?, '', 'Cục CSQLHC về TTXH', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        final_code, full_name, gender, dob, cccd,
+                        final_code, full_name, gender, dob, cccd, cccd_date, cccd_place or "Cục CSQLHC về TTXH",
                         phone, email, contact_other, address, department, position, manager_name, join_date, status,
                         base_salary if base_salary is not None else 9000000,
                         allowance if allowance is not None else 1500000,

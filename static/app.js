@@ -848,6 +848,18 @@ function normalizeSpreadsheetHeader(h) {
     .replace(/^_+|_+$/g, "");
 }
 
+function normalizeBranchLabel(raw) {
+  const txt = String(raw || "").trim();
+  if (!txt) return "";
+  const low = normalizeSpreadsheetHeader(txt).replace(/_/g, " ");
+  if (low.includes("me linh")) return "CN Mê Linh";
+  if (low.includes("thanh tri")) return "CN Thanh Trì";
+  if (low.includes("chuong my")) return "CN Chương Mỹ";
+  if (low.includes("nam dinh")) return "CN Nam Định";
+  if (low === "tru so" || low.includes("tru so")) return "Trụ sở";
+  return txt;
+}
+
 function mapSpreadsheetRowToEmployee(rawRow) {
   const normMap = {};
   Object.entries(rawRow || {}).forEach(([k, v]) => {
@@ -856,36 +868,69 @@ function mapSpreadsheetRowToEmployee(rawRow) {
       normMap[nk] = String(v).trim();
     }
   });
-  const pick = (keys) => {
-    for (const k of keys) {
+  const pick = (exactKeys, containsKeys = []) => {
+    for (const k of exactKeys) {
       if (normMap[k] !== undefined) return normMap[k];
+    }
+    if (containsKeys.length > 0) {
+      const allKeys = Object.keys(normMap);
+      for (const frag of containsKeys) {
+        const hit = allKeys.find((ak) => ak.includes(frag));
+        if (hit) return normMap[hit];
+      }
     }
     return "";
   };
 
   const full_name = pick(["ho_va_ten", "ho_ten", "ten", "nhan_vien", "quan_ly", "name", "full_name"]);
-  if (!full_name) return null;
+  if (!full_name || full_name.replace(/[-_,.\s]/g, "") === "") return null;
+
+  const explicitRole = pick(["chuc_vu_chuc_danh", "chuc_vu", "chuc_danh", "vi_tri", "vai_tro", "position", "role", "title"]);
+  const boPhan = pick(["bo_phan"]);
+  const chiNhanh = pick(["chi_nhanh", "phong_ban_chi_nhanh", "phong_ban", "khoi", "department", "branch"]);
+
+  let department = "";
+  let position = explicitRole;
+  if (chiNhanh && boPhan && !explicitRole) {
+    // Google Form CSV: "Bộ phận" holds role (HCNS, Quản lý, Nhân viên Kinh doanh, Kế toán...) and "Chi Nhánh" holds branch
+    department = normalizeBranchLabel(chiNhanh);
+    position = boPhan;
+  } else {
+    department = normalizeBranchLabel(chiNhanh || boPhan) || "Phòng HCNS";
+    position = explicitRole || boPhan || "Nhân viên";
+  }
+
+  const birthPlace = pick(["noi_sinh"]);
+  const curAddr = pick(["dia_chi", "dia_chi_hien_tai", "que_quan", "address"], ["dia_chi_hien_tai", "dia_chi_sau_sap_nhap"]);
+  const rawEmail = pick(["email", "mail", "gmail", "dia_chi_email", "dia_chi_emai"], ["email", "emai"]);
+  const rawNote = pick(["ghi_chu", "notes", "note"]);
+  const notes = [rawNote, birthPlace ? `Nơi sinh: ${birthPlace}` : ""].filter(Boolean).join(" • ");
 
   return {
     code: pick(["ma_nv", "ma_nhan_vien", "ma", "code", "employee_code", "id"]),
-    full_name,
-    department: pick(["phong_ban_chi_nhanh", "phong_ban", "chi_nhanh", "bo_phan", "khoi", "department", "branch"]) || "Phòng HCNS",
-    position: pick(["chuc_vu_chuc_danh", "chuc_vu", "chuc_danh", "vi_tri", "vai_tro", "position", "role", "title"]) || "Nhân viên",
+    full_name: full_name.replace(/\s+/g, " ").trim(),
+    department,
+    position: position.replace(/\s+/g, " ").trim(),
     manager_name: pick(["quan_ly_truc_tiep", "quan_ly", "truong_phong", "cap_tren", "manager", "manager_name"]),
     gender: pick(["gioi_tinh", "gender"]) || "Nam",
     dob: pick(["ngay_sinh", "nam_sinh", "dob"]),
     phone: pick(["so_dien_thoai", "dien_thoai", "sdt", "phone", "mobile", "tel", "hotline"]),
-    email: pick(["email", "mail", "gmail"]),
-    contact_other: pick(["lien_he_khac_zalo_fb", "phuong_thuc_lien_lac", "lien_he_khac", "lien_he", "lien_lac", "zalo", "facebook", "fb", "contact", "contact_other"]),
-    address: pick(["dia_chi", "que_quan", "address"]),
+    email: rawEmail.replace(/,com$/i, ".com"),
+    contact_other: pick(
+      ["lien_he_khac_zalo_fb", "phuong_thuc_lien_lac", "lien_he_khac", "lien_he", "lien_lac", "zalo", "facebook", "fb", "contact", "contact_other"],
+      ["nguoi_lien_he", "lien_he_khi_can", "lien_lac"]
+    ),
+    address: curAddr || birthPlace,
     cccd: pick(["cccd", "so_cccd", "cmnd"]),
-    join_date: pick(["ngay_vao_lam", "ngay_nhan_viec", "join_date"]),
+    cccd_date: pick(["ngay_cap", "cccd_date"]),
+    cccd_place: pick(["noi_cap", "cccd_place"]),
+    join_date: pick(["ngay_vao_lam", "ngay_vao", "ngay_nhan_viec", "join_date"]),
     status: pick(["trang_thai", "status"]) || "Đang làm việc",
     base_salary: pick(["luong_co_ban", "luong_cb", "luong", "base_salary", "salary"]),
     allowance: pick(["phu_cap", "allowance"]),
     bank_account: pick(["so_tai_khoan", "stk", "bank_account"]),
     bank_name: pick(["ngan_hang", "bank", "bank_name"]),
-    notes: pick(["ghi_chu", "notes", "note"]),
+    notes,
   };
 }
 
@@ -1020,7 +1065,10 @@ function openEmployeeImportModal() {
     }
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: "array" });
+      const isCsv = file.name.toLowerCase().endsWith(".csv");
+      const wb = isCsv
+        ? XLSX.read(new TextDecoder("utf-8").decode(buf), { type: "string" })
+        : XLSX.read(buf, { type: "array" });
       const firstSheet = wb.Sheets[wb.SheetNames[0]];
       const rawJson = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
       parsedRows = rawJson.map(mapSpreadsheetRowToEmployee).filter(Boolean);
