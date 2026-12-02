@@ -1,7 +1,10 @@
 import base64
+import http.client
 import json
-import urllib.error
-import urllib.request
+import queue
+import ssl
+import threading
+import urllib.parse
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
@@ -158,14 +161,80 @@ def _split_sql_statements(script: str) -> List[str]:
     return stmts
 
 
+_POOL_LOCK = threading.Lock()
+_HOST_POOLS: Dict[Tuple[str, str, int], queue.LifoQueue] = {}
+_SSL_CONTEXT = ssl.create_default_context()
+
+
+def _get_host_pool(scheme: str, host: str, port: int) -> queue.LifoQueue:
+    key = (scheme, host, port)
+    with _POOL_LOCK:
+        pool = _HOST_POOLS.get(key)
+        if pool is None:
+            pool = queue.LifoQueue(maxsize=12)
+            _HOST_POOLS[key] = pool
+        return pool
+
+
+def _open_http_conn(scheme: str, host: str, port: int, timeout: float) -> http.client.HTTPConnection:
+    if scheme == "https":
+        return http.client.HTTPSConnection(host, port=port, timeout=timeout, context=_SSL_CONTEXT)
+    return http.client.HTTPConnection(host, port=port, timeout=timeout)
+
+
 class TursoConnection:
-    """Pure-Python DB-API-like connection backed by Turso Hrana HTTP /v2/pipeline."""
+    """Keep-Alive pooled DB-API-like connection backed by Turso Hrana HTTP /v2/pipeline."""
 
     def __init__(self, database_url: str, auth_token: str, timeout: float = 15.0):
         self.pipeline_url = _normalize_turso_url(database_url)
+        parsed = urllib.parse.urlparse(self.pipeline_url)
+        self._scheme = parsed.scheme or "https"
+        self._host = parsed.hostname or ""
+        self._port = parsed.port or (443 if self._scheme == "https" else 80)
+        self._path = parsed.path or "/v2/pipeline"
         self.auth_token = (auth_token or "").strip()
         self.timeout = timeout
         self.row_factory = None
+
+    def _send_http(self, body: bytes, headers: Dict[str, str]) -> bytes:
+        pool = _get_host_pool(self._scheme, self._host, self._port)
+        conn: Optional[http.client.HTTPConnection] = None
+        for attempt in range(2):
+            try:
+                if attempt == 0:
+                    try:
+                        conn = pool.get_nowait()
+                    except queue.Empty:
+                        conn = _open_http_conn(self._scheme, self._host, self._port, self.timeout)
+                else:
+                    conn = _open_http_conn(self._scheme, self._host, self._port, self.timeout)
+
+                conn.timeout = self.timeout
+                conn.request("POST", self._path, body=body, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read()
+                if resp.status >= 400:
+                    err_text = raw.decode("utf-8", errors="ignore")
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    raise RuntimeError(f"Turso HTTP {resp.status}: {err_text}")
+                try:
+                    pool.put_nowait(conn)
+                except queue.Full:
+                    conn.close()
+                return raw
+            except (http.client.HTTPException, OSError):
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+                if attempt == 1:
+                    raise
+        raise RuntimeError("Turso HTTP request failed")
 
     def _post_pipeline(self, stmts: List[Tuple[str, Sequence[Any]]]) -> List[Dict[str, Any]]:
         reqs: List[Dict[str, Any]] = []
@@ -177,17 +246,15 @@ class TursoConnection:
         reqs.append({"type": "close"})
 
         body = json.dumps({"requests": reqs}).encode("utf-8")
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "Connection": "keep-alive",
+        }
         if self.auth_token:
             headers["Authorization"] = f"Bearer {self.auth_token}"
 
-        req = urllib.request.Request(self.pipeline_url, data=body, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                parsed = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="ignore")
-            raise RuntimeError(f"Turso HTTP {exc.code}: {err_body}") from exc
+        raw = self._send_http(body, headers)
+        parsed = json.loads(raw.decode("utf-8"))
 
         results = parsed.get("results") or []
         out: List[Dict[str, Any]] = []
@@ -200,18 +267,8 @@ class TursoConnection:
             out.append(res_obj)
         return out
 
-    def execute(self, sql: str, params: Iterable[Any] = ()) -> TursoCursor:
-        sql_clean = sql.strip()
-        if sql_clean.upper().startswith("PRAGMA FOREIGN_KEYS"):
-            return TursoCursor([], [], lastrowid=None, rowcount=0)
-
-        results = self._post_pipeline(
-            [
-                ("PRAGMA foreign_keys = ON", ()),
-                (sql, tuple(params)),
-            ]
-        )
-        res = results[1]
+    @staticmethod
+    def _res_to_cursor(res: Dict[str, Any]) -> TursoCursor:
         cols = [c.get("name", f"col_{i}") for i, c in enumerate(res.get("cols") or [])]
         rows = [
             TursoRow(cols, [_decode_cell(cell) for cell in raw_row])
@@ -221,6 +278,34 @@ class TursoConnection:
         lastrowid = int(raw_rowid) if raw_rowid not in (None, "") else None
         rowcount = int(res.get("affected_row_count") or 0)
         return TursoCursor(cols, rows, lastrowid=lastrowid, rowcount=rowcount)
+
+    def execute_batch(self, statements: Sequence[Tuple[str, Iterable[Any]]]) -> List[TursoCursor]:
+        if not statements:
+            return []
+        batch: List[Tuple[str, Sequence[Any]]] = [("PRAGMA foreign_keys = ON", ())]
+        for sql, params in statements:
+            batch.append((sql, tuple(params)))
+        results = self._post_pipeline(batch)
+        return [self._res_to_cursor(r) for r in results[1:]]
+
+    def execute(self, sql: str, params: Iterable[Any] = ()) -> TursoCursor:
+        sql_clean = sql.strip()
+        upper = sql_clean.upper()
+        if upper.startswith("PRAGMA FOREIGN_KEYS"):
+            return TursoCursor([], [], lastrowid=None, rowcount=0)
+
+        is_read = upper.startswith("SELECT") or upper.startswith("PRAGMA") or upper.startswith("WITH")
+        if is_read:
+            results = self._post_pipeline([(sql, tuple(params))])
+            return self._res_to_cursor(results[0])
+
+        results = self._post_pipeline(
+            [
+                ("PRAGMA foreign_keys = ON", ()),
+                (sql, tuple(params)),
+            ]
+        )
+        return self._res_to_cursor(results[1])
 
     def executescript(self, sql_script: str) -> None:
         stmts = _split_sql_statements(sql_script)

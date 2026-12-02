@@ -35,6 +35,12 @@ def get_conn() -> Any:
     return conn
 
 
+def exec_batch(conn: Any, statements: Any) -> list:
+    if hasattr(conn, "execute_batch"):
+        return conn.execute_batch(statements)
+    return [conn.execute(sql, params) for sql, params in statements]
+
+
 def init_schema(conn: Any) -> None:
     conn.executescript(
         """

@@ -45,10 +45,9 @@ body {
     min-height: 100vh;
     display: flex;
     flex-direction: column;
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
     background-color: var(--bg-page);
-    background-image: radial-gradient(1200px 420px at 50% -120px, rgba(79, 70, 229, 0.055), transparent);
-    background-attachment: fixed;
+    background-image: radial-gradient(900px 340px at 50% -100px, rgba(79, 70, 229, 0.06), transparent);
     color: var(--text-primary);
     font-size: 15px;
     line-height: 1.55;
@@ -89,8 +88,7 @@ button { cursor: pointer; }
 
 /* Unified Frosted Light Header */
 .site-header {
-    background: rgba(255, 255, 255, 0.84);
-    backdrop-filter: blur(14px) saturate(160%);
+    background: #ffffff;
     color: var(--text-primary);
     border-bottom: 1px solid var(--border-hairline);
     position: sticky;
@@ -322,12 +320,16 @@ button { cursor: pointer; }
 .btn-lg { height: 42px; padding: 0 1.25rem; font-size: 14.5px; }
 .btn-full { width: 100%; }
 .btn-primary {
-    background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+    background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
     color: #ffffff;
-    border-color: #0f172a;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 6px rgba(15, 23, 42, 0.16);
+    border-color: #4f46e5;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 4px 12px -2px rgba(79, 70, 229, 0.38);
 }
-.btn-primary:hover { background: linear-gradient(180deg, #334155 0%, #1e293b 100%); border-color: #1e293b; }
+.btn-primary:hover {
+    background: linear-gradient(135deg, #4338ca 0%, #4f46e5 100%);
+    border-color: #4338ca;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 6px 16px -2px rgba(79, 70, 229, 0.45);
+}
 .btn-white { background: #ffffff; color: var(--text-primary); border-color: var(--border-strong); }
 .btn-white:hover { background: var(--bg-subtle); }
 .btn-ghost-light { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-strong); }
@@ -437,8 +439,7 @@ button { cursor: pointer; }
     position: fixed;
     inset: 0;
     z-index: 50;
-    background: rgba(17, 24, 39, 0.42);
-    backdrop-filter: blur(4px);
+    background: rgba(15, 23, 42, 0.45);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -447,7 +448,7 @@ button { cursor: pointer; }
 .modal-box {
     background: #ffffff;
     border: 1px solid var(--border-hairline);
-    border-radius: 14px;
+    border-radius: 18px;
     width: 100%;
     max-width: 46rem;
     max-height: 90vh;
@@ -501,7 +502,7 @@ button { cursor: pointer; }
 .toast-error { background: #7f1d1d; }
 .toast-warn { background: #92400e; }
 
-.lock-overlay { position: fixed; inset: 0; z-index: 70; background: rgba(17, 24, 39, 0.72); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.lock-overlay { position: fixed; inset: 0; z-index: 70; background: rgba(15, 23, 42, 0.78); display: flex; align-items: center; justify-content: center; padding: 1rem; }
 
 .print-mirror {
     display: none;

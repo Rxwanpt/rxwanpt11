@@ -29,6 +29,7 @@ const state = {
   month: new Date().toISOString().slice(0, 7),
   kpiMonths: [],
   employees: [],
+  initialDash: null,
   kpiViewMode: "matrix",
   kpiDeptFilter: "",
   kpiGradeFilter: "",
@@ -358,33 +359,49 @@ async function renderCurrentTab() {
   }
 }
 
+let _xlsxPromise = null;
+function ensureXlsxLoaded() {
+  if (typeof XLSX !== "undefined") return Promise.resolve(true);
+  if (_xlsxPromise) return _xlsxPromise;
+  _xlsxPromise = new Promise((resolve) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/xlsx.full.min.js?v=20261202_7";
+    s.async = true;
+    s.onload = () => resolve(typeof XLSX !== "undefined");
+    s.onerror = () => resolve(false);
+    document.head.appendChild(s);
+  });
+  return _xlsxPromise;
+}
+
 // ---------- 1. DASHBOARD ----------
 
 async function renderDashboard() {
-  const dash = await refreshGlobalState();
+  const dash = state.initialDash || (await refreshGlobalState());
+  state.initialDash = null;
   const s = dash.stats;
   const area = document.getElementById("content-area");
   const isFresh = s.active_employees === 0 && s.left_employees === 0 && dash.monthly_trends.length === 0;
 
   area.innerHTML = `
     <div class="kpi-cards-grid">
-      <div class="stat-card">
-        <div class="stat-label">Nhân sự hoạt động <span class="stat-dot dot-indigo"></span></div>
+      <div class="stat-card stat-card--indigo">
+        <div class="stat-label"><span>Nhân sự hoạt động</span><span class="stat-icon-pill stat-pill-indigo">${icon("users")}</span></div>
         <div class="stat-value">${s.active_employees}</div>
         <div class="stat-meta">Đã nghỉ: ${s.left_employees} • Chờ nhận việc: ${s.hired_ready_candidates}</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">KPI trung bình (${esc(fmtMonthLabel(state.month))}) <span class="stat-dot dot-green"></span></div>
-        <div class="stat-value">${s.avg_kpi || "—"} <span style="font-size:13px;font-weight:500;color:var(--text-muted)">${s.avg_kpi ? "/ 100" : ""}</span></div>
+      <div class="stat-card stat-card--emerald">
+        <div class="stat-label"><span>KPI trung bình (${esc(fmtMonthLabel(state.month))})</span><span class="stat-icon-pill stat-pill-emerald">${icon("award")}</span></div>
+        <div class="stat-value">${s.avg_kpi || "—"} <span style="font-size:14px;font-weight:500;color:var(--text-muted)">${s.avg_kpi ? "/ 100" : ""}</span></div>
         <div class="stat-meta">A: ${dash.grade_counts.A} • B: ${dash.grade_counts.B} • C/D: ${dash.grade_counts.C + dash.grade_counts.D}</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">Đơn từ chờ duyệt <span class="stat-dot dot-amber"></span></div>
+      <div class="stat-card stat-card--amber">
+        <div class="stat-label"><span>Đơn từ chờ duyệt</span><span class="stat-icon-pill stat-pill-amber">${icon("inbox")}</span></div>
         <div class="stat-value">${s.pending_requests}</div>
         <div class="stat-meta"><a href="#" onclick="switchTab('requests');return false;" class="link-btn" style="font-weight:500;color:var(--accent)">Mở danh sách đơn từ</a></div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">Hợp đồng cần xử lý <span class="stat-dot dot-red"></span></div>
+      <div class="stat-card stat-card--rose">
+        <div class="stat-label"><span>Hợp đồng cần xử lý</span><span class="stat-icon-pill stat-pill-rose">${icon("fileText")}</span></div>
         <div class="stat-value">${s.expiring_contracts}</div>
         <div class="stat-meta"><a href="#" onclick="switchTab('contracts');return false;" class="link-btn" style="font-weight:500;color:var(--accent)">Quỹ lương: ${fmtMoney(s.payroll_total)}</a></div>
       </div>
@@ -853,8 +870,9 @@ function mapSpreadsheetRowToEmployee(rawRow) {
   };
 }
 
-function downloadEmployeeTemplateXlsx() {
-  if (typeof XLSX === "undefined") {
+async function downloadEmployeeTemplateXlsx() {
+  const ok = await ensureXlsxLoaded();
+  if (!ok) {
     toast("Không tải được bộ tạo file Excel", "error");
     return;
   }
@@ -886,7 +904,8 @@ function downloadEmployeeTemplateXlsx() {
 }
 
 async function exportEmployeesXlsx() {
-  if (typeof XLSX === "undefined") {
+  const ok = await ensureXlsxLoaded();
+  if (!ok) {
     toast("Không tải được bộ xuất file Excel", "error");
     return;
   }
@@ -923,27 +942,31 @@ async function exportEmployeesXlsx() {
 
 function openEmployeeImportModal() {
   let parsedRows = [];
+  ensureXlsxLoaded();
 
-  openModal("Nhập tệp danh sách Nhân viên / Quản lý (Excel, CSV)", `
-    <div style="display:flex;flex-direction:column;gap:14px">
-      <div style="padding:12px 14px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;font-size:13.5px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+  openModal("Nhập danh sách Nhân viên & Quản lý", `
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="import-banner-box">
         <div>
-          Hỗ trợ <strong>.xlsx, .xls, .csv</strong> với các cột: Họ tên, Phòng ban, Chức vụ, SĐT, Email, Zalo/FB, Lương...
+          <div style="font-weight:600;color:var(--text);margin-bottom:2px">Định dạng hỗ trợ: Excel (.xlsx, .xls) &amp; CSV</div>
+          <div style="font-size:13px;color:var(--text-muted)">Tự nhận cột: Họ tên, Phòng ban, Chức vụ, SĐT, Email, Zalo/FB, Lương...</div>
         </div>
         <button type="button" class="btn btn-sm" onclick="downloadEmployeeTemplateXlsx()">
           <span class="btn-icon">${icon("download")}</span>
-          <span>Tải file Excel mẫu</span>
+          <span>Tải file mẫu</span>
         </button>
       </div>
 
-      <div class="form-field">
-        <label>Chọn file Excel hoặc CSV *</label>
-        <input type="file" id="emp-import-file" accept=".xlsx,.xls,.csv" class="text-input" style="height:auto;padding:8px" />
-      </div>
+      <label class="upload-dropzone" id="emp-dropzone">
+        <input type="file" id="emp-import-file" accept=".xlsx,.xls,.csv" style="display:none" />
+        <div class="upload-dropzone-icon">${icon("upload")}</div>
+        <div class="upload-dropzone-title" id="emp-dropzone-title">Nhấn để chọn file hoặc kéo thả vào đây</div>
+        <div class="upload-dropzone-sub" id="emp-dropzone-sub">File .xlsx, .xls hoặc .csv từ máy tính của bạn</div>
+      </label>
 
-      <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer">
+      <label class="modern-check-row">
         <input type="checkbox" id="emp-import-update" checked />
-        <span>Cập nhật nếu đã có (khớp theo Mã NV, Số điện thoại hoặc Họ tên + Phòng ban)</span>
+        <span>Cập nhật tự động nếu trùng Mã NV, Số điện thoại hoặc Họ tên + Phòng ban</span>
       </label>
 
       <div id="emp-import-preview"></div>
@@ -955,15 +978,23 @@ function openEmployeeImportModal() {
     </div>
   `, 760);
 
+  const dropzone = document.getElementById("emp-dropzone");
+  const dzTitle = document.getElementById("emp-dropzone-title");
+  const dzSub = document.getElementById("emp-dropzone-sub");
   const fileInput = document.getElementById("emp-import-file");
   const previewEl = document.getElementById("emp-import-preview");
   const confirmBtn = document.getElementById("btn-confirm-emp-import");
 
-  fileInput.onchange = async (ev) => {
-    const file = ev.target.files && ev.target.files[0];
+  async function processFile(file) {
     if (!file) return;
-    if (typeof XLSX === "undefined") {
-      toast("Bộ đọc Excel chưa sẵn sàng, hãy tải lại trang", "error");
+    dzTitle.textContent = file.name;
+    dzSub.textContent = "Đang đọc dữ liệu...";
+    dropzone.classList.add("has-file");
+
+    const ok = await ensureXlsxLoaded();
+    if (!ok) {
+      dzSub.textContent = "Không tải được bộ đọc Excel";
+      toast("Không tải được bộ đọc Excel, hãy tải lại trang", "error");
       return;
     }
     try {
@@ -975,15 +1006,17 @@ function openEmployeeImportModal() {
 
       if (parsedRows.length === 0) {
         confirmBtn.disabled = true;
-        previewEl.innerHTML = `<div style="padding:10px 12px;background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:8px;color:var(--warning)">Không tìm thấy dòng hợp lệ nào (cần ít nhất cột <strong>Họ và tên</strong>).</div>`;
+        dzSub.textContent = "Không tìm thấy cột Họ và tên hợp lệ";
+        previewEl.innerHTML = `<div style="padding:12px 14px;background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:10px;color:var(--warning)">Không tìm thấy dòng hợp lệ nào (cần ít nhất cột <strong>Họ và tên</strong>).</div>`;
         return;
       }
 
+      dzSub.textContent = `Đã đọc xong • ${parsedRows.length} nhân sự / quản lý`;
       confirmBtn.disabled = false;
       const sample = parsedRows.slice(0, 8);
       previewEl.innerHTML = `
-        <div style="font-weight:600;margin-bottom:8px;color:var(--success)">Tìm thấy ${parsedRows.length} hồ sơ nhân sự/quản lý sẵn sàng nhập:</div>
-        <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:8px">
+        <div style="font-weight:600;margin-bottom:8px;color:var(--success)">Tìm thấy ${parsedRows.length} hồ sơ sẵn sàng nhập:</div>
+        <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:12px">
           <table>
             <thead>
               <tr><th>Mã NV</th><th>Họ và tên</th><th>Phòng ban</th><th>Chức vụ</th><th>Liên hệ</th></tr>
@@ -1005,9 +1038,23 @@ function openEmployeeImportModal() {
       `;
     } catch (err) {
       confirmBtn.disabled = true;
-      previewEl.innerHTML = `<div style="padding:10px 12px;background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:8px;color:var(--danger)">Không đọc được file: ${esc(err.message)}</div>`;
+      dzSub.textContent = "File lỗi hoặc không đọc được";
+      previewEl.innerHTML = `<div style="padding:12px 14px;background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:10px;color:var(--danger)">Không đọc được file: ${esc(err.message)}</div>`;
     }
-  };
+  }
+
+  fileInput.onchange = (ev) => processFile(ev.target.files && ev.target.files[0]);
+  dropzone.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    dropzone.classList.add("is-dragover");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("is-dragover"));
+  dropzone.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    dropzone.classList.remove("is-dragover");
+    const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if (file) processFile(file);
+  });
 
   confirmBtn.onclick = async () => {
     if (parsedRows.length === 0) return;
@@ -2808,6 +2855,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btn-quick-request").addEventListener("click", () => openRequestModal());
 
-  await refreshGlobalState();
+  state.initialDash = await refreshGlobalState();
   switchTab("dashboard");
 });
