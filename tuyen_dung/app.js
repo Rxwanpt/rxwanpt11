@@ -1667,6 +1667,212 @@ function handleCreateCandidate(e) {
     insertCand();
 }
 
+let _tesseractPromise = null;
+function ensureTesseractLoaded() {
+    if (window.Tesseract) return Promise.resolve(true);
+    if (_tesseractPromise) return _tesseractPromise;
+    _tesseractPromise = new Promise(resolve => {
+        const s = document.createElement("script");
+        s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+        s.async = true;
+        s.onload = () => resolve(Boolean(window.Tesseract));
+        s.onerror = () => resolve(false);
+        document.head.appendChild(s);
+    });
+    return _tesseractPromise;
+}
+
+function parseCvTextLocalFallback(text) {
+    const cleaned = String(text || "").replace(/\r\n/g, "\n").trim();
+    const lines = cleaned.split("\n").map(x => x.trim()).filter(Boolean);
+    const phoneMatch = cleaned.match(/(?:\+?84|0)[\s.\-]*(?:3|5|7|8|9)(?:[\s.\-]*\d){8}\b/);
+    let phone = phoneMatch ? phoneMatch[0].replace(/\D+/g, "") : "";
+    if (phone.startsWith("84") && phone.length >= 11) phone = "0" + phone.slice(2);
+    const emailMatch = cleaned.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/);
+    const dobMatch = cleaned.match(/\b(\d{1,2}[\/\-]\d{1,2}[\/\-](?:19[6-9]\d|200[0-8]))\b/);
+    const nameMatch = cleaned.match(/(?:họ\s*(?:và\s*)?tên|ứng\s*viên)\s*[:\-]\s*([^\n,|]{2,60})/i);
+    const name = nameMatch ? nameMatch[1].trim() : (lines.find(ln => ln.split(/\s+/).length >= 2 && ln.split(/\s+/).length <= 5 && !ln.includes("@") && !/\d{4,}/.test(ln)) || "");
+    const posMatch = cleaned.match(/(?:vị\s*trí(?:\s*ứng\s*tuyển)?|chức\s*danh)\s*[:\-]\s*([^\n,|]{2,60})/i);
+    return {
+        name,
+        dob: dobMatch ? dobMatch[1] : "",
+        address: "",
+        phone,
+        email: emailMatch ? emailMatch[0] : "",
+        position: posMatch ? posMatch[1].trim() : "",
+        channel: "Tải từ CV / Ảnh",
+        note: [emailMatch ? `Email: ${emailMatch[0]}` : "", lines.slice(0, 3).join(" | ")].filter(Boolean).join(" • ").slice(0, 300)
+    };
+}
+
+function openCvScanModal() {
+    document.getElementById("cv-result-form").reset();
+    document.getElementById("cv-res-channel").value = "Tải từ CV / Ảnh";
+    document.getElementById("cv-scan-status").classList.add("hidden");
+    document.getElementById("cv-raw-preview-wrap").classList.add("hidden");
+    document.getElementById("cv-raw-preview").textContent = "";
+    const dz = document.getElementById("cv-dropzone");
+    dz.classList.remove("has-file", "is-dragover");
+    document.getElementById("cv-dropzone-title").textContent = "Chọn file CV (.pdf, .docx) hoặc ảnh chụp hồ sơ";
+    document.getElementById("cv-dropzone-sub").textContent = "Kéo thả vào đây hoặc nhấn để chọn từ máy tính / điện thoại";
+    openModal("cv-scan-modal");
+}
+
+function populateCvExtractedFields(fields, rawText = "") {
+    if (!fields) return;
+    document.getElementById("cv-res-name").value = fields.name || "";
+    document.getElementById("cv-res-phone").value = fields.phone || "";
+    document.getElementById("cv-res-dob").value = fields.dob || "";
+    document.getElementById("cv-res-position").value = fields.position || "";
+    document.getElementById("cv-res-address").value = fields.address || "";
+    document.getElementById("cv-res-channel").value = fields.channel || "Tải từ CV / Ảnh";
+    document.getElementById("cv-res-note").value = fields.note || "";
+    if (rawText) {
+        document.getElementById("cv-raw-preview").textContent = rawText;
+        document.getElementById("cv-raw-preview-wrap").classList.remove("hidden");
+    }
+}
+
+function setCvScanStatus(msg, isError = false) {
+    const el = document.getElementById("cv-scan-status");
+    el.textContent = msg;
+    el.className = isError ? "box-rose text-xs font-semibold" : "box-navy text-xs font-semibold";
+    el.classList.remove("hidden");
+}
+
+async function handleCvTextParse(rawText) {
+    const text = String(rawText || "").trim();
+    if (!text) {
+        setCvScanStatus("Chưa có nội dung chữ để phân tích.", true);
+        return;
+    }
+    setCvScanStatus("Đang tổng hợp thông tin ứng viên...");
+    const cfg = getCloudConfig();
+    try {
+        if (cfg.mode === "python") {
+            const res = await fetch(`${cfg.endpoint}/api/tuyen-dung/parse-cv-text`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text })
+            });
+            if (res.ok) {
+                const json = await res.json();
+                populateCvExtractedFields(json.fields, json.text_preview || text);
+                setCvScanStatus("Đã tự động tổng hợp xong! Hãy kiểm tra lại rồi bấm Lưu.");
+                return;
+            }
+        }
+    } catch (_) {}
+    populateCvExtractedFields(parseCvTextLocalFallback(text), text);
+    setCvScanStatus("Đã tổng hợp thông tin từ nội dung văn bản.");
+}
+
+async function handleCvFileSelected(file) {
+    if (!file) return;
+    const dz = document.getElementById("cv-dropzone");
+    dz.classList.add("has-file");
+    document.getElementById("cv-dropzone-title").textContent = file.name;
+    document.getElementById("cv-dropzone-sub").textContent = "Đang xử lý...";
+
+    const isImage = (file.type && file.type.startsWith("image/")) || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name);
+    const cfg = getCloudConfig();
+    let needsBrowserOcr = isImage;
+
+    if (cfg.mode === "python") {
+        setCvScanStatus("Đang đọc và phân tích tệp...");
+        try {
+            const fd = new FormData();
+            fd.append("file", file);
+            const res = await fetch(`${cfg.endpoint}/api/tuyen-dung/extract-cv`, { method: "POST", body: fd });
+            if (res.ok) {
+                const json = await res.json();
+                if (!json.needs_browser_ocr && json.fields) {
+                    populateCvExtractedFields(json.fields, json.text_preview || "");
+                    document.getElementById("cv-dropzone-sub").textContent = "Đọc file hoàn tất";
+                    setCvScanStatus(json.method === "gemini" ? "Đã trích xuất bằng AI! Hãy kiểm tra lại rồi bấm Lưu." : "Đã trích xuất tự động từ file CV! Hãy kiểm tra lại rồi bấm Lưu.");
+                    return;
+                }
+                if (json.is_scanned_pdf) {
+                    document.getElementById("cv-dropzone-sub").textContent = "PDF dạng ảnh scan";
+                    setCvScanStatus(json.message || "PDF dạng ảnh scan — hãy chụp ảnh màn hình CV để nhận diện OCR.", true);
+                    return;
+                }
+                needsBrowserOcr = Boolean(json.needs_browser_ocr);
+            }
+        } catch (_) {}
+    }
+
+    if (!needsBrowserOcr) {
+        try {
+            const txt = await file.text();
+            await handleCvTextParse(txt);
+            document.getElementById("cv-dropzone-sub").textContent = "Đọc file hoàn tất";
+        } catch (err) {
+            setCvScanStatus(`Không đọc được file: ${err.message}`, true);
+        }
+        return;
+    }
+
+    setCvScanStatus("Đang tải bộ nhận diện chữ Tiếng Việt (OCR)...");
+    const ok = await ensureTesseractLoaded();
+    if (!ok || !window.Tesseract) {
+        setCvScanStatus("Không tải được bộ nhận diện ảnh OCR (kiểm tra lại mạng).", true);
+        return;
+    }
+
+    try {
+        const result = await window.Tesseract.recognize(file, "vie+eng", {
+            logger: m => {
+                if (m && m.status === "recognizing text" && typeof m.progress === "number") {
+                    setCvScanStatus(`Đang đọc chữ từ ảnh... ${Math.round(m.progress * 100)}%`);
+                }
+            }
+        });
+        const ocrText = (result && result.data && result.data.text) ? result.data.text : "";
+        document.getElementById("cv-dropzone-sub").textContent = "Đã quét xong ảnh";
+        await handleCvTextParse(ocrText);
+    } catch (err) {
+        document.getElementById("cv-dropzone-sub").textContent = "Quét ảnh thất bại";
+        setCvScanStatus(`Lỗi nhận diện ảnh: ${err.message}`, true);
+    }
+}
+
+function handleCvResultSave(e) {
+    e.preventDefault();
+    const payload = {
+        name: document.getElementById("cv-res-name").value,
+        dob: document.getElementById("cv-res-dob").value,
+        address: document.getElementById("cv-res-address").value,
+        phone: document.getElementById("cv-res-phone").value,
+        stage: "Đang đánh giá",
+        position: document.getElementById("cv-res-position").value,
+        interviewer: "",
+        channel: document.getElementById("cv-res-channel").value,
+        note: document.getElementById("cv-res-note").value
+    };
+
+    const insertCand = () => {
+        const cand = createCandidateRecord(payload);
+        candidatesList.unshift(cand);
+        persistData(true, `Quét CV ứng viên ${cand.name}`);
+        renderCandidatesList();
+        populateEvalSelector();
+        closeModal("cv-scan-modal");
+        notify(`Đã thêm ứng viên ${cand.name} vào danh sách.`);
+    };
+
+    const dup = findDuplicateCandidate(payload.name, payload.phone);
+    if (dup) {
+        askConfirm(
+            "Phát hiện ứng viên trùng SĐT / Họ tên",
+            `Ứng viên "${dup.name}" (SĐT: ${dup.phone || "trống"}) đã có trong danh sách. Bạn vẫn muốn thêm mới?`,
+            insertCand
+        );
+        return;
+    }
+    insertCand();
+}
+
 function openEditCandidateModal(candId) {
     const c = candidatesList.find(x => x.id === candId);
     if (!c) return;
@@ -2479,6 +2685,34 @@ function bindEvents() {
     document.getElementById("builder-form-TEST").addEventListener("submit", handleSaveCustomTest);
 
     document.getElementById("excel-file-input").addEventListener("change", handleExcelImport);
+    document.getElementById("btn-open-cv-scan").addEventListener("click", openCvScanModal);
+    document.getElementById("btn-fill-from-cv").addEventListener("click", openCvScanModal);
+    document.getElementById("cv-file-input").addEventListener("change", e => handleCvFileSelected(e.target.files && e.target.files[0]));
+    document.getElementById("cv-camera-input").addEventListener("change", e => handleCvFileSelected(e.target.files && e.target.files[0]));
+    const cvDropzone = document.getElementById("cv-dropzone");
+    cvDropzone.addEventListener("dragover", e => { e.preventDefault(); cvDropzone.classList.add("is-dragover"); });
+    cvDropzone.addEventListener("dragleave", () => cvDropzone.classList.remove("is-dragover"));
+    cvDropzone.addEventListener("drop", e => {
+        e.preventDefault();
+        cvDropzone.classList.remove("is-dragover");
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) handleCvFileSelected(f);
+    });
+    document.getElementById("btn-parse-pasted-cv").addEventListener("click", () => {
+        handleCvTextParse(document.getElementById("cv-paste-text").value);
+    });
+    document.getElementById("btn-cv-fill-form").addEventListener("click", () => {
+        document.getElementById("inp-cand-name").value = document.getElementById("cv-res-name").value;
+        document.getElementById("inp-cand-phone").value = document.getElementById("cv-res-phone").value;
+        document.getElementById("inp-cand-dob").value = document.getElementById("cv-res-dob").value;
+        document.getElementById("inp-cand-address").value = document.getElementById("cv-res-address").value;
+        document.getElementById("inp-cand-position").value = document.getElementById("cv-res-position").value;
+        document.getElementById("inp-cand-channel").value = document.getElementById("cv-res-channel").value;
+        document.getElementById("inp-cand-note").value = document.getElementById("cv-res-note").value;
+        closeModal("cv-scan-modal");
+        notify("Đã điền thông tin sang form — hãy kiểm tra và bấm Thêm vào danh sách.");
+    });
+    document.getElementById("cv-result-form").addEventListener("submit", handleCvResultSave);
     document.getElementById("btn-download-sample").addEventListener("click", downloadSampleExcel);
     document.getElementById("btn-export-excel").addEventListener("click", exportCandidatesExcel);
     document.getElementById("candidate-form").addEventListener("submit", handleCreateCandidate);

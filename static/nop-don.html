@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cổng Nộp Đơn Từ Nhân Sự</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-size='26' font-weight='700' fill='%23FFFFFF'%3EHR%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: #d5dce6;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #4f46e5;
+      --success: #15803d;
+      --success-bg: #f0fdf4;
+      --success-border: #bbf7d0;
+      --danger: #b91c1c;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --warn: #b45309;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      background-color: var(--bg);
+      background-image: radial-gradient(900px 360px at 50% -100px, rgba(79, 70, 229, 0.08), transparent);
+      color: var(--text);
+      font-size: 15px;
+      line-height: 1.55;
+      padding: 24px 16px 48px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 680px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .hero {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: #eef2ff;
+      color: #4f46e5;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 20px -4px rgba(15, 23, 42, 0.04);
+    }
+    .card-title {
+      margin: 0 0 14px;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 600px) {
+      .grid-2 { grid-template-columns: 1fr; }
+      .card { padding: 18px; }
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field.full { grid-column: 1 / -1; }
+    label {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+    .input, .select, .textarea {
+      width: 100%;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 0 12px;
+      height: 40px;
+      font-size: 14.5px;
+      font-family: inherit;
+      background: #ffffff;
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.14s, box-shadow 0.14s;
+    }
+    .textarea {
+      height: auto;
+      min-height: 92px;
+      padding: 10px 12px;
+      resize: vertical;
+    }
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3.5px rgba(79, 70, 229, 0.12);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 42px;
+      padding: 0 18px;
+      border-radius: 10px;
+      font-size: 14.5px;
+      font-weight: 600;
+      font-family: inherit;
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      color: var(--text);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+      color: #ffffff;
+      border-color: #4f46e5;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 4px 12px -2px rgba(79, 70, 229, 0.38);
+    }
+    .btn-primary:hover {
+      background: linear-gradient(135deg, #4338ca 0%, #4f46e5 100%);
+      transform: translateY(-1px);
+    }
+    .btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+      transform: none;
+    }
+    .btn-full { width: 100%; }
+    .alert {
+      padding: 13px 15px;
+      border-radius: 12px;
+      font-size: 14px;
+      border: 1px solid transparent;
+    }
+    .alert-success { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
+    .alert-error { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+    .alert-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+    .hidden { display: none !important; }
+    .hint { font-size: 12.5px; color: var(--text-muted); }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .pill-wait { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
+    .pill-ok { background: var(--success-bg); color: var(--success); border: 1px solid var(--success-border); }
+    .pill-no { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-border); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div>
+        <div class="hero-badge">Cổng gửi đơn nội bộ</div>
+        <h1>Nộp đơn xin nghỉ / Đề xuất nhân sự</h1>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">Thông tin đơn từ</h2>
+      <form id="public-req-form" class="grid-2">
+        <div class="field">
+          <label for="inp-code">Mã nhân viên (nếu nhớ)</label>
+          <input id="inp-code" name="employee_code" class="input" placeholder="VD: ADN-001" />
+        </div>
+        <div class="field">
+          <label for="inp-phone">Số điện thoại đã đăng ký *</label>
+          <input id="inp-phone" name="phone" class="input" placeholder="VD: 0912345678" />
+        </div>
+        <div class="field full">
+          <label for="inp-name">Họ và tên *</label>
+          <input id="inp-name" name="full_name" class="input" required placeholder="Nhập đầy đủ họ tên của bạn" />
+          <div class="hint">Hệ thống dùng Họ tên + SĐT/Mã NV để chuyển đúng đơn cho bộ phận HCNS, thông tin nhân sự khác được bảo mật tuyệt đối.</div>
+        </div>
+
+        <div class="field">
+          <label for="inp-type">Loại đơn *</label>
+          <select id="inp-type" name="request_type" class="select" required>
+            <option>Đơn xin nghỉ phép</option>
+            <option>Đơn xin nghỉ ốm</option>
+            <option>Đơn xin nghỉ thai sản</option>
+            <option>Đơn xin nghỉ việc</option>
+            <option>Đơn xin đi muộn/về sớm</option>
+            <option>Đơn xin làm thêm giờ</option>
+            <option>Đơn xin công tác</option>
+            <option>Đơn giải trình chấm công</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inp-sub">Phân loại chi tiết</label>
+          <input id="inp-sub" name="sub_type" class="input" list="sub-suggestions" placeholder="VD: Nghỉ phép năm (hưởng lương)" />
+          <datalist id="sub-suggestions">
+            <option value="Nghỉ phép năm (hưởng lương)"></option>
+            <option value="Nghỉ việc riêng không lương"></option>
+            <option value="Nghỉ ốm (có giấy khám)"></option>
+            <option value="Xin đi muộn"></option>
+            <option value="Xin về sớm"></option>
+            <option value="OT ngày thường"></option>
+            <option value="OT ngày nghỉ / lễ"></option>
+            <option value="Quên chấm công"></option>
+          </datalist>
+        </div>
+
+        <div class="field">
+          <label for="inp-start">Từ ngày *</label>
+          <input id="inp-start" name="start_date" type="date" class="input" required />
+        </div>
+        <div class="field">
+          <label for="inp-end">Đến ngày *</label>
+          <input id="inp-end" name="end_date" type="date" class="input" required />
+        </div>
+
+        <div class="field">
+          <label for="inp-num">Số ngày / Số giờ</label>
+          <input id="inp-num" name="days_or_hours" type="number" step="0.5" min="0.5" class="input" value="1" />
+        </div>
+        <div class="field">
+          <label for="inp-dur">Thời lượng hiển thị</label>
+          <input id="inp-dur" name="duration_text" class="input" value="1 ngày" placeholder="VD: 1 ngày hoặc 2 giờ" />
+        </div>
+
+        <div class="field full">
+          <label for="inp-reason">Lý do chi tiết *</label>
+          <textarea id="inp-reason" name="reason" class="textarea" required placeholder="Ghi rõ lý do xin nghỉ / công tác / giải trình..."></textarea>
+        </div>
+
+        <div id="submit-feedback" class="field full hidden"></div>
+
+        <div class="field full">
+          <button type="submit" id="btn-submit" class="btn btn-primary btn-full">Gửi đơn lên phòng HCNS</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">Tra cứu trạng thái đơn đã gửi</h2>
+      <form id="lookup-form" class="grid-2" style="align-items:end">
+        <div class="field">
+          <label for="lk-id">Mã đơn (số)</label>
+          <input id="lk-id" type="number" min="1" required class="input" placeholder="VD: 12" />
+        </div>
+        <div class="field">
+          <label for="lk-verify">SĐT hoặc Mã NV xác minh</label>
+          <input id="lk-verify" required class="input" placeholder="VD: 0912345678 hoặc ADN-001" />
+        </div>
+        <div class="field full">
+          <button type="submit" class="btn btn-full">Kiểm tra kết quả duyệt</button>
+        </div>
+      </form>
+      <div id="lookup-result" class="hidden" style="margin-top:14px"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const today = new Date().toISOString().slice(0, 10);
+      const startEl = document.getElementById("inp-start");
+      const endEl = document.getElementById("inp-end");
+      const numEl = document.getElementById("inp-num");
+      const durEl = document.getElementById("inp-dur");
+      const typeEl = document.getElementById("inp-type");
+      startEl.value = today;
+      endEl.value = today;
+
+      function syncDays() {
+        const t = typeEl.value;
+        if (t.includes("làm thêm giờ") || t.includes("đi muộn")) {
+          if (!durEl.dataset.edited) durEl.value = (numEl.value || 1) + " giờ";
+          return;
+        }
+        if (startEl.value && endEl.value) {
+          const d1 = new Date(startEl.value);
+          const d2 = new Date(endEl.value);
+          if (!isNaN(d1) && !isNaN(d2) && d2 >= d1) {
+            const diff = Math.round((d2 - d1) / 86400000) + 1;
+            numEl.value = diff;
+            durEl.value = diff + " ngày";
+          }
+        }
+      }
+
+      startEl.addEventListener("change", () => {
+        if (endEl.value < startEl.value) endEl.value = startEl.value;
+        syncDays();
+      });
+      endEl.addEventListener("change", syncDays);
+      typeEl.addEventListener("change", syncDays);
+      numEl.addEventListener("input", () => {
+        const unit = (typeEl.value.includes("làm thêm giờ") || typeEl.value.includes("đi muộn")) ? "giờ" : "ngày";
+        durEl.value = (numEl.value || 0) + " " + unit;
+      });
+
+      document.getElementById("public-req-form").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const btn = document.getElementById("btn-submit");
+        const fb = document.getElementById("submit-feedback");
+        fb.classList.add("hidden");
+        btn.disabled = true;
+        btn.textContent = "Đang gửi đơn...";
+
+        const body = Object.fromEntries(new FormData(ev.target).entries());
+        body.days_or_hours = Number(body.days_or_hours || 1);
+
+        try {
+          const res = await fetch("/api/public/requests", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Không gửi được đơn");
+
+          fb.innerHTML = `
+            <div class="alert alert-success">
+              <strong>Đã gửi đơn thành công!</strong><br/>
+              Mã đơn của bạn: <strong>#${data.request_id}</strong> • Nhân sự: <strong>${data.employee_name}</strong> (${data.department})<br/>
+              Trạng thái: <strong>Chờ duyệt</strong>. Hãy lưu lại số <strong>#${data.request_id}</strong> để tra cứu kết quả bên dưới.
+            </div>`;
+          fb.classList.remove("hidden");
+          document.getElementById("lk-id").value = data.request_id;
+          document.getElementById("lk-verify").value = body.phone || body.employee_code || "";
+          document.getElementById("inp-reason").value = "";
+        } catch (err) {
+          fb.innerHTML = `<div class="alert alert-error">${err.message}</div>`;
+          fb.classList.remove("hidden");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Gửi đơn lên phòng HCNS";
+        }
+      });
+
+      document.getElementById("lookup-form").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const box = document.getElementById("lookup-result");
+        box.classList.add("hidden");
+        const request_id = Number(document.getElementById("lk-id").value);
+        const verify = document.getElementById("lk-verify").value.trim();
+
+        try {
+          const res = await fetch("/api/public/request-status", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ request_id, verify }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Không tìm thấy đơn");
+          const pillCls = data.status === "Đã duyệt" ? "pill-ok" : data.status === "Từ chối" ? "pill-no" : "pill-wait";
+          box.innerHTML = `
+            <div class="alert" style="background:#f8fafc;border-color:rgba(15,23,42,0.1)">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong>Đơn #${data.id} — ${data.request_type}</strong>
+                <span class="pill ${pillCls}">${data.status}</span>
+              </div>
+              <div class="hint" style="margin-top:6px">
+                Thời gian: ${data.start_date}${data.end_date && data.end_date !== data.start_date ? " → " + data.end_date : ""} (${data.duration_text || ""})
+                ${data.review_note ? `<br/>Phản hồi HCNS: <strong>${data.review_note}</strong>` : ""}
+              </div>
+            </div>`;
+          box.classList.remove("hidden");
+        } catch (err) {
+          box.innerHTML = `<div class="alert alert-error">${err.message}</div>`;
+          box.classList.remove("hidden");
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1734,6 +1734,18 @@ function openAttendanceEdit(r) {
 
 // ---------- 7. HR REQUESTS ----------
 
+function copyPublicRequestLink() {
+  const url = `${window.location.origin}/nop-don/`;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(
+      () => toast(`Đã copy link gửi cho nhân viên: ${url}`, "success"),
+      () => window.prompt("Copy link gửi cho nhân viên:", url)
+    );
+  } else {
+    window.prompt("Copy link gửi cho nhân viên:", url);
+  }
+}
+
 async function renderRequests() {
   const rows = await api(
     `/api/requests?request_type=${encodeURIComponent(state.requestTypeFilter)}&status=${encodeURIComponent(state.requestStatusFilter)}`
@@ -1755,10 +1767,16 @@ async function renderRequests() {
           <button class="seg-btn ${state.requestViewMode === "cards" ? "active" : ""}" onclick="setReqViewMode('cards')">Thẻ</button>
         </div>
       </div>
-      <button class="btn btn-primary" onclick="openRequestModal()">
-        <span class="btn-icon">${icon("plus")}</span>
-        <span>Tạo đơn từ</span>
-      </button>
+      <div class="toolbar-group">
+        <button class="btn" onclick="copyPublicRequestLink()">
+          <span class="btn-icon">${icon("external")}</span>
+          <span>Copy link Nộp đơn NV</span>
+        </button>
+        <button class="btn btn-primary" onclick="openRequestModal()">
+          <span class="btn-icon">${icon("plus")}</span>
+          <span>Tạo đơn từ</span>
+        </button>
+      </div>
     </div>
 
     ${

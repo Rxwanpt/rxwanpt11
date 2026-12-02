@@ -9,12 +9,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=20261202_7">
+    <link rel="stylesheet" href="styles.css?v=20261202_8">
     <script src="vendor/xlsx.full.min.js" defer></script>
-    <script src="config.js?v=20261202_7" defer></script>
-    <script src="data.js?v=20261202_7" defer></script>
-    <script src="sync_pin.js?v=20261202_7" defer></script>
-    <script src="app.js?v=20261202_7" defer></script>
+    <script src="config.js?v=20261202_8" defer></script>
+    <script src="data.js?v=20261202_8" defer></script>
+    <script src="sync_pin.js?v=20261202_8" defer></script>
+    <script src="app.js?v=20261202_8" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
@@ -269,7 +269,8 @@
                 </div>
 
                 <div class="flex-row-wrap">
-                    <label class="btn btn-primary" style="cursor:pointer;">
+                    <button type="button" id="btn-open-cv-scan" class="btn btn-primary">Quét CV / Chụp ảnh</button>
+                    <label class="btn btn-white" style="cursor:pointer;">
                         <span>Nhập tệp Excel</span>
                         <input type="file" id="excel-file-input" accept=".xlsx,.xls,.csv" class="hidden">
                     </label>
@@ -304,7 +305,10 @@
 
             <div class="grid grid-cols-1 lg-grid-cols-12 grid-gap-lg" style="align-items:start;">
                 <div class="lg-col-span-4 card stack-sm">
-                    <h3 class="h3-title">Thêm ứng viên thủ công</h3>
+                    <div class="flex-between">
+                        <h3 class="h3-title">Thêm ứng viên thủ công</h3>
+                        <button type="button" id="btn-fill-from-cv" class="btn btn-subtle btn-sm">Quét CV / Ảnh</button>
+                    </div>
                     <form id="candidate-form" class="stack-sm">
                         <div>
                             <label for="inp-cand-name" class="field-label">Họ tên ứng viên *</label>
@@ -881,6 +885,89 @@
                     <button type="button" id="confirm-modal-cancel" class="btn btn-white">Hủy</button>
                     <button type="button" id="confirm-modal-ok" class="btn btn-danger-solid">Xác nhận</button>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODAL 6: QUÉT CV / CHỤP ẢNH ỨNG VIÊN TỰ ĐỘNG ĐIỀN                   -->
+    <!-- =================================================================== -->
+    <div id="cv-scan-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="cv-scan-title">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3 id="cv-scan-title" class="h4-title">Quét CV / Ảnh chụp ứng viên</h3>
+                <button type="button" data-close-modal="cv-scan-modal" class="btn btn-subtle btn-sm">Đóng</button>
+            </div>
+            <div class="modal-body stack-md">
+                <div class="grid grid-cols-1 sm-grid-cols-12" style="align-items:stretch;">
+                    <div class="sm-col-span-8">
+                        <label id="cv-dropzone" class="upload-dropzone" style="height:100%;">
+                            <input type="file" id="cv-file-input" accept="image/*,.pdf,.docx,.txt" class="hidden">
+                            <div class="font-bold text-sm" id="cv-dropzone-title">Chọn file CV (.pdf, .docx) hoặc ảnh chụp hồ sơ</div>
+                            <div class="text-xs text-muted" id="cv-dropzone-sub">Kéo thả vào đây hoặc nhấn để chọn từ máy tính / điện thoại</div>
+                        </label>
+                    </div>
+                    <div class="sm-col-span-4" style="display:flex;">
+                        <label class="btn btn-white btn-full" style="height:auto;min-height:84px;flex-direction:column;gap:4px;cursor:pointer;">
+                            <span class="font-bold">Chụp ảnh trực tiếp</span>
+                            <span class="text-xxs text-muted">Mở camera điện thoại</span>
+                            <input type="file" id="cv-camera-input" accept="image/*" capture="environment" class="hidden">
+                        </label>
+                    </div>
+                </div>
+
+                <details class="subcard">
+                    <summary class="text-xs font-semibold" style="cursor:pointer;">Hoặc dán trực tiếp nội dung tin nhắn / chữ CV vào đây</summary>
+                    <div class="stack-xs" style="margin-top:0.65rem;">
+                        <textarea id="cv-paste-text" rows="3" class="textarea" placeholder="Dán đoạn giới thiệu ứng viên từ Zalo, Facebook, email..."></textarea>
+                        <div style="display:flex;justify-content:flex-end;">
+                            <button type="button" id="btn-parse-pasted-cv" class="btn btn-subtle btn-sm">Tự động tổng hợp từ chữ đã dán</button>
+                        </div>
+                    </div>
+                </details>
+
+                <div id="cv-scan-status" class="hidden box-navy text-xs font-semibold"></div>
+
+                <form id="cv-result-form" class="stack-sm">
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="cv-res-name" class="field-label">Họ tên ứng viên *</label>
+                            <input type="text" id="cv-res-name" required class="input" placeholder="Tự động điền sau khi quét...">
+                        </div>
+                        <div>
+                            <label for="cv-res-phone" class="field-label">Số điện thoại *</label>
+                            <input type="text" id="cv-res-phone" required class="input" placeholder="09xxxxxxxx">
+                        </div>
+                        <div>
+                            <label for="cv-res-dob" class="field-label">Năm sinh / Ngày sinh</label>
+                            <input type="text" id="cv-res-dob" class="input" placeholder="1997 hoặc 12/05/1997">
+                        </div>
+                        <div>
+                            <label for="cv-res-position" class="field-label">Vị trí ứng tuyển *</label>
+                            <input type="text" id="cv-res-position" list="position-suggestions" required class="input" placeholder="Nhân viên Kinh doanh, HCNS...">
+                        </div>
+                        <div>
+                            <label for="cv-res-address" class="field-label">Địa chỉ</label>
+                            <input type="text" id="cv-res-address" class="input" placeholder="Khu vực / Địa chỉ...">
+                        </div>
+                        <div>
+                            <label for="cv-res-channel" class="field-label">Kênh tuyển dụng</label>
+                            <input type="text" id="cv-res-channel" class="input" value="Tải từ CV / Ảnh">
+                        </div>
+                    </div>
+                    <div>
+                        <label for="cv-res-note" class="field-label">Tóm tắt / Ghi chú tự động trích xuất</label>
+                        <textarea id="cv-res-note" rows="2" class="textarea" placeholder="Email, kinh nghiệm, học vấn nổi bật..."></textarea>
+                    </div>
+                    <details id="cv-raw-preview-wrap" class="hidden subcard">
+                        <summary class="text-xxs text-muted" style="cursor:pointer;">Xem văn bản gốc đã đọc được</summary>
+                        <pre id="cv-raw-preview" class="text-xxs text-muted" style="white-space:pre-wrap;max-height:140px;overflow:auto;margin-top:0.5rem;"></pre>
+                    </details>
+                    <div class="flex-row-wrap" style="justify-content:flex-end;padding-top:0.5rem;border-top:1px solid var(--border-hairline);">
+                        <button type="button" id="btn-cv-fill-form" class="btn btn-white">Điền sang form thêm mới</button>
+                        <button type="submit" class="btn btn-primary">Lưu ngay vào danh sách ứng viên</button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>

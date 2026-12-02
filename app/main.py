@@ -19,6 +19,12 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.cv_parser import (
+    extract_cv_with_gemini,
+    extract_text_from_docx_bytes,
+    extract_text_from_pdf_bytes,
+    parse_cv_text_heuristics,
+)
 from app.db import (
     DEFAULT_KPI_BONUSES,
     NAME_ALIASES,
@@ -53,7 +59,13 @@ app = FastAPI(title="Auto Đông Nam — HR, KPI & Recruitment Bridge", lifespan
 @app.middleware("http")
 async def optional_basic_auth_middleware(request: Request, call_next):
     access_password = os.environ.get("HR_ACCESS_PASSWORD", "")
-    if access_password and request.url.path != "/api/health" and request.method != "OPTIONS":
+    path = request.url.path
+    is_public_path = (
+        path == "/api/health"
+        or path in ("/nop-don", "/nop-don/")
+        or path.startswith("/api/public/")
+    )
+    if access_password and not is_public_path and request.method != "OPTIONS":
         expected_user = os.environ.get("HR_ACCESS_USER", "admin")
         auth_header = request.headers.get("Authorization", "")
         authorized = False
@@ -393,6 +405,148 @@ class PayrollStatusIn(BaseModel):
 @app.get("/")
 def serve_index():
     return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+@app.get("/nop-don")
+@app.get("/nop-don/")
+def serve_public_request_portal():
+    return FileResponse(str(STATIC_DIR / "nop-don.html"))
+
+
+class PublicRequestIn(BaseModel):
+    employee_code: str = ""
+    full_name: str = ""
+    phone: str = ""
+    request_type: str
+    sub_type: str = ""
+    start_date: str
+    end_date: str = ""
+    duration_text: str = ""
+    days_or_hours: float = 1
+    reason: str
+
+
+class PublicRequestLookupIn(BaseModel):
+    request_id: int
+    verify: str
+
+
+@app.post("/api/public/requests")
+def submit_public_hr_request(payload: PublicRequestIn):
+    code_q = (payload.employee_code or "").strip()
+    name_q = (payload.full_name or "").strip()
+    phone_q = re.sub(r"\D+", "", payload.phone or "")
+    if not code_q and not name_q:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập Mã nhân viên hoặc Họ và tên")
+    if not (payload.reason or "").strip():
+        raise HTTPException(status_code=400, detail="Vui lòng nhập lý do chi tiết")
+
+    conn = get_conn()
+    try:
+        emp = None
+        if code_q:
+            emp = conn.execute("SELECT * FROM employees WHERE LOWER(code)=LOWER(?)", (code_q,)).fetchone()
+        if not emp and phone_q:
+            for r in conn.execute("SELECT * FROM employees WHERE phone != ''").fetchall():
+                if re.sub(r"\D+", "", str(r["phone"] or "")) == phone_q:
+                    if not name_q or name_q.lower() in str(r["full_name"] or "").lower() or str(r["full_name"] or "").lower() in name_q.lower():
+                        emp = r
+                        break
+        if not emp and name_q:
+            matches = conn.execute("SELECT * FROM employees WHERE LOWER(TRIM(full_name))=LOWER(?)", (name_q,)).fetchall()
+            if len(matches) == 1:
+                emp = matches[0]
+            elif len(matches) > 1:
+                raise HTTPException(status_code=400, detail="Có nhiều nhân sự trùng tên, vui lòng nhập thêm Mã NV hoặc SĐT")
+
+        if not emp:
+            raise HTTPException(
+                status_code=404,
+                detail="Không tìm thấy hồ sơ nhân sự khớp với Họ tên / SĐT / Mã NV. Vui lòng kiểm tra lại với HCNS.",
+            )
+
+        now_str = date.today().isoformat()
+        end_date = (payload.end_date or "").strip() or payload.start_date
+        nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM hr_requests").fetchone()[0]
+        rcode = f"DN-{date.today().year}-{nxt:03d}"
+        cur = conn.execute(
+            """
+            INSERT INTO hr_requests (
+                request_code, employee_id, request_type, sub_type, start_date, end_date,
+                duration_text, days_or_hours, reason, status, approver, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Chờ duyệt', 'Phòng HCNS', ?)
+            """,
+            (
+                rcode,
+                emp["id"],
+                payload.request_type.strip(),
+                (payload.sub_type or "").strip(),
+                payload.start_date.strip(),
+                end_date,
+                (payload.duration_text or f"{payload.days_or_hours:g} ngày").strip(),
+                float(payload.days_or_hours or 1),
+                payload.reason.strip(),
+                now_str,
+            ),
+        )
+        conn.commit()
+        return {
+            "ok": True,
+            "request_id": cur.lastrowid,
+            "request_code": rcode,
+            "employee_name": emp["full_name"],
+            "department": emp["department"],
+            "status": "Chờ duyệt",
+            "created_at": now_str,
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/public/request-status")
+def check_public_request_status(payload: PublicRequestLookupIn):
+    verify_raw = (payload.verify or "").strip()
+    verify_digits = re.sub(r"\D+", "", verify_raw)
+    if not verify_raw:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập SĐT hoặc Mã NV để xác minh")
+
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            """
+            SELECT r.id, r.request_type, r.sub_type, r.start_date, r.end_date,
+                   r.duration_text, r.status, r.review_note, r.created_at,
+                   e.code as emp_code, e.phone as emp_phone
+            FROM hr_requests r
+            JOIN employees e ON r.employee_id = e.id
+            WHERE r.id = ?
+            """,
+            (payload.request_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy mã đơn này")
+
+        emp_code = str(row["emp_code"] or "").strip()
+        emp_phone_digits = re.sub(r"\D+", "", str(row["emp_phone"] or ""))
+        code_ok = bool(emp_code and verify_raw.lower() == emp_code.lower())
+        phone_ok = bool(verify_digits and emp_phone_digits and verify_digits == emp_phone_digits)
+        if not (code_ok or phone_ok):
+            raise HTTPException(status_code=403, detail="Mã NV hoặc SĐT xác minh không khớp với đơn này")
+
+        return {
+            "ok": True,
+            "id": row["id"],
+            "request_type": row["request_type"],
+            "sub_type": row["sub_type"],
+            "start_date": row["start_date"],
+            "end_date": row["end_date"],
+            "duration_text": row["duration_text"],
+            "status": row["status"],
+            "review_note": row["review_note"],
+            "created_at": row["created_at"],
+        }
+    finally:
+        conn.close()
 
 
 # ---------- Dashboard ----------
@@ -1524,6 +1678,70 @@ def update_tuyen_dung_pin(payload: RecruitmentPinIn):
         return {"ok": True, "hasPin": bool(pin_hash)}
     finally:
         conn.close()
+
+
+class ParseCvTextIn(BaseModel):
+    text: str
+
+
+@app.post("/api/tuyen-dung/parse-cv-text")
+def parse_tuyen_dung_cv_text(payload: ParseCvTextIn):
+    fields = parse_cv_text_heuristics(payload.text or "")
+    return {"ok": True, "fields": fields, "text_preview": (payload.text or "")[:1200]}
+
+
+@app.post("/api/tuyen-dung/extract-cv")
+async def extract_tuyen_dung_cv(file: UploadFile = File(...)):
+    raw = await file.read()
+    filename = (file.filename or "").lower()
+    content_type = (file.content_type or "").lower()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    is_image = content_type.startswith("image/") or filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic"))
+    is_pdf = "pdf" in content_type or filename.endswith(".pdf")
+    is_docx = filename.endswith(".docx") or "wordprocessingml" in content_type
+
+    if gemini_key and (is_image or is_pdf):
+        mime = content_type or ("application/pdf" if is_pdf else "image/jpeg")
+        ai_fields = extract_cv_with_gemini(raw, mime, gemini_key)
+        if ai_fields:
+            return {"ok": True, "method": "gemini", "needs_browser_ocr": False, "fields": ai_fields, "text_preview": ""}
+
+    if is_image:
+        return {
+            "ok": True,
+            "method": "browser_ocr",
+            "needs_browser_ocr": True,
+            "mime_type": content_type or "image/jpeg",
+        }
+
+    text = ""
+    if is_pdf:
+        text = extract_text_from_pdf_bytes(raw)
+        if not text:
+            return {
+                "ok": True,
+                "method": "browser_ocr_or_scan",
+                "needs_browser_ocr": True,
+                "is_scanned_pdf": True,
+                "message": "PDF này là bản scan dạng ảnh. Hãy chụp ảnh hoặc dán nội dung, hoặc cấu hình GEMINI_API_KEY.",
+            }
+    elif is_docx:
+        try:
+            text = extract_text_from_docx_bytes(raw)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Không đọc được file DOCX: {exc}")
+    else:
+        text = raw.decode("utf-8", errors="ignore")
+
+    fields = parse_cv_text_heuristics(text)
+    return {
+        "ok": True,
+        "method": "server_text",
+        "needs_browser_ocr": False,
+        "fields": fields,
+        "text_preview": text[:1500],
+    }
 
 
 @app.get("/api/candidates")
