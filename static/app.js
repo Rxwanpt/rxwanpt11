@@ -2032,11 +2032,11 @@ async function renderRequests() {
       <div class="toolbar-group">
         <button class="btn" onclick="copyPublicRequestLink()">
           <span class="btn-icon">${icon("external")}</span>
-          <span>Copy link NV (/nop-don)</span>
+          <span>Copy link NV</span>
         </button>
         <button class="btn" onclick="copyManagerPortalLink()">
           <span class="btn-icon">${icon("external")}</span>
-          <span>Copy link Quản lý (/quan-ly)</span>
+          <span>Copy link Quản lý</span>
         </button>
         <button class="btn btn-primary" onclick="openRequestModal()">
           <span class="btn-icon">${icon("plus")}</span>
