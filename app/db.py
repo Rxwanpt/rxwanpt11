@@ -31,6 +31,8 @@ def get_conn() -> Any:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
@@ -293,18 +295,54 @@ def calculate_payroll_for_month(
     status: Optional[str] = None,
 ) -> int:
     bmap = bonus_map or DEFAULT_KPI_BONUSES
-    emps = conn.execute("SELECT * FROM employees").fetchall()
-    count = 0
+    c_emp, c_kpi, c_att, c_rd, c_bhxh, c_pay = exec_batch(
+        conn,
+        [
+            ("SELECT * FROM employees", ()),
+            ("SELECT * FROM kpi_evaluations WHERE month=?", (month,)),
+            ("SELECT * FROM attendance WHERE month=?", (month,)),
+            ("SELECT employee_id, category, amount FROM rewards_discipline WHERE month=?", (month,)),
+            ("SELECT employee_id, salary_base, employee_rate, status FROM social_insurance", ()),
+            ("SELECT employee_id, id, status FROM payroll WHERE month=?", (month,)),
+        ],
+    )
+    emps = c_emp.fetchall()
+    kpi_map = {r["employee_id"]: r for r in c_kpi.fetchall()}
+    att_map = {r["employee_id"]: r for r in c_att.fetchall()}
+    rd_map: Dict[int, list] = {}
+    for r in c_rd.fetchall():
+        rd_map.setdefault(r["employee_id"], []).append(r)
+    bhxh_map = {r["employee_id"]: r for r in c_bhxh.fetchall()}
+    pay_map = {r["employee_id"]: r for r in c_pay.fetchall()}
+
+    upsert_sql = """
+        INSERT INTO payroll (
+            month, employee_id, base_salary, allowance, standard_days, actual_days,
+            ot_hours, ot_pay, kpi_grade, kpi_score, kpi_bonus,
+            reward_amount, penalty_amount, bhxh_deduction, net_salary, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(month, employee_id) DO UPDATE SET
+            base_salary=excluded.base_salary,
+            allowance=excluded.allowance,
+            standard_days=excluded.standard_days,
+            actual_days=excluded.actual_days,
+            ot_hours=excluded.ot_hours,
+            ot_pay=excluded.ot_pay,
+            kpi_grade=excluded.kpi_grade,
+            kpi_score=excluded.kpi_score,
+            kpi_bonus=excluded.kpi_bonus,
+            reward_amount=excluded.reward_amount,
+            penalty_amount=excluded.penalty_amount,
+            bhxh_deduction=excluded.bhxh_deduction,
+            net_salary=excluded.net_salary,
+            status=excluded.status
+    """
+
+    stmts = []
     for emp in emps:
         emp_id = emp["id"]
-        kpi = conn.execute(
-            "SELECT * FROM kpi_evaluations WHERE month=? AND employee_id=?",
-            (month, emp_id),
-        ).fetchone()
-        att = conn.execute(
-            "SELECT * FROM attendance WHERE month=? AND employee_id=?",
-            (month, emp_id),
-        ).fetchone()
+        kpi = kpi_map.get(emp_id)
+        att = att_map.get(emp_id)
 
         if emp["status"] == "Đã nghỉ việc" and not kpi and not att:
             continue
@@ -324,17 +362,11 @@ def calculate_payroll_for_month(
         kpi_score = kpi["total_score"] if kpi else 0.0
         kpi_bonus = bmap.get(kpi_grade, 0) if (kpi and not kpi["unranked"]) else 0
 
-        rd_rows = conn.execute(
-            "SELECT category, amount FROM rewards_discipline WHERE month=? AND employee_id=?",
-            (month, emp_id),
-        ).fetchall()
+        rd_rows = rd_map.get(emp_id, ())
         reward_amt = sum(r["amount"] for r in rd_rows if r["category"] == "Khen thưởng")
         penalty_amt = sum(r["amount"] for r in rd_rows if r["category"] == "Kỷ luật")
 
-        bhxh = conn.execute(
-            "SELECT salary_base, employee_rate, status FROM social_insurance WHERE employee_id=?",
-            (emp_id,),
-        ).fetchone()
+        bhxh = bhxh_map.get(emp_id)
         if bhxh and bhxh["status"] in ("Đang tham gia", "Tăng mới"):
             bhxh_ded = round(bhxh["salary_base"] * (bhxh["employee_rate"] / 100.0))
         else:
@@ -342,41 +374,19 @@ def calculate_payroll_for_month(
 
         net = prorated_base + allowance + ot_pay + kpi_bonus + reward_amt - penalty_amt - bhxh_ded
 
-        existing = conn.execute(
-            "SELECT id, status FROM payroll WHERE month=? AND employee_id=?",
-            (month, emp_id),
-        ).fetchone()
+        existing = pay_map.get(emp_id)
         row_status = status or (existing["status"] if existing else "Nháp")
 
-        conn.execute(
-            """
-            INSERT INTO payroll (
-                month, employee_id, base_salary, allowance, standard_days, actual_days,
-                ot_hours, ot_pay, kpi_grade, kpi_score, kpi_bonus,
-                reward_amount, penalty_amount, bhxh_deduction, net_salary, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(month, employee_id) DO UPDATE SET
-                base_salary=excluded.base_salary,
-                allowance=excluded.allowance,
-                standard_days=excluded.standard_days,
-                actual_days=excluded.actual_days,
-                ot_hours=excluded.ot_hours,
-                ot_pay=excluded.ot_pay,
-                kpi_grade=excluded.kpi_grade,
-                kpi_score=excluded.kpi_score,
-                kpi_bonus=excluded.kpi_bonus,
-                reward_amount=excluded.reward_amount,
-                penalty_amount=excluded.penalty_amount,
-                bhxh_deduction=excluded.bhxh_deduction,
-                net_salary=excluded.net_salary,
-                status=excluded.status
-            """,
+        stmts.append((
+            upsert_sql,
             (
                 month, emp_id, base_salary, allowance, std_days, act_days,
                 ot_hours, ot_pay, kpi_grade, kpi_score, kpi_bonus,
                 reward_amt, penalty_amt, bhxh_ded, net, row_status,
             ),
-        )
-        count += 1
+        ))
+
+    if stmts:
+        exec_batch(conn, stmts)
     conn.commit()
-    return count
+    return len(stmts)

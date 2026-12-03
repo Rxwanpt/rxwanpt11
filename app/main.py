@@ -37,6 +37,7 @@ from app.db import (
     init_schema,
 )
 from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text
+from app.normalizer import normalize_employee_fields
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -85,7 +86,15 @@ async def optional_basic_auth_middleware(request: Request, call_next):
                 status_code=401,
                 headers={"WWW-Authenticate": 'Basic realm="Auto Dong Nam"'},
             )
-    return await call_next(request)
+    resp = await call_next(request)
+    if request.method == "GET" and (path.startswith("/static/") or path.startswith("/tuyen-dung/")):
+        if path.endswith(".html") or path.endswith("/"):
+            resp.headers.setdefault("Cache-Control", "no-cache")
+        elif "/vendor/" in path or "v=" in (request.url.query or ""):
+            resp.headers.setdefault("Cache-Control", "public, max-age=86400")
+        else:
+            resp.headers.setdefault("Cache-Control", "public, max-age=300")
+    return resp
 
 
 app.add_middleware(GZipMiddleware, minimum_size=500)
@@ -158,6 +167,16 @@ def _map_external_stage(stage: str) -> str:
 def _upsert_external_candidates(conn, items: List[Dict[str, Any]], source_system: str = "he-thong-tuyen-dung") -> Dict[str, int]:
     created = 0
     updated = 0
+    cand_rows = conn.execute("SELECT id, external_id, phone, full_name, converted_employee_id FROM candidates").fetchall()
+    by_ext_id: Dict[str, Any] = {}
+    by_phone_name: Dict[tuple, Any] = {}
+    for cr in cand_rows:
+        if cr["external_id"]:
+            by_ext_id[str(cr["external_id"])] = cr
+        if cr["phone"] and cr["full_name"]:
+            by_phone_name[(str(cr["phone"]), str(cr["full_name"]).lower())] = cr
+
+    stmts: List[tuple] = []
     for item in items:
         ext_id = str(item.get("id") or "").strip()
         name = str(item.get("name") or item.get("full_name") or "").strip()
@@ -182,15 +201,13 @@ def _upsert_external_candidates(conn, items: List[Dict[str, Any]], source_system
         updated_at = str(item.get("updatedAt") or datetime.now().strftime("%Y-%m-%d %H:%M")).strip()
         dept = _infer_department_from_position(position, address)
 
-        existing = None
-        if ext_id:
-            existing = conn.execute("SELECT * FROM candidates WHERE external_id=?", (ext_id,)).fetchone()
+        existing = by_ext_id.get(ext_id) if ext_id else None
         if not existing and phone:
-            existing = conn.execute("SELECT * FROM candidates WHERE phone=? AND LOWER(full_name)=LOWER(?)", (phone, name)).fetchone()
+            existing = by_phone_name.get((phone, name.lower()))
 
         if existing:
             final_status = "Đã nhận việc" if existing["converted_employee_id"] else stage
-            conn.execute(
+            stmts.append((
                 """
                 UPDATE candidates SET
                     external_id=COALESCE(external_id, ?),
@@ -204,10 +221,10 @@ def _upsert_external_candidates(conn, items: List[Dict[str, Any]], source_system
                     channel, interviewer, final_status, rating_val, total_score,
                     notes, source_system, updated_at, existing["id"],
                 ),
-            )
+            ))
             updated += 1
         else:
-            conn.execute(
+            stmts.append((
                 """
                 INSERT INTO candidates (
                     external_id, full_name, dob, address, phone, email, position,
@@ -220,14 +237,15 @@ def _upsert_external_candidates(conn, items: List[Dict[str, Any]], source_system
                     dept, channel, interviewer, stage, rating_val, total_score,
                     notes, source_system, updated_at,
                 ),
-            )
+            ))
             created += 1
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute(
+    stmts.append((
         "INSERT INTO sync_meta (key, value) VALUES ('recruitment_last_sync', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (now_str,),
-    )
+    ))
+    exec_batch(conn, stmts)
     conn.commit()
     return {"created": created, "updated": updated, "synced_at": now_str}
 
@@ -877,73 +895,94 @@ def manager_submit_for_employee(payload: ManagerSubmitRequestIn, request: Reques
         conn.close()
 
 
-# ---------- Dashboard ----------
+# ---------- Dashboard & Bootstrap ----------
 
-@app.get("/api/dashboard")
-def get_dashboard(month: Optional[str] = None):
-    conn = get_conn()
-    try:
-        active_month = month or date.today().strftime("%Y-%m")
-        batch_cursors = exec_batch(
+def _build_dashboard_data(conn, month: Optional[str] = None, include_employees: bool = False) -> Dict[str, Any]:
+    active_month = month or date.today().strftime("%Y-%m")
+    queries = [
+        ("SELECT DISTINCT month FROM kpi_evaluations ORDER BY month", ()),
+        ("SELECT COUNT(*) FROM employees WHERE status IN ('Đang làm việc', 'Thử việc')", ()),
+        ("SELECT COUNT(*) FROM employees WHERE status = 'Đã nghỉ việc'", ()),
+        ("SELECT id, end_date, status FROM contracts", ()),
+        (
+            """
+            SELECT c.*, e.full_name, e.code, e.department
+            FROM contracts c JOIN employees e ON c.employee_id = e.id
+            WHERE c.status IN ('Sắp hết hạn', 'Đã hết hạn')
+            ORDER BY c.end_date ASC
+            """,
+            (),
+        ),
+        (
+            """
+            SELECT r.*, e.full_name, e.code, e.department
+            FROM hr_requests r JOIN employees e ON r.employee_id = e.id
+            WHERE r.status = 'Chờ duyệt'
+            ORDER BY r.created_at DESC
+            """,
+            (),
+        ),
+        (
+            """
+            SELECT department, COUNT(*) as count
+            FROM employees
+            WHERE status IN ('Đang làm việc', 'Thử việc')
+            GROUP BY department
+            ORDER BY count DESC
+            """,
+            (),
+        ),
+        ("SELECT * FROM kpi_evaluations WHERE month=? ORDER BY total_score DESC", (active_month,)),
+        (
+            """
+            SELECT month,
+                   ROUND(AVG(CASE WHEN unranked=0 THEN total_score END), 1) as avg_score,
+                   SUM(CASE WHEN grade='A' THEN 1 ELSE 0 END) as grade_a,
+                   SUM(CASE WHEN grade='B' THEN 1 ELSE 0 END) as grade_b,
+                   SUM(CASE WHEN grade='C' THEN 1 ELSE 0 END) as grade_c,
+                   SUM(CASE WHEN grade='D' THEN 1 ELSE 0 END) as grade_d,
+                   COUNT(*) as total_staff
+            FROM kpi_evaluations
+            GROUP BY month
+            ORDER BY month
+            """,
+            (),
+        ),
+        ("SELECT COALESCE(SUM(net_salary), 0) FROM payroll WHERE month=?", (active_month,)),
+        (
+            "SELECT COUNT(*) FROM candidates WHERE status IN ('Mới nộp', 'Hẹn phỏng vấn', 'Đang đánh giá', 'Cân nhắc thêm', 'Đạt phỏng vấn', 'Trúng tuyển')",
+            (),
+        ),
+        (
+            "SELECT COUNT(*) FROM candidates WHERE status IN ('Trúng tuyển', 'Đạt phỏng vấn') AND converted_employee_id IS NULL",
+            (),
+        ),
+        (
+            """
+            SELECT department,
+                   COUNT(*) as total_staff,
+                   ROUND(AVG(CASE WHEN unranked=0 THEN total_score END), 1) as avg_score
+            FROM kpi_evaluations
+            WHERE month=?
+            GROUP BY department
+            ORDER BY avg_score DESC
+            """,
+            (active_month,),
+        ),
+    ]
+    if include_employees:
+        queries.append(("SELECT * FROM employees ORDER BY id ASC", ()))
+
+    batch_cursors = exec_batch(conn, queries)
+
+    months = [r[0] for r in batch_cursors[0].fetchall()]
+    if not month and months and months[-1] != active_month:
+        active_month = months[-1]
+        c_kpi, c_pay, c_br = exec_batch(
             conn,
             [
-                ("SELECT DISTINCT month FROM kpi_evaluations ORDER BY month", ()),
-                ("SELECT COUNT(*) FROM employees WHERE status IN ('Đang làm việc', 'Thử việc')", ()),
-                ("SELECT COUNT(*) FROM employees WHERE status = 'Đã nghỉ việc'", ()),
-                ("SELECT id, end_date, status FROM contracts", ()),
-                (
-                    """
-                    SELECT c.*, e.full_name, e.code, e.department
-                    FROM contracts c JOIN employees e ON c.employee_id = e.id
-                    WHERE c.status IN ('Sắp hết hạn', 'Đã hết hạn')
-                    ORDER BY c.end_date ASC
-                    """,
-                    (),
-                ),
-                (
-                    """
-                    SELECT r.*, e.full_name, e.code, e.department
-                    FROM hr_requests r JOIN employees e ON r.employee_id = e.id
-                    WHERE r.status = 'Chờ duyệt'
-                    ORDER BY r.created_at DESC
-                    """,
-                    (),
-                ),
-                (
-                    """
-                    SELECT department, COUNT(*) as count
-                    FROM employees
-                    WHERE status IN ('Đang làm việc', 'Thử việc')
-                    GROUP BY department
-                    ORDER BY count DESC
-                    """,
-                    (),
-                ),
                 ("SELECT * FROM kpi_evaluations WHERE month=? ORDER BY total_score DESC", (active_month,)),
-                (
-                    """
-                    SELECT month,
-                           ROUND(AVG(CASE WHEN unranked=0 THEN total_score END), 1) as avg_score,
-                           SUM(CASE WHEN grade='A' THEN 1 ELSE 0 END) as grade_a,
-                           SUM(CASE WHEN grade='B' THEN 1 ELSE 0 END) as grade_b,
-                           SUM(CASE WHEN grade='C' THEN 1 ELSE 0 END) as grade_c,
-                           SUM(CASE WHEN grade='D' THEN 1 ELSE 0 END) as grade_d,
-                           COUNT(*) as total_staff
-                    FROM kpi_evaluations
-                    GROUP BY month
-                    ORDER BY month
-                    """,
-                    (),
-                ),
                 ("SELECT COALESCE(SUM(net_salary), 0) FROM payroll WHERE month=?", (active_month,)),
-                (
-                    "SELECT COUNT(*) FROM candidates WHERE status IN ('Mới nộp', 'Hẹn phỏng vấn', 'Đang đánh giá', 'Cân nhắc thêm', 'Đạt phỏng vấn', 'Trúng tuyển')",
-                    (),
-                ),
-                (
-                    "SELECT COUNT(*) FROM candidates WHERE status IN ('Trúng tuyển', 'Đạt phỏng vấn') AND converted_employee_id IS NULL",
-                    (),
-                ),
                 (
                     """
                     SELECT department,
@@ -958,92 +997,89 @@ def get_dashboard(month: Optional[str] = None):
                 ),
             ],
         )
+        kpi_rows = _rows_to_dicts(c_kpi.fetchall())
+        payroll_sum = c_pay.fetchone()[0]
+        branch_averages = _rows_to_dicts(c_br.fetchall())
+    else:
+        kpi_rows = _rows_to_dicts(batch_cursors[7].fetchall())
+        payroll_sum = batch_cursors[9].fetchone()[0]
+        branch_averages = _rows_to_dicts(batch_cursors[12].fetchall())
 
-        months = [r[0] for r in batch_cursors[0].fetchall()]
-        if not month and months and months[-1] != active_month:
-            active_month = months[-1]
-            c_kpi, c_pay, c_br = exec_batch(
-                conn,
-                [
-                    ("SELECT * FROM kpi_evaluations WHERE month=? ORDER BY total_score DESC", (active_month,)),
-                    ("SELECT COALESCE(SUM(net_salary), 0) FROM payroll WHERE month=?", (active_month,)),
-                    (
-                        """
-                        SELECT department,
-                               COUNT(*) as total_staff,
-                               ROUND(AVG(CASE WHEN unranked=0 THEN total_score END), 1) as avg_score
-                        FROM kpi_evaluations
-                        WHERE month=?
-                        GROUP BY department
-                        ORDER BY avg_score DESC
-                        """,
-                        (active_month,),
-                    ),
-                ],
-            )
-            kpi_rows = _rows_to_dicts(c_kpi.fetchall())
-            payroll_sum = c_pay.fetchone()[0]
-            branch_averages = _rows_to_dicts(c_br.fetchall())
-        else:
-            kpi_rows = _rows_to_dicts(batch_cursors[7].fetchall())
-            payroll_sum = batch_cursors[9].fetchone()[0]
-            branch_averages = _rows_to_dicts(batch_cursors[12].fetchall())
+    total_active = batch_cursors[1].fetchone()[0]
+    total_left = batch_cursors[2].fetchone()[0]
+    all_contracts = batch_cursors[3].fetchall()
+    expiring_contracts = _rows_to_dicts(batch_cursors[4].fetchall())
+    pending_requests = _rows_to_dicts(batch_cursors[5].fetchall())
+    dept_counts = _rows_to_dicts(batch_cursors[6].fetchall())
+    monthly_trends = _rows_to_dicts(batch_cursors[8].fetchall())
+    open_candidates = batch_cursors[10].fetchone()[0]
+    hired_ready_candidates = batch_cursors[11].fetchone()[0]
+    employees_list = _rows_to_dicts(batch_cursors[13].fetchall()) if include_employees else None
 
-        total_active = batch_cursors[1].fetchone()[0]
-        total_left = batch_cursors[2].fetchone()[0]
-        all_contracts = batch_cursors[3].fetchall()
-        expiring_contracts = _rows_to_dicts(batch_cursors[4].fetchall())
-        pending_requests = _rows_to_dicts(batch_cursors[5].fetchall())
-        dept_counts = _rows_to_dicts(batch_cursors[6].fetchall())
-        monthly_trends = _rows_to_dicts(batch_cursors[8].fetchall())
-        open_candidates = batch_cursors[10].fetchone()[0]
-        hired_ready_candidates = batch_cursors[11].fetchone()[0]
+    contract_updates = []
+    for c in all_contracts:
+        new_st = compute_contract_status(c["end_date"], c["status"])
+        if new_st != c["status"]:
+            contract_updates.append(("UPDATE contracts SET status=? WHERE id=?", (new_st, c["id"])))
+    if contract_updates:
+        exec_batch(conn, contract_updates)
+        conn.commit()
+        expiring_contracts = _rows_to_dicts(conn.execute(
+            """
+            SELECT c.*, e.full_name, e.code, e.department
+            FROM contracts c JOIN employees e ON c.employee_id = e.id
+            WHERE c.status IN ('Sắp hết hạn', 'Đã hết hạn')
+            ORDER BY c.end_date ASC
+            """
+        ).fetchall())
 
-        contract_updates = []
-        for c in all_contracts:
-            new_st = compute_contract_status(c["end_date"], c["status"])
-            if new_st != c["status"]:
-                contract_updates.append(("UPDATE contracts SET status=? WHERE id=?", (new_st, c["id"])))
-        if contract_updates:
-            exec_batch(conn, contract_updates)
-            conn.commit()
-            expiring_contracts = _rows_to_dicts(conn.execute(
-                """
-                SELECT c.*, e.full_name, e.code, e.department
-                FROM contracts c JOIN employees e ON c.employee_id = e.id
-                WHERE c.status IN ('Sắp hết hạn', 'Đã hết hạn')
-                ORDER BY c.end_date ASC
-                """
-            ).fetchall())
+    ranked_kpis = [r for r in kpi_rows if not r["unranked"]]
+    avg_kpi = round(sum(r["total_score"] for r in ranked_kpis) / len(ranked_kpis), 1) if ranked_kpis else 0
+    grade_counts = {"A": 0, "B": 0, "C": 0, "D": 0}
+    for r in kpi_rows:
+        if r["grade"] in grade_counts:
+            grade_counts[r["grade"]] += 1
 
-        ranked_kpis = [r for r in kpi_rows if not r["unranked"]]
-        avg_kpi = round(sum(r["total_score"] for r in ranked_kpis) / len(ranked_kpis), 1) if ranked_kpis else 0
-        grade_counts = {"A": 0, "B": 0, "C": 0, "D": 0}
-        for r in kpi_rows:
-            if r["grade"] in grade_counts:
-                grade_counts[r["grade"]] += 1
+    dash = {
+        "active_month": active_month,
+        "available_months": months,
+        "stats": {
+            "active_employees": total_active,
+            "left_employees": total_left,
+            "expiring_contracts": len(expiring_contracts),
+            "pending_requests": len(pending_requests),
+            "avg_kpi": avg_kpi,
+            "payroll_total": payroll_sum,
+            "open_candidates": open_candidates,
+            "hired_ready_candidates": hired_ready_candidates,
+        },
+        "grade_counts": grade_counts,
+        "dept_counts": dept_counts,
+        "branch_averages": branch_averages,
+        "monthly_trends": monthly_trends,
+        "top_performers": kpi_rows[:6],
+        "expiring_contracts": expiring_contracts,
+        "pending_requests": pending_requests,
+    }
+    if include_employees:
+        return {"dashboard": dash, "employees": employees_list or [], "months": months}
+    return dash
 
-        return {
-            "active_month": active_month,
-            "available_months": months,
-            "stats": {
-                "active_employees": total_active,
-                "left_employees": total_left,
-                "expiring_contracts": len(expiring_contracts),
-                "pending_requests": len(pending_requests),
-                "avg_kpi": avg_kpi,
-                "payroll_total": payroll_sum,
-                "open_candidates": open_candidates,
-                "hired_ready_candidates": hired_ready_candidates,
-            },
-            "grade_counts": grade_counts,
-            "dept_counts": dept_counts,
-            "branch_averages": branch_averages,
-            "monthly_trends": monthly_trends,
-            "top_performers": kpi_rows[:6],
-            "expiring_contracts": expiring_contracts,
-            "pending_requests": pending_requests,
-        }
+
+@app.get("/api/bootstrap")
+def get_bootstrap(month: Optional[str] = None):
+    conn = get_conn()
+    try:
+        return _build_dashboard_data(conn, month=month, include_employees=True)
+    finally:
+        conn.close()
+
+
+@app.get("/api/dashboard")
+def get_dashboard(month: Optional[str] = None):
+    conn = get_conn()
+    try:
+        return _build_dashboard_data(conn, month=month, include_employees=False)
     finally:
         conn.close()
 
@@ -1110,7 +1146,8 @@ def get_employee_detail(emp_id: int):
 def create_employee(payload: EmployeeIn):
     conn = get_conn()
     try:
-        code = payload.code
+        clean = normalize_employee_fields(payload.model_dump())
+        code = clean.get("code") or payload.code
         if not code:
             nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM employees").fetchone()[0]
             code = f"ADN-{nxt:03d}"
@@ -1123,13 +1160,13 @@ def create_employee(payload: EmployeeIn):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                code, payload.full_name, payload.gender, payload.dob, payload.cccd,
-                payload.cccd_date, payload.cccd_place, payload.phone, payload.email,
-                payload.contact_other, payload.address, payload.department, payload.position,
-                payload.manager_name,
-                payload.join_date or date.today().isoformat(), payload.status,
+                code, clean["full_name"], clean["gender"], clean["dob"], clean["cccd"],
+                clean["cccd_date"], clean["cccd_place"], clean["phone"], clean["email"],
+                clean["contact_other"], clean["address"], clean["department"], clean["position"],
+                clean["manager_name"],
+                clean["join_date"] or date.today().isoformat(), payload.status,
                 payload.base_salary, payload.allowance, payload.bank_account,
-                payload.bank_name, payload.notes,
+                payload.bank_name, clean["notes"],
             ),
         )
         conn.commit()
@@ -1148,7 +1185,19 @@ def import_employees_bulk(payload: EmployeeImportIn):
 
         existing_rows = conn.execute("SELECT * FROM employees").fetchall()
         used_codes = {str(r["code"]).strip().upper() for r in existing_rows if r["code"]}
-        next_num = (conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM employees").fetchone()[0]) or 1
+        next_num = max((int(r["id"]) for r in existing_rows), default=0) + 1
+
+        by_code: Dict[str, Dict[str, Any]] = {}
+        by_phone: Dict[str, Dict[str, Any]] = {}
+        by_name_dept: Dict[tuple, Dict[str, Any]] = {}
+        for r in existing_rows:
+            rd = dict(r)
+            if rd.get("code"):
+                by_code[str(rd["code"]).strip().lower()] = rd
+            pdigits = re.sub(r"\D+", "", str(rd.get("phone") or ""))
+            if pdigits:
+                by_phone[pdigits] = rd
+            by_name_dept[(str(rd.get("full_name") or "").strip().lower(), str(rd.get("department") or "").strip().lower())] = rd
 
         def _next_emp_code() -> str:
             nonlocal next_num
@@ -1177,56 +1226,54 @@ def import_employees_bulk(payload: EmployeeImportIn):
             except ValueError:
                 return default
 
+        stmts: List[tuple] = []
         for item in payload.rows:
             if not isinstance(item, dict):
                 skipped += 1
                 continue
-            full_name = str(item.get("full_name") or "").strip()
+            supplied = {k: v for k, v in item.items() if v not in (None, "") and str(v).strip() != ""}
+            norm = normalize_employee_fields(supplied)
+            full_name = str(norm.get("full_name") or "").strip()
             if not full_name:
                 skipped += 1
                 continue
 
             code = str(item.get("code") or "").strip()
-            phone = _norm_phone(item.get("phone"))
+            phone = str(norm.get("phone") or _norm_phone(item.get("phone")) or "").strip()
             phone_digits = re.sub(r"\D+", "", phone)
-            email = str(item.get("email") or "").strip()
-            contact_other = str(item.get("contact_other") or "").strip()
-            department = str(item.get("department") or "").strip() or "Phòng HCNS"
-            position = str(item.get("position") or "").strip() or "Nhân viên"
-            manager_name = str(item.get("manager_name") or "").strip()
-            gender = str(item.get("gender") or "").strip() or "Nam"
-            dob = str(item.get("dob") or "").strip()
+            email = str(norm.get("email") or "").strip()
+            contact_other = str(norm.get("contact_other") or "").strip()
+            dept_supplied = str(norm.get("department") or "").strip()
+            pos_supplied = str(norm.get("position") or "").strip()
+            department = dept_supplied or "Phòng HCNS"
+            position = pos_supplied or "Nhân viên"
+            manager_name = str(norm.get("manager_name") or "").strip()
+            gender = str(norm.get("gender") or "").strip() or "Nam"
+            dob = str(norm.get("dob") or "").strip()
             cccd = str(item.get("cccd") or "").strip()
-            cccd_date = str(item.get("cccd_date") or "").strip()
-            cccd_place = str(item.get("cccd_place") or "").strip()
-            address = str(item.get("address") or "").strip()
-            join_date = str(item.get("join_date") or "").strip() or date.today().isoformat()
+            cccd_date = str(norm.get("cccd_date") or "").strip()
+            cccd_place = str(norm.get("cccd_place") or "").strip()
+            address = str(norm.get("address") or "").strip()
+            join_supplied = str(norm.get("join_date") or "").strip()
+            join_date = join_supplied or date.today().isoformat()
             status = str(item.get("status") or "").strip() or "Đang làm việc"
             base_salary = _parse_money(item.get("base_salary"), None)
             allowance = _parse_money(item.get("allowance"), None)
             bank_account = str(item.get("bank_account") or "").strip()
             bank_name = str(item.get("bank_name") or "").strip()
-            notes = str(item.get("notes") or "").strip()
+            notes = str(norm.get("notes") or "").strip()
 
-            existing = None
-            if code:
-                existing = conn.execute("SELECT * FROM employees WHERE LOWER(code)=LOWER(?)", (code,)).fetchone()
+            existing = by_code.get(code.lower()) if code else None
             if not existing and phone_digits:
-                for er in conn.execute("SELECT * FROM employees WHERE phone != ''").fetchall():
-                    if re.sub(r"\D+", "", str(er["phone"] or "")) == phone_digits:
-                        existing = er
-                        break
+                existing = by_phone.get(phone_digits)
             if not existing:
-                existing = conn.execute(
-                    "SELECT * FROM employees WHERE LOWER(full_name)=LOWER(?) AND LOWER(department)=LOWER(?)",
-                    (full_name, department),
-                ).fetchone()
+                existing = by_name_dept.get((full_name.lower(), department.lower()))
 
             if existing:
-                if not payload.update_existing:
+                if not payload.update_existing or not existing.get("id"):
                     skipped += 1
                     continue
-                conn.execute(
+                stmts.append((
                     """
                     UPDATE employees SET
                         full_name=?, gender=?, dob=?, cccd=?, cccd_date=?, cccd_place=?, phone=?, email=?, contact_other=?,
@@ -1243,12 +1290,12 @@ def import_employees_bulk(payload: EmployeeImportIn):
                         cccd_place or existing["cccd_place"],
                         phone or existing["phone"],
                         email or existing["email"],
-                        contact_other or (existing["contact_other"] if "contact_other" in existing.keys() else ""),
+                        contact_other or (existing.get("contact_other") or ""),
                         address or existing["address"],
-                        str(item.get("department") or "").strip() or existing["department"],
-                        str(item.get("position") or "").strip() or existing["position"],
-                        manager_name or (existing["manager_name"] if "manager_name" in existing.keys() else ""),
-                        str(item.get("join_date") or "").strip() or existing["join_date"],
+                        dept_supplied or existing["department"],
+                        pos_supplied or existing["position"],
+                        manager_name or (existing.get("manager_name") or ""),
+                        join_supplied or existing["join_date"],
                         str(item.get("status") or "").strip() or existing["status"],
                         base_salary if base_salary is not None else existing["base_salary"],
                         allowance if allowance is not None else existing["allowance"],
@@ -1257,12 +1304,12 @@ def import_employees_bulk(payload: EmployeeImportIn):
                         notes or existing["notes"],
                         existing["id"],
                     ),
-                )
+                ))
                 updated += 1
             else:
                 final_code = code if (code and code.upper() not in used_codes) else _next_emp_code()
                 used_codes.add(final_code.upper())
-                conn.execute(
+                stmts.append((
                     """
                     INSERT INTO employees (
                         code, full_name, gender, dob, cccd, cccd_date, cccd_place,
@@ -1277,9 +1324,24 @@ def import_employees_bulk(payload: EmployeeImportIn):
                         allowance if allowance is not None else 1500000,
                         bank_account, bank_name or "MB Bank", notes,
                     ),
-                )
+                ))
+                placeholder = {
+                    "id": None, "code": final_code, "full_name": full_name, "department": department,
+                    "phone": phone, "gender": gender, "dob": dob, "cccd": cccd, "cccd_date": cccd_date,
+                    "cccd_place": cccd_place, "email": email, "contact_other": contact_other, "address": address,
+                    "position": position, "manager_name": manager_name, "join_date": join_date, "status": status,
+                    "base_salary": base_salary if base_salary is not None else 9000000,
+                    "allowance": allowance if allowance is not None else 1500000,
+                    "bank_account": bank_account, "bank_name": bank_name or "MB Bank", "notes": notes,
+                }
+                by_code[final_code.lower()] = placeholder
+                if phone_digits:
+                    by_phone[phone_digits] = placeholder
+                by_name_dept[(full_name.lower(), department.lower())] = placeholder
                 created += 1
 
+        if stmts:
+            exec_batch(conn, stmts)
         conn.commit()
         return {"ok": True, "created": created, "updated": updated, "skipped": skipped, "total": created + updated}
     finally:
@@ -1293,6 +1355,7 @@ def update_employee(emp_id: int, payload: EmployeeIn):
         exists = conn.execute("SELECT id FROM employees WHERE id=?", (emp_id,)).fetchone()
         if not exists:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
+        clean = normalize_employee_fields(payload.model_dump())
         conn.execute(
             """
             UPDATE employees SET
@@ -1302,16 +1365,49 @@ def update_employee(emp_id: int, payload: EmployeeIn):
             WHERE id=?
             """,
             (
-                payload.full_name, payload.gender, payload.dob, payload.cccd,
-                payload.cccd_date, payload.cccd_place, payload.phone, payload.email,
-                payload.contact_other, payload.address, payload.department, payload.position,
-                payload.manager_name, payload.join_date,
+                clean["full_name"], clean["gender"], clean["dob"], clean["cccd"],
+                clean["cccd_date"], clean["cccd_place"], clean["phone"], clean["email"],
+                clean["contact_other"], clean["address"], clean["department"], clean["position"],
+                clean["manager_name"], clean["join_date"],
                 payload.status, payload.base_salary, payload.allowance, payload.bank_account,
-                payload.bank_name, payload.notes, emp_id,
+                payload.bank_name, clean["notes"], emp_id,
             ),
         )
         conn.commit()
         return dict(conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone())
+    finally:
+        conn.close()
+
+
+@app.post("/api/employees/normalize")
+def normalize_existing_employees():
+    conn = get_conn()
+    try:
+        rows = conn.execute("SELECT * FROM employees").fetchall()
+        stmts: List[tuple] = []
+        fields = (
+            "full_name", "gender", "dob", "cccd_date", "cccd_place",
+            "phone", "email", "contact_other", "address", "department",
+            "position", "manager_name", "join_date", "notes",
+        )
+        for r in rows:
+            rd = dict(r)
+            norm = normalize_employee_fields(rd)
+            if any(str(norm.get(f) or "") != str(rd.get(f) or "") for f in fields):
+                stmts.append((
+                    """
+                    UPDATE employees SET
+                        full_name=?, gender=?, dob=?, cccd_date=?, cccd_place=?,
+                        phone=?, email=?, contact_other=?, address=?, department=?,
+                        position=?, manager_name=?, join_date=?, notes=?
+                    WHERE id=?
+                    """,
+                    tuple(norm.get(f) or "" for f in fields) + (rd["id"],),
+                ))
+        if stmts:
+            exec_batch(conn, stmts)
+        conn.commit()
+        return {"ok": True, "updated": len(stmts), "total": len(rows)}
     finally:
         conn.close()
 
@@ -1389,11 +1485,12 @@ def list_contracts(status: str = "", department: str = ""):
             """
         ).fetchall()
         out = []
+        updates = []
         for r in rows:
             d = dict(r)
             new_st = compute_contract_status(d["end_date"], d["status"])
             if new_st != d["status"]:
-                conn.execute("UPDATE contracts SET status=? WHERE id=?", (new_st, d["id"]))
+                updates.append(("UPDATE contracts SET status=? WHERE id=?", (new_st, d["id"])))
                 d["status"] = new_st
             if status and d["status"] != status:
                 continue
@@ -1407,7 +1504,9 @@ def list_contracts(status: str = "", department: str = ""):
             else:
                 d["days_left"] = None
             out.append(d)
-        conn.commit()
+        if updates:
+            exec_batch(conn, updates)
+            conn.commit()
         return out
     finally:
         conn.close()
@@ -1808,18 +1907,18 @@ def _td_merge_lists(
 
 
 def _td_save_workspace(conn, state: Dict[str, Any], now_ms: int) -> None:
-    conn.execute("DELETE FROM recruitment_candidates")
+    stmts: List[tuple] = [("DELETE FROM recruitment_candidates", ())]
     for item in state.get("data") or []:
         rid = _td_rec_id(item)
         if not rid:
             continue
         upd = int(item.get("updatedAtTs") or now_ms)
-        conn.execute(
+        stmts.append((
             "INSERT OR REPLACE INTO recruitment_candidates (id, payload_json, updated_at_ts) VALUES (?, ?, ?)",
             (rid, json.dumps(item, ensure_ascii=False), upd),
-        )
+        ))
 
-    conn.execute("DELETE FROM recruitment_bank")
+    stmts.append(("DELETE FROM recruitment_bank", ()))
     bank = state.get("customBank") or {}
     overrides = bank.get("overrides") or {}
     sections = [
@@ -1838,17 +1937,19 @@ def _td_save_workspace(conn, state: Dict[str, Any], now_ms: int) -> None:
             if not rid:
                 continue
             upd = int(item.get("updatedAtTs") or now_ms)
-            conn.execute(
+            stmts.append((
                 "INSERT OR REPLACE INTO recruitment_bank (key, payload_json, updated_at_ts) VALUES (?, ?, ?)",
                 (f"{prefix}{rid}", json.dumps(item, ensure_ascii=False), upd),
-            )
+            ))
 
-    conn.execute("DELETE FROM recruitment_deleted")
+    stmts.append(("DELETE FROM recruitment_deleted", ()))
     for del_id, del_ts in (state.get("deletedIds") or {}).items():
-        conn.execute(
+        stmts.append((
             "INSERT OR REPLACE INTO recruitment_deleted (id, deleted_ts) VALUES (?, ?)",
             (str(del_id), int(del_ts or 0)),
-        )
+        ))
+
+    exec_batch(conn, stmts)
 
 
 def _td_insert_snapshot(
@@ -1972,11 +2073,12 @@ def sync_tuyen_dung_workspace(payload: RecruitmentWorkspaceSyncIn):
         _td_save_workspace(conn, merged_state, now_ms)
 
         # Clean HR candidates deleted in recruitment (never delete converted employees)
-        for del_id in merged_state["deletedIds"].keys():
-            conn.execute(
-                "DELETE FROM candidates WHERE external_id=? AND converted_employee_id IS NULL",
-                (del_id,),
-            )
+        del_stmts = [
+            ("DELETE FROM candidates WHERE external_id=? AND converted_employee_id IS NULL", (del_id,))
+            for del_id in merged_state["deletedIds"].keys()
+        ]
+        if del_stmts:
+            exec_batch(conn, del_stmts)
 
         if payload.createSnapshot:
             _td_insert_snapshot(
@@ -2312,15 +2414,23 @@ def upsert_attendance(payload: AttendanceIn):
 def init_attendance_month(month: str = Query(...)):
     conn = get_conn()
     try:
-        emps = conn.execute("SELECT id FROM employees WHERE status IN ('Đang làm việc', 'Thử việc')").fetchall()
-        created = 0
-        for e in emps:
-            ex = conn.execute("SELECT id FROM attendance WHERE employee_id=? AND month=?", (e["id"], month)).fetchone()
-            if not ex:
-                conn.execute("INSERT INTO attendance (employee_id, month, standard_days, actual_days) VALUES (?, ?, 26, 26)", (e["id"], month))
-                created += 1
+        c_emps, c_att = exec_batch(
+            conn,
+            [
+                ("SELECT id FROM employees WHERE status IN ('Đang làm việc', 'Thử việc')", ()),
+                ("SELECT employee_id FROM attendance WHERE month=?", (month,)),
+            ],
+        )
+        existing_ids = {r[0] for r in c_att.fetchall()}
+        stmts = [
+            ("INSERT INTO attendance (employee_id, month, standard_days, actual_days) VALUES (?, ?, 26, 26)", (e["id"], month))
+            for e in c_emps.fetchall()
+            if e["id"] not in existing_ids
+        ]
+        if stmts:
+            exec_batch(conn, stmts)
         conn.commit()
-        return {"created": created}
+        return {"created": len(stmts)}
     finally:
         conn.close()
 
@@ -2329,10 +2439,17 @@ def init_attendance_month(month: str = Query(...)):
 def sync_attendance_to_kpi(month: str = Query(...)):
     conn = get_conn()
     try:
-        att_rows = conn.execute("SELECT * FROM attendance WHERE month=?", (month,)).fetchall()
-        updated = 0
-        for a in att_rows:
-            kpi = conn.execute("SELECT * FROM kpi_evaluations WHERE month=? AND employee_id=?", (month, a["employee_id"])).fetchone()
+        c_att, c_kpi = exec_batch(
+            conn,
+            [
+                ("SELECT * FROM attendance WHERE month=?", (month,)),
+                ("SELECT * FROM kpi_evaluations WHERE month=?", (month,)),
+            ],
+        )
+        kpi_by_emp = {r["employee_id"]: r for r in c_kpi.fetchall()}
+        stmts = []
+        for a in c_att.fetchall():
+            kpi = kpi_by_emp.get(a["employee_id"])
             if not kpi:
                 continue
             c8 = max(0.0, 10.0 - max(0, a["late_count"] - 2) * 2.0)
@@ -2341,17 +2458,18 @@ def sync_attendance_to_kpi(month: str = Query(...)):
             disc = round(c8 + c9 + kpi["c10_teamwork"], 2)
             total = round(kpi["business_score"] + kpi["mkt_score"] + disc, 2)
             grade = compute_grade(total, bool(over3))
-            conn.execute(
+            stmts.append((
                 """
                 UPDATE kpi_evaluations SET
                     c8_late=?, c9_absence=?, over_3_absences=?, discipline_score=?, total_score=?, grade=?
                 WHERE id=?
                 """,
                 (c8, c9, over3, disc, total, grade, kpi["id"]),
-            )
-            updated += 1
+            ))
+        if stmts:
+            exec_batch(conn, stmts)
         conn.commit()
-        return {"updated": updated}
+        return {"updated": len(stmts)}
     finally:
         conn.close()
 
@@ -2608,34 +2726,43 @@ def upsert_kpi_score(payload: KpiScoreIn):
 def init_kpi_month(month: str = Query(...)):
     conn = get_conn()
     try:
-        emps = conn.execute(
-            """
-            SELECT * FROM employees
-            WHERE status IN ('Đang làm việc', 'Thử việc')
-              AND department NOT IN ('Ban Giám đốc', 'Phòng HCNS')
-            ORDER BY department, id
-            """
-        ).fetchall()
-        created = 0
-        for e in emps:
-            ex = conn.execute("SELECT id FROM kpi_evaluations WHERE month=? AND employee_id=?", (month, e["id"])).fetchone()
-            if not ex:
-                conn.execute(
+        c_emps, c_kpi = exec_batch(
+            conn,
+            [
+                (
                     """
-                    INSERT INTO kpi_evaluations (
-                        month, employee_id, employee_name, department,
-                        c1_sales, c2_care, c3_info, c4_hot,
-                        c5_mkt_daily, c6_mkt_system, c7_delivery,
-                        c8_late, c9_absence, c10_teamwork,
-                        unranked, over_3_absences, business_score, mkt_score, discipline_score,
-                        total_score, grade, comment
-                    ) VALUES (?, ?, ?, ?, 0, 5, 10, 5, 10, 10, 10, 10, 5, 5, 0, 0, 20, 30, 20, 70, 'C', '')
+                    SELECT * FROM employees
+                    WHERE status IN ('Đang làm việc', 'Thử việc')
+                      AND department NOT IN ('Ban Giám đốc', 'Phòng HCNS')
+                    ORDER BY department, id
                     """,
-                    (month, e["id"], e["full_name"], e["department"]),
-                )
-                created += 1
+                    (),
+                ),
+                ("SELECT employee_id FROM kpi_evaluations WHERE month=?", (month,)),
+            ],
+        )
+        existing_ids = {r[0] for r in c_kpi.fetchall()}
+        stmts = [
+            (
+                """
+                INSERT INTO kpi_evaluations (
+                    month, employee_id, employee_name, department,
+                    c1_sales, c2_care, c3_info, c4_hot,
+                    c5_mkt_daily, c6_mkt_system, c7_delivery,
+                    c8_late, c9_absence, c10_teamwork,
+                    unranked, over_3_absences, business_score, mkt_score, discipline_score,
+                    total_score, grade, comment
+                ) VALUES (?, ?, ?, ?, 0, 5, 10, 5, 10, 10, 10, 10, 5, 5, 0, 0, 20, 30, 20, 70, 'C', '')
+                """,
+                (month, e["id"], e["full_name"], e["department"]),
+            )
+            for e in c_emps.fetchall()
+            if e["id"] not in existing_ids
+        ]
+        if stmts:
+            exec_batch(conn, stmts)
         conn.commit()
-        return {"created": created, "month": month}
+        return {"created": len(stmts), "month": month}
     finally:
         conn.close()
 
@@ -2650,58 +2777,80 @@ async def import_kpi_csv(file: UploadFile = File(...), default_month: Optional[s
 
     conn = get_conn()
     try:
-        imported = 0
+        existing_emps = conn.execute("SELECT id, code, full_name FROM employees").fetchall()
+        emp_id_by_name = {r["full_name"]: r["id"] for r in existing_emps}
+        used_codes = {str(r["code"]).strip().upper() for r in existing_emps if r["code"]}
+        next_num = max((int(r["id"]) for r in existing_emps), default=0) + 1
+
+        new_emp_stmts: List[tuple] = []
+        pending_new_names: set = set()
+        for b in blocks:
+            m = b["month"]
+            for r in b["records"]:
+                canon = NAME_ALIASES.get(r["employee_name"], r["employee_name"])
+                if canon not in emp_id_by_name and canon not in pending_new_names:
+                    while f"ADN-{next_num:03d}".upper() in used_codes:
+                        next_num += 1
+                    new_code = f"ADN-{next_num:03d}"
+                    next_num += 1
+                    used_codes.add(new_code.upper())
+                    new_emp_stmts.append((
+                        """
+                        INSERT INTO employees (code, full_name, department, position, join_date, status, base_salary, allowance)
+                        VALUES (?, ?, ?, 'Nhân viên Kinh doanh', ?, 'Đang làm việc', 9000000, 1800000)
+                        """,
+                        (new_code, canon, r["department"], f"{m}-01"),
+                    ))
+                    pending_new_names.add(canon)
+
+        if new_emp_stmts:
+            exec_batch(conn, new_emp_stmts)
+            emp_id_by_name = {
+                r["full_name"]: r["id"]
+                for r in conn.execute("SELECT id, full_name FROM employees").fetchall()
+            }
+
+        kpi_upsert_sql = """
+            INSERT INTO kpi_evaluations (
+                month, employee_id, employee_name, department,
+                c1_sales, c2_care, c3_info, c4_hot,
+                c5_mkt_daily, c6_mkt_system, c7_delivery,
+                c8_late, c9_absence, c10_teamwork,
+                unranked, over_3_absences, business_score, mkt_score, discipline_score,
+                total_score, grade, comment
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(month, employee_id) DO UPDATE SET
+                employee_name=excluded.employee_name,
+                department=excluded.department,
+                c1_sales=excluded.c1_sales,
+                c2_care=excluded.c2_care,
+                c3_info=excluded.c3_info,
+                c4_hot=excluded.c4_hot,
+                c5_mkt_daily=excluded.c5_mkt_daily,
+                c6_mkt_system=excluded.c6_mkt_system,
+                c7_delivery=excluded.c7_delivery,
+                c8_late=excluded.c8_late,
+                c9_absence=excluded.c9_absence,
+                c10_teamwork=excluded.c10_teamwork,
+                unranked=excluded.unranked,
+                business_score=excluded.business_score,
+                mkt_score=excluded.mkt_score,
+                discipline_score=excluded.discipline_score,
+                total_score=excluded.total_score,
+                grade=excluded.grade,
+                comment=excluded.comment
+        """
+
         months_imported = []
+        kpi_stmts: List[tuple] = []
         for b in blocks:
             m = b["month"]
             months_imported.append(m)
             for r in b["records"]:
                 canon = NAME_ALIASES.get(r["employee_name"], r["employee_name"])
-                emp = conn.execute("SELECT * FROM employees WHERE full_name=?", (canon,)).fetchone()
-                if not emp:
-                    nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM employees").fetchone()[0]
-                    cur = conn.execute(
-                        """
-                        INSERT INTO employees (code, full_name, department, position, join_date, status, base_salary, allowance)
-                        VALUES (?, ?, ?, 'Nhân viên Kinh doanh', ?, 'Đang làm việc', 9000000, 1800000)
-                        """,
-                        (f"ADN-{nxt:03d}", canon, r["department"], f"{m}-01"),
-                    )
-                    emp_id = cur.lastrowid
-                else:
-                    emp_id = emp["id"]
-
-                conn.execute(
-                    """
-                    INSERT INTO kpi_evaluations (
-                        month, employee_id, employee_name, department,
-                        c1_sales, c2_care, c3_info, c4_hot,
-                        c5_mkt_daily, c6_mkt_system, c7_delivery,
-                        c8_late, c9_absence, c10_teamwork,
-                        unranked, over_3_absences, business_score, mkt_score, discipline_score,
-                        total_score, grade, comment
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(month, employee_id) DO UPDATE SET
-                        employee_name=excluded.employee_name,
-                        department=excluded.department,
-                        c1_sales=excluded.c1_sales,
-                        c2_care=excluded.c2_care,
-                        c3_info=excluded.c3_info,
-                        c4_hot=excluded.c4_hot,
-                        c5_mkt_daily=excluded.c5_mkt_daily,
-                        c6_mkt_system=excluded.c6_mkt_system,
-                        c7_delivery=excluded.c7_delivery,
-                        c8_late=excluded.c8_late,
-                        c9_absence=excluded.c9_absence,
-                        c10_teamwork=excluded.c10_teamwork,
-                        unranked=excluded.unranked,
-                        business_score=excluded.business_score,
-                        mkt_score=excluded.mkt_score,
-                        discipline_score=excluded.discipline_score,
-                        total_score=excluded.total_score,
-                        grade=excluded.grade,
-                        comment=excluded.comment
-                    """,
+                emp_id = emp_id_by_name[canon]
+                kpi_stmts.append((
+                    kpi_upsert_sql,
                     (
                         m, emp_id, r["employee_name"], r["department"],
                         r["c1_sales"], r["c2_care"], r["c3_info"], r["c4_hot"],
@@ -2710,10 +2859,12 @@ async def import_kpi_csv(file: UploadFile = File(...), default_month: Optional[s
                         r["unranked"], r["business_score"], r["mkt_score"], r["discipline_score"],
                         r["total_score"], r["grade"], r["comment"],
                     ),
-                )
-                imported += 1
+                ))
+
+        if kpi_stmts:
+            exec_batch(conn, kpi_stmts)
         conn.commit()
-        return {"imported": imported, "months": months_imported}
+        return {"imported": len(kpi_stmts), "months": months_imported}
     finally:
         conn.close()
 
@@ -2894,66 +3045,84 @@ def export_payroll_csv(month: str = "2026-12"):
 def get_reports_overview():
     conn = get_conn()
     try:
-        dept_hr = _rows_to_dicts(conn.execute(
-            """
-            SELECT department,
-                   COUNT(*) as total,
-                   SUM(CASE WHEN status IN ('Đang làm việc', 'Thử việc') THEN 1 ELSE 0 END) as active,
-                   SUM(CASE WHEN status = 'Đã nghỉ việc' THEN 1 ELSE 0 END) as resigned,
-                   SUM(CASE WHEN gender = 'Nam' AND status != 'Đã nghỉ việc' THEN 1 ELSE 0 END) as male,
-                   SUM(CASE WHEN gender = 'Nữ' AND status != 'Đã nghỉ việc' THEN 1 ELSE 0 END) as female
-            FROM employees
-            GROUP BY department
-            ORDER BY active DESC
-            """
-        ).fetchall())
-
-        payroll_by_month = _rows_to_dicts(conn.execute(
-            """
-            SELECT month,
-                   COUNT(*) as headcount,
-                   SUM(base_salary) as sum_base,
-                   SUM(allowance) as sum_allowance,
-                   SUM(kpi_bonus) as sum_kpi_bonus,
-                   SUM(reward_amount) as sum_rewards,
-                   SUM(penalty_amount) as sum_penalties,
-                   SUM(bhxh_deduction) as sum_bhxh_emp,
-                   SUM(net_salary) as sum_net
-            FROM payroll
-            GROUP BY month
-            ORDER BY month
-            """
-        ).fetchall())
-
-        payroll_by_dept = _rows_to_dicts(conn.execute(
-            """
-            SELECT e.department,
-                   COUNT(*) as records,
-                   SUM(p.net_salary) as total_net,
-                   ROUND(AVG(p.net_salary)) as avg_net,
-                   SUM(p.kpi_bonus) as total_kpi_bonus
-            FROM payroll p JOIN employees e ON p.employee_id = e.id
-            WHERE p.month = (SELECT MAX(month) FROM payroll)
-            GROUP BY e.department
-            ORDER BY total_net DESC
-            """
-        ).fetchall())
-
-        annual_kpi = _rows_to_dicts(conn.execute(
-            """
-            SELECT e.id, e.code, e.full_name, e.department, e.status,
-                   COUNT(k.id) as months_evaluated,
-                   ROUND(AVG(CASE WHEN k.unranked=0 THEN k.total_score END), 1) as avg_score,
-                   SUM(CASE WHEN k.grade='A' THEN 1 ELSE 0 END) as count_a,
-                   SUM(CASE WHEN k.grade='B' THEN 1 ELSE 0 END) as count_b,
-                   SUM(CASE WHEN k.grade='C' THEN 1 ELSE 0 END) as count_c,
-                   SUM(CASE WHEN k.grade='D' THEN 1 ELSE 0 END) as count_d
-            FROM employees e
-            JOIN kpi_evaluations k ON e.id = k.employee_id
-            GROUP BY e.id
-            ORDER BY avg_score DESC
-            """
-        ).fetchall())
+        c_dept, c_pbm, c_pbd, c_akpi, c_bhxh = exec_batch(
+            conn,
+            [
+                (
+                    """
+                    SELECT department,
+                           COUNT(*) as total,
+                           SUM(CASE WHEN status IN ('Đang làm việc', 'Thử việc') THEN 1 ELSE 0 END) as active,
+                           SUM(CASE WHEN status = 'Đã nghỉ việc' THEN 1 ELSE 0 END) as resigned,
+                           SUM(CASE WHEN gender = 'Nam' AND status != 'Đã nghỉ việc' THEN 1 ELSE 0 END) as male,
+                           SUM(CASE WHEN gender = 'Nữ' AND status != 'Đã nghỉ việc' THEN 1 ELSE 0 END) as female
+                    FROM employees
+                    GROUP BY department
+                    ORDER BY active DESC
+                    """,
+                    (),
+                ),
+                (
+                    """
+                    SELECT month,
+                           COUNT(*) as headcount,
+                           SUM(base_salary) as sum_base,
+                           SUM(allowance) as sum_allowance,
+                           SUM(kpi_bonus) as sum_kpi_bonus,
+                           SUM(reward_amount) as sum_rewards,
+                           SUM(penalty_amount) as sum_penalties,
+                           SUM(bhxh_deduction) as sum_bhxh_emp,
+                           SUM(net_salary) as sum_net
+                    FROM payroll
+                    GROUP BY month
+                    ORDER BY month
+                    """,
+                    (),
+                ),
+                (
+                    """
+                    SELECT e.department,
+                           COUNT(*) as records,
+                           SUM(p.net_salary) as total_net,
+                           ROUND(AVG(p.net_salary)) as avg_net,
+                           SUM(p.kpi_bonus) as total_kpi_bonus
+                    FROM payroll p JOIN employees e ON p.employee_id = e.id
+                    WHERE p.month = (SELECT MAX(month) FROM payroll)
+                    GROUP BY e.department
+                    ORDER BY total_net DESC
+                    """,
+                    (),
+                ),
+                (
+                    """
+                    SELECT e.id, e.code, e.full_name, e.department, e.status,
+                           COUNT(k.id) as months_evaluated,
+                           ROUND(AVG(CASE WHEN k.unranked=0 THEN k.total_score END), 1) as avg_score,
+                           SUM(CASE WHEN k.grade='A' THEN 1 ELSE 0 END) as count_a,
+                           SUM(CASE WHEN k.grade='B' THEN 1 ELSE 0 END) as count_b,
+                           SUM(CASE WHEN k.grade='C' THEN 1 ELSE 0 END) as count_c,
+                           SUM(CASE WHEN k.grade='D' THEN 1 ELSE 0 END) as count_d
+                    FROM employees e
+                    JOIN kpi_evaluations k ON e.id = k.employee_id
+                    GROUP BY e.id
+                    ORDER BY avg_score DESC
+                    """,
+                    (),
+                ),
+                (
+                    """
+                    SELECT status, COUNT(*) as count, SUM(salary_base) as total_base
+                    FROM social_insurance
+                    GROUP BY status
+                    """,
+                    (),
+                ),
+            ],
+        )
+        dept_hr = _rows_to_dicts(c_dept.fetchall())
+        payroll_by_month = _rows_to_dicts(c_pbm.fetchall())
+        payroll_by_dept = _rows_to_dicts(c_pbd.fetchall())
+        annual_kpi = _rows_to_dicts(c_akpi.fetchall())
         for row in annual_kpi:
             avg = row["avg_score"] or 0
             if avg >= 85:
@@ -2964,14 +3133,7 @@ def get_reports_overview():
                 row["year_end_rank"] = "Trung bình (C)"
             else:
                 row["year_end_rank"] = "Yếu (D)"
-
-        bhxh_summary = _rows_to_dicts(conn.execute(
-            """
-            SELECT status, COUNT(*) as count, SUM(salary_base) as total_base
-            FROM social_insurance
-            GROUP BY status
-            """
-        ).fetchall())
+        bhxh_summary = _rows_to_dicts(c_bhxh.fetchall())
 
         return {
             "dept_hr": dept_hr,

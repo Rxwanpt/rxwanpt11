@@ -42,7 +42,6 @@ html, body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--bg);
-  background-image: radial-gradient(900px 340px at 60% -100px, rgba(79, 70, 229, 0.06), transparent);
   color: var(--text);
   font-size: 15px;
   line-height: 1.55;
@@ -134,7 +133,7 @@ html, body {
   font-size: 14.5px;
   font-weight: 500;
   text-align: left;
-  transition: all 0.16s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   margin-bottom: 3px;
   font-family: inherit;
 }
@@ -287,14 +286,12 @@ html, body {
   border-radius: var(--radius);
   padding: 20px 22px;
   box-shadow: var(--shadow-xs);
-  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  transition: border-color 0.14s ease;
   position: relative;
   overflow: hidden;
 }
 .stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
-  border-color: rgba(79, 70, 229, 0.22);
+  border-color: rgba(79, 70, 229, 0.28);
 }
 .stat-card--indigo { border-top: 3px solid #6366f1; }
 .stat-card--emerald { border-top: 3px solid #10b981; }
@@ -545,16 +542,15 @@ html, body {
   cursor: pointer;
   text-decoration: none;
   font-family: inherit;
-  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   white-space: nowrap;
 }
 .btn:hover {
   background: var(--surface-subtle);
   border-color: #b4becd;
-  transform: translateY(-1px);
 }
-.btn:active { transform: translateY(0); }
+.btn:active { opacity: 0.92; }
 .btn-icon { display: inline-flex; align-items: center; }
 
 .btn-sm { height: 34px; padding: 0 13px; font-size: 13.5px; }
@@ -626,7 +622,7 @@ html, body {
   font-weight: 500;
   cursor: pointer;
   font-family: inherit;
-  transition: all 0.12s ease;
+  transition: background-color 0.1s ease, color 0.1s ease;
 }
 .seg-btn:hover { color: var(--text); }
 .seg-btn.active {
@@ -661,11 +657,22 @@ th {
   white-space: nowrap;
 }
 
-tbody tr { transition: background 0.12s ease; }
 tbody tr:hover td { background: #f8faff; }
 tbody tr:last-child td { border-bottom: none; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .center { text-align: center; }
+
+.emp-table { table-layout: auto; }
+.emp-table th, .emp-table td { padding: 11px 12px; }
+.emp-table .col-name { min-width: 155px; white-space: nowrap; }
+.emp-table .col-dept { min-width: 120px; white-space: nowrap; }
+.emp-table .col-pos { min-width: 155px; }
+.emp-table .col-phone { width: 120px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.emp-table .col-email { min-width: 175px; max-width: 240px; word-break: break-word; }
+.emp-table .col-contact { min-width: 185px; max-width: 250px; }
+.emp-table .col-salary { width: 110px; white-space: nowrap; }
+.emp-table .col-status { width: 125px; white-space: nowrap; }
+.emp-table .col-actions { width: 165px; white-space: nowrap; }
 
 /* Badges */
 .badge {
@@ -1067,7 +1074,6 @@ tbody tr:last-child td { border-bottom: none; }
   display: flex;
   flex-direction: column;
   box-shadow: var(--shadow-lg);
-  animation: modalPop 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .modal-header {

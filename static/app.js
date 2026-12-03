@@ -30,6 +30,8 @@ const state = {
   month: new Date().toISOString().slice(0, 7),
   kpiMonths: [],
   employees: [],
+  employeesLoaded: false,
+  dashCache: {},
   initialDash: null,
   kpiViewMode: "matrix",
   kpiDeptFilter: "",
@@ -225,13 +227,12 @@ function requireEmployeeOrNotify() {
 }
 
 async function refreshGlobalState() {
-  const [monthsData, emps, dash] = await Promise.all([
-    api("/api/kpi/months"),
-    api("/api/employees"),
-    api(`/api/dashboard?month=${encodeURIComponent(state.month)}`),
-  ]);
-  state.employees = emps;
-  state.kpiMonths = monthsData.months || [];
+  const boot = await api(`/api/bootstrap?month=${encodeURIComponent(state.month)}`);
+  const dash = boot.dashboard;
+  state.employees = boot.employees || [];
+  state.employeesLoaded = true;
+  state.kpiMonths = boot.months || dash.available_months || [];
+  state.dashCache = { [state.month]: dash };
 
   const yr = Number(String(state.month || "").slice(0, 4)) || new Date().getFullYear();
   const baseMonths = Array.from({ length: 12 }, (_, idx) => `${yr}-${String(idx + 1).padStart(2, "0")}`);
@@ -343,7 +344,12 @@ function switchTab(tab) {
 
 async function renderCurrentTab() {
   const area = document.getElementById("content-area");
-  area.innerHTML = `<div class="card"><div class="card-body" style="color:var(--text-muted)">Đang tải dữ liệu...</div></div>`;
+  const hasSyncCache =
+    (state.tab === "dashboard" && (state.initialDash || state.dashCache[state.month])) ||
+    (state.tab === "employees" && state.employeesLoaded);
+  if (!hasSyncCache) {
+    area.innerHTML = `<div class="card"><div class="card-body" style="color:var(--text-muted)">Đang tải dữ liệu...</div></div>`;
+  }
   try {
     switch (state.tab) {
       case "dashboard": return await renderDashboard();
@@ -381,7 +387,7 @@ function ensureXlsxLoaded() {
 // ---------- 1. DASHBOARD ----------
 
 async function renderDashboard() {
-  const dash = state.initialDash || (await refreshGlobalState());
+  const dash = state.initialDash || state.dashCache[state.month] || (await refreshGlobalState());
   state.initialDash = null;
   const s = dash.stats;
   const area = document.getElementById("content-area");
@@ -607,6 +613,10 @@ async function renderEmployees() {
             </select>
           </div>
           <div class="toolbar-group">
+            <button class="btn" onclick="normalizeEmployeesDb()" title="Tự động chuẩn hóa viết hoa, định dạng ngày tháng, email, SĐT và sửa lỗi chính tả">
+              <span class="btn-icon">${icon("refresh")}</span>
+              <span>Chuẩn hóa &amp; Sửa chính tả</span>
+            </button>
             <button class="btn btn-danger" onclick="clearAllEmployees()">
               <span class="btn-icon">${icon("trash")}</span>
               <span>Xóa danh sách</span>
@@ -630,11 +640,24 @@ async function renderEmployees() {
     </div>
   `;
 
-  async function loadTable() {
-    const q = document.getElementById("emp-search").value.trim();
+  if (!state.employeesLoaded) {
+    state.employees = await api("/api/employees");
+    state.employeesLoaded = true;
+  }
+
+  function loadTable() {
+    const q = document.getElementById("emp-search").value.trim().toLowerCase();
     const d = document.getElementById("emp-dept").value;
     const st = document.getElementById("emp-status").value;
-    const rows = await api(`/api/employees?search=${encodeURIComponent(q)}&department=${encodeURIComponent(d)}&status=${encodeURIComponent(st)}`);
+    const rows = (state.employees || []).filter((e) => {
+      if (d && e.department !== d) return false;
+      if (st && e.status !== st) return false;
+      if (q) {
+        const hay = `${e.full_name || ""} ${e.cccd || ""} ${e.phone || ""} ${e.email || ""} ${e.contact_other || ""} ${e.position || ""} ${e.department || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
     const wrap = document.getElementById("emp-table-wrap");
     if (rows.length === 0) {
       wrap.innerHTML = renderEmptyState(
@@ -648,11 +671,11 @@ async function renderEmployees() {
     }
     wrap.innerHTML = `
       <div class="table-wrap">
-        <table>
+        <table class="emp-table">
           <thead>
             <tr>
-              <th>Họ và tên</th><th>Phòng ban / BP</th>
-              <th>Chức vụ</th><th>Số điện thoại</th><th>Email</th><th>Liên hệ khi cần / Khác</th><th class="num">Lương CB</th><th>Trạng thái</th><th class="center">Thao tác</th>
+              <th class="col-name">Họ và tên</th><th class="col-dept">Phòng ban / BP</th>
+              <th class="col-pos">Chức vụ</th><th class="col-phone">Số điện thoại</th><th class="col-email">Email</th><th class="col-contact">Liên hệ khi cần / Khác</th><th class="num col-salary">Lương CB</th><th class="col-status">Trạng thái</th><th class="center col-actions">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -660,15 +683,15 @@ async function renderEmployees() {
               .map(
                 (e) => `
               <tr>
-                <td><a href="#" onclick="openEmployeeProfile(${e.id});return false;" class="link-btn">${esc(e.full_name)}</a></td>
-                <td>${esc(e.department)}</td>
-                <td style="color:var(--text-secondary)">${esc(e.position)}</td>
-                <td style="font-variant-numeric:tabular-nums;white-space:nowrap">${esc(e.phone || "—")}</td>
-                <td style="color:var(--text-secondary)">${esc(e.email || "—")}</td>
-                <td style="color:var(--text-secondary)">${esc(e.contact_other || "—")}</td>
-                <td class="num">${fmtMoney(e.base_salary)}</td>
-                <td>${statusBadge(e.status)}</td>
-                <td class="center" style="white-space:nowrap">
+                <td class="col-name"><a href="#" onclick="openEmployeeProfile(${e.id});return false;" class="link-btn">${esc(e.full_name)}</a></td>
+                <td class="col-dept">${esc(e.department)}</td>
+                <td class="col-pos" style="color:var(--text-secondary)">${esc(e.position)}</td>
+                <td class="col-phone">${esc(e.phone || "—")}</td>
+                <td class="col-email" style="color:var(--text-secondary)">${esc(e.email || "—")}</td>
+                <td class="col-contact" style="color:var(--text-secondary)">${esc(e.contact_other || "—")}</td>
+                <td class="num col-salary">${fmtMoney(e.base_salary)}</td>
+                <td class="col-status">${statusBadge(e.status)}</td>
+                <td class="center col-actions">
                   <button class="btn btn-xs" onclick="openEmployeeProfile(${e.id})">Chi tiết</button>
                   <button class="btn btn-xs" onclick="openEmployeeForm(${e.id})">Sửa</button>
                   <button class="btn btn-xs btn-danger" onclick="deleteEmployee(${e.id}, '${esc(e.full_name)}')">Xóa</button>
@@ -686,7 +709,7 @@ async function renderEmployees() {
   ["emp-search", "emp-dept", "emp-status"].forEach((id) => {
     document.getElementById(id).addEventListener("input", loadTable);
   });
-  await loadTable();
+  loadTable();
 }
 
 async function deleteEmployee(id, name) {
@@ -704,6 +727,17 @@ async function clearAllEmployees() {
   toast(`Đã xóa toàn bộ danh sách (${res.deleted || total} nhân sự)`, "info");
   await refreshGlobalState();
   renderEmployees();
+}
+
+async function normalizeEmployeesDb() {
+  const res = await api("/api/employees/normalize", { method: "POST" });
+  await refreshGlobalState();
+  renderEmployees();
+  if (res.updated > 0) {
+    toast(`Đã tự động căn chỉnh & sửa chính tả ${res.updated} hồ sơ nhân sự`, "success");
+  } else {
+    toast("Toàn bộ hồ sơ nhân sự đã chuẩn, không cần sửa thêm", "info");
+  }
 }
 
 async function resetAllSystemData() {
@@ -875,16 +909,138 @@ function normalizeSpreadsheetHeader(h) {
     .replace(/^_+|_+$/g, "");
 }
 
+function stripAccentsKey(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function normalizePersonNameVi(raw) {
+  const s = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  return s
+    .split(" ")
+    .map((w) => {
+      const low = w.toLowerCase();
+      return low.length > 1 ? low[0].toUpperCase() + low.slice(1) : low.toUpperCase();
+    })
+    .join(" ");
+}
+
 function normalizeBranchLabel(raw) {
-  const txt = String(raw || "").trim();
+  const txt = String(raw || "").replace(/\s+/g, " ").trim();
   if (!txt) return "";
-  const low = normalizeSpreadsheetHeader(txt).replace(/_/g, " ");
+  const low = stripAccentsKey(txt);
   if (low.includes("me linh")) return "CN Mê Linh";
   if (low.includes("thanh tri")) return "CN Thanh Trì";
   if (low.includes("chuong my")) return "CN Chương Mỹ";
   if (low.includes("nam dinh")) return "CN Nam Định";
-  if (low === "tru so" || low.includes("tru so")) return "Trụ sở";
+  if (low === "tru so" || low === "tru so chinh") return "Trụ sở chính";
+  if (low.includes("hotline")) return "BP Hotline";
+  if (low === "hcns" || low.includes("hanh chinh nhan su")) return "Phòng HCNS";
   return txt;
+}
+
+function normalizePositionLabelVi(raw) {
+  const s = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  const key = stripAccentsKey(s);
+  const map = {
+    "ngan vien kinh doanh": "Nhân viên Kinh doanh",
+    "nhan vien kinh doanh": "Nhân viên Kinh doanh",
+    "phong kinh doanh": "Nhân viên Kinh doanh",
+    "kinh doanh": "Nhân viên Kinh doanh",
+    "pkd": "Nhân viên Kinh doanh",
+    "kd": "Nhân viên Kinh doanh",
+    "phong kinh doanh foton": "Nhân viên Kinh doanh Foton",
+    "kinh doanh foton": "Nhân viên Kinh doanh Foton",
+    "nhan vien kinh doanh foton": "Nhân viên Kinh doanh Foton",
+    "hanh chinh ke toan": "Hành chính - Kế toán",
+    "hanh chinh ban hang": "Hành chính bán hàng",
+    "hcns": "Hành chính - Nhân sự",
+    "hanh chinh nhan su": "Hành chính - Nhân sự",
+    "ke toan": "Kế toán",
+    "quan ly": "Quản lý",
+    "hotline": "NV Hotline / CSKH",
+    "cham soc khach hang": "Chăm sóc khách hàng",
+    "marketing": "Marketing",
+    "phong marketing": "Marketing",
+    "dich vu": "Dịch vụ",
+    "phong dich vu": "Phòng Dịch vụ",
+    "xuong dich vu": "Xưởng dịch vụ",
+    "dich vu tram sua chua": "Xưởng dịch vụ",
+  };
+  return map[key] || normalizePersonNameVi(s);
+}
+
+function normalizePhoneText(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const digits = s.replace(/\D+/g, "");
+  if (digits.length === 9 && /^[35789]/.test(digits)) return "0" + digits;
+  if (digits.length >= 9 && digits.length <= 11) return digits;
+  return s;
+}
+
+function normalizeEmailText(raw) {
+  let s = String(raw || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (!s) return "";
+  s = s.replace(/đ/g, "d").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  s = s.replace(/,com$/i, ".com").replace(/,vn$/i, ".vn");
+  s = s.replace(/@(gmai|gmial|gmal|igmail|gmil|gmaill)\.com$/i, "@gmail.com");
+  s = s.replace(/@gmail\.(con|co|cm|om)$/i, "@gmail.com");
+  if (/@gmail$/i.test(s)) s += ".com";
+  return s;
+}
+
+function normalizeContactOtherText(raw) {
+  let s = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  s = s.replace(/(^|\D)(0\d{2,3})[\s.](\d{3})[\s.](\d{3,4})(?!\d)/g, "$1$2$3$4");
+  if (s.includes("•") || /(https?:\/\/|fb\.com\/|facebook\.com\/|zalo\.me\/)/i.test(s)) return s;
+  s = s.replace(/(?:[\s.,:/-]*(?:sđt|sdt|điện thoại|dien thoai|tel|phone|dt)[\s.:/-]*)+/gi, " ");
+  s = s.replace(/\s*\+\s*/g, " - ");
+  s = s.replace(/\(\s*(0\d{8,10})\s*\)/g, " - $1");
+  s = s.replace(/\s*[:\-]\s*(0\d{8,10})\b/g, " - $1");
+  s = s.replace(/\s+(0\d{8,10})\b/g, " - $1");
+  s = s.replace(/\s+/g, " ").trim();
+  const parts = s.split(/\s+-\s+/).map((p) => p.replace(/^[\s.,\-:]+|[\s.,\-:]+$/g, "")).filter(Boolean);
+  if (!parts.length) return s;
+  return parts
+    .map((p) => {
+      if (/^0\d{8,10}$/.test(p)) return p;
+      const idx = p.indexOf(":");
+      if (idx > 0) {
+        return `${normalizePersonNameVi(p.slice(0, idx))}: ${normalizePersonNameVi(p.slice(idx + 1))}`;
+      }
+      return normalizePersonNameVi(p);
+    })
+    .join(" - ");
+}
+
+function normalizeSpreadsheetDate(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^\d{4,5}(?:\.0+)?$/.test(s)) {
+    const num = Math.trunc(Number(s));
+    if (num >= 1900 && num <= 2100) return String(num);
+    if (num >= 15000 && num <= 70000) {
+      const dt = new Date(Date.UTC(1899, 11, 30 + num));
+      return dt.toISOString().slice(0, 10);
+    }
+  }
+  const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  const my = s.match(/^(?:t|tháng|thang)?\s*(\d{1,2})[-/.\s]+(\d{4})$/i);
+  if (my) return `${my[2]}-${my[1].padStart(2, "0")}`;
+  const yr = s.match(/^(?:năm|nam)\s*(\d{4})$/i);
+  if (yr) return yr[1];
+  return s;
 }
 
 function mapSpreadsheetRowToEmployee(rawRow) {
@@ -921,10 +1077,10 @@ function mapSpreadsheetRowToEmployee(rawRow) {
   if (chiNhanh && boPhan && !explicitRole) {
     // Google Form CSV: "Bộ phận" holds role (HCNS, Quản lý, Nhân viên Kinh doanh, Kế toán...) and "Chi Nhánh" holds branch
     department = normalizeBranchLabel(chiNhanh);
-    position = boPhan;
+    position = normalizePositionLabelVi(boPhan);
   } else {
     department = normalizeBranchLabel(chiNhanh || boPhan) || "Phòng HCNS";
-    position = explicitRole || boPhan || "Nhân viên";
+    position = normalizePositionLabelVi(explicitRole || boPhan || "Nhân viên");
   }
 
   const birthPlace = pick(["noi_sinh"]);
@@ -934,23 +1090,23 @@ function mapSpreadsheetRowToEmployee(rawRow) {
   const notes = [rawNote, birthPlace ? `Nơi sinh: ${birthPlace}` : ""].filter(Boolean).join(" • ");
 
   return {
-    full_name: full_name.replace(/\s+/g, " ").trim(),
+    full_name: normalizePersonNameVi(full_name),
     department,
-    position: position.replace(/\s+/g, " ").trim(),
-    manager_name: pick(["quan_ly_truc_tiep", "quan_ly", "truong_phong", "cap_tren", "manager", "manager_name"]),
+    position,
+    manager_name: normalizePersonNameVi(pick(["quan_ly_truc_tiep", "quan_ly", "truong_phong", "cap_tren", "manager", "manager_name"])),
     gender: pick(["gioi_tinh", "gender"]) || "Nam",
-    dob: pick(["ngay_sinh", "nam_sinh", "dob"]),
-    phone: pick(["so_dien_thoai", "dien_thoai", "sdt", "phone", "mobile", "tel", "hotline"]),
-    email: rawEmail.replace(/,com$/i, ".com"),
-    contact_other: pick(
+    dob: normalizeSpreadsheetDate(pick(["ngay_sinh", "nam_sinh", "dob"])),
+    phone: normalizePhoneText(pick(["so_dien_thoai", "dien_thoai", "sdt", "phone", "mobile", "tel", "hotline"])),
+    email: normalizeEmailText(rawEmail),
+    contact_other: normalizeContactOtherText(pick(
       ["lien_he_khac_zalo_fb", "phuong_thuc_lien_lac", "lien_he_khac", "lien_he", "lien_lac", "zalo", "facebook", "fb", "contact", "contact_other"],
       ["nguoi_lien_he", "lien_he_khi_can", "lien_lac"]
-    ),
+    )),
     address: curAddr || birthPlace,
     cccd: pick(["cccd", "so_cccd", "cmnd"]),
-    cccd_date: pick(["ngay_cap", "cccd_date"]),
+    cccd_date: normalizeSpreadsheetDate(pick(["ngay_cap", "cccd_date"])),
     cccd_place: pick(["noi_cap", "cccd_place"]),
-    join_date: pick(["ngay_vao_lam", "ngay_vao", "ngay_nhan_viec", "join_date"]),
+    join_date: normalizeSpreadsheetDate(pick(["ngay_vao_lam", "ngay_vao", "ngay_nhan_viec", "join_date"])),
     status: pick(["trang_thai", "status"]) || "Đang làm việc",
     base_salary: pick(["luong_co_ban", "luong_cb", "luong", "base_salary", "salary"]),
     allowance: pick(["phu_cap", "allowance"]),
@@ -2983,4 +3139,5 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   state.initialDash = await refreshGlobalState();
   switchTab("dashboard");
+  setTimeout(() => { ensureXlsxLoaded(); }, 1800);
 });
