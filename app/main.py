@@ -12,7 +12,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
@@ -37,6 +37,12 @@ from app.db import (
     log_audit,
 )
 from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text
+from app.mailer import (
+    build_manager_approval_email,
+    get_email_settings,
+    save_email_settings,
+    send_email_message,
+)
 from app.normalizer import normalize_employee_fields, strip_accents_key
 from app.security import (
     check_rate_limit,
@@ -45,8 +51,11 @@ from app.security import (
     hash_pin_pbkdf2,
     is_manager_employee,
     is_subordinate_for_manager,
+    resolve_manager_employee,
     resolve_manager_label,
+    sign_manager_magic_token,
     sign_manager_token,
+    verify_manager_magic_token,
     verify_manager_token,
     verify_pin_pbkdf2,
 )
@@ -346,6 +355,28 @@ class ManagerLoginIn(BaseModel):
     pin: str = ""
 
 
+class ManagerMagicLoginIn(BaseModel):
+    token: str
+
+
+class EmailSettingsIn(BaseModel):
+    enabled: bool = True
+    provider: str = "smtp"
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 465
+    smtp_user: str = ""
+    smtp_password: Optional[str] = None
+    smtp_from: str = ""
+    resend_api_key: Optional[str] = None
+    public_base_url: str = ""
+    clear_smtp_password: bool = False
+    clear_resend_key: bool = False
+
+
+class EmailTestIn(BaseModel):
+    to_email: str
+
+
 class ManagerSetPinIn(BaseModel):
     pin: str
 
@@ -415,8 +446,45 @@ def serve_manager_portal():
     return FileResponse(str(STATIC_DIR / "quan-ly.html"))
 
 
+def _resolve_public_base_url(request: Request, configured_url: str = "") -> str:
+    cfg = (configured_url or "").strip().rstrip("/")
+    if cfg:
+        return cfg
+    proto = (request.headers.get("X-Forwarded-Proto") or request.url.scheme or "http").split(",")[0].strip()
+    host = (request.headers.get("X-Forwarded-Host") or request.headers.get("Host") or "").split(",")[0].strip()
+    if host:
+        return f"{proto}://{host}"
+    return str(request.base_url).rstrip("/")
+
+
+def _mask_email(email: str) -> str:
+    if "@" not in (email or ""):
+        return ""
+    local, domain = email.split("@", 1)
+    if len(local) <= 2:
+        return f"{local[0]}*@{domain}"
+    return f"{local[:2]}***@{domain}"
+
+
+def _send_email_and_audit(settings: Dict[str, Any], to_email: str, subject: str, html_body: str, text_body: str, req_id: Any) -> None:
+    ok, detail = send_email_message(settings, to_email, subject, html_body, text_body)
+    conn = get_conn()
+    try:
+        log_audit(
+            conn,
+            "mailer",
+            "email_sent" if ok else "email_failed",
+            "hr_request",
+            req_id,
+            f"to={to_email}; {detail}",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 @app.post("/api/public/requests")
-def submit_public_hr_request(payload: PublicRequestIn, request: Request):
+def submit_public_hr_request(payload: PublicRequestIn, request: Request, background_tasks: BackgroundTasks):
     check_rate_limit(f"pub_req:{get_client_ip(request)}", max_requests=25, window_seconds=300)
     code_q = (payload.employee_code or "").strip()
     name_q = re.sub(r"\s+", " ", (payload.full_name or "")).strip()
@@ -456,7 +524,9 @@ def submit_public_hr_request(payload: PublicRequestIn, request: Request):
 
         now_str = date.today().isoformat()
         rcode = generate_unique_code(conn, "hr_requests", "request_code", f"DN-{date.today().year}-", width=3)
-        mgr_label = resolve_manager_label(conn, emp, payload.manager_name)
+        mgr_emp = resolve_manager_employee(conn, emp, payload.manager_name)
+        mgr_label = (mgr_emp["full_name"] if mgr_emp else "") or resolve_manager_label(conn, emp, payload.manager_name)
+        duration_text = (payload.duration_text or f"{payload.days_or_hours:g} ngày").strip()
         cur = conn.execute(
             """
             INSERT INTO hr_requests (
@@ -472,24 +542,54 @@ def submit_public_hr_request(payload: PublicRequestIn, request: Request):
                 (payload.sub_type or "").strip(),
                 payload.start_date.strip(),
                 end_date,
-                (payload.duration_text or f"{payload.days_or_hours:g} ngày").strip(),
+                duration_text,
                 float(payload.days_or_hours or 1),
                 payload.reason.strip(),
                 mgr_label,
                 now_str,
             ),
         )
-        log_audit(conn, emp["full_name"], "public_submit", "hr_request", cur.lastrowid, f"{rcode} ({payload.request_type})")
+        req_id = cur.lastrowid
+        log_audit(conn, emp["full_name"], "public_submit", "hr_request", req_id, f"{rcode} ({payload.request_type})")
+
+        email_status: Dict[str, Any] = {"queued": False, "to": "", "reason": ""}
+        email_cfg = get_email_settings(conn, include_secrets=True)
+        mgr_email = str((mgr_emp or {}).get("email") or "").strip()
+        if not email_cfg.get("enabled"):
+            email_status["reason"] = "Chưa bật cấu hình gửi email"
+        elif not mgr_emp:
+            email_status["reason"] = "Chưa xác định được quản lý trực tiếp"
+        elif not mgr_email or "@" not in mgr_email:
+            email_status["reason"] = f"Quản lý {mgr_label} chưa có email trong hồ sơ"
+        else:
+            ml_token = sign_manager_magic_token(conn, mgr_emp["id"])
+            base_url = _resolve_public_base_url(request, email_cfg.get("public_base_url", ""))
+            magic_link = f"{base_url}/quan-ly/?ml={ml_token}&req_id={req_id}"
+            req_dict = {
+                "id": req_id,
+                "request_code": rcode,
+                "request_type": payload.request_type.strip(),
+                "sub_type": (payload.sub_type or "").strip(),
+                "start_date": payload.start_date.strip(),
+                "end_date": end_date,
+                "duration_text": duration_text,
+                "reason": payload.reason.strip(),
+            }
+            subj, html_body, text_body = build_manager_approval_email(req_dict, dict(emp), mgr_emp, magic_link)
+            background_tasks.add_task(_send_email_and_audit, email_cfg, mgr_email, subj, html_body, text_body, req_id)
+            email_status = {"queued": True, "to": _mask_email(mgr_email), "reason": "Đang gửi email tới quản lý"}
+
         conn.commit()
         return {
             "ok": True,
-            "request_id": cur.lastrowid,
+            "request_id": req_id,
             "request_code": rcode,
             "employee_name": emp["full_name"],
             "department": emp["department"],
             "manager_approver": mgr_label,
             "status": "Chờ quản lý duyệt",
             "created_at": now_str,
+            "email_notification": email_status,
         }
     finally:
         conn.close()
@@ -547,6 +647,34 @@ def check_public_request_status(payload: PublicRequestLookupIn, request: Request
         conn.close()
 
 
+def _build_manager_session_payload(conn: Any, mgr_dict: Dict[str, Any]) -> Dict[str, Any]:
+    stored_pin_hash = str(mgr_dict.get("manager_pin_hash") or "")
+    all_emps = rows_to_dicts(
+        conn.execute(
+            "SELECT id, code, full_name, department, position, manager_name, status FROM employees WHERE status != 'Đã nghỉ việc' ORDER BY id ASC"
+        ).fetchall()
+    )
+    team_members = [
+        {k: e[k] for k in ("id", "code", "full_name", "department", "position")}
+        for e in all_emps
+        if is_subordinate_for_manager(mgr_dict, e)
+    ]
+    token = sign_manager_token(conn, mgr_dict["id"])
+    return {
+        "ok": True,
+        "token": token,
+        "has_pin": bool(stored_pin_hash),
+        "manager": {
+            "id": mgr_dict["id"],
+            "code": mgr_dict["code"],
+            "full_name": mgr_dict["full_name"],
+            "department": mgr_dict["department"],
+            "position": mgr_dict["position"],
+        },
+        "team_members": team_members,
+    }
+
+
 @app.post("/api/public/manager/login")
 def manager_portal_login(payload: ManagerLoginIn, request: Request):
     ip = get_client_ip(request)
@@ -585,31 +713,22 @@ def manager_portal_login(payload: ManagerLoginIn, request: Request):
             if not verify_pin_pbkdf2(payload.pin.strip(), stored_pin_hash):
                 raise HTTPException(status_code=401, detail="Mã PIN quản lý không chính xác")
 
-        mgr_dict = dict(mgr)
-        all_emps = rows_to_dicts(
-            conn.execute(
-                "SELECT id, code, full_name, department, position, manager_name, status FROM employees WHERE status != 'Đã nghỉ việc' ORDER BY id ASC"
-            ).fetchall()
-        )
-        team_members = [
-            {k: e[k] for k in ("id", "code", "full_name", "department", "position")}
-            for e in all_emps
-            if is_subordinate_for_manager(mgr_dict, e)
-        ]
-        token = sign_manager_token(conn, mgr_dict["id"])
-        return {
-            "ok": True,
-            "token": token,
-            "has_pin": bool(stored_pin_hash),
-            "manager": {
-                "id": mgr_dict["id"],
-                "code": mgr_dict["code"],
-                "full_name": mgr_dict["full_name"],
-                "department": mgr_dict["department"],
-                "position": mgr_dict["position"],
-            },
-            "team_members": team_members,
-        }
+        return _build_manager_session_payload(conn, dict(mgr))
+    finally:
+        conn.close()
+
+
+@app.post("/api/public/manager/magic-login")
+def manager_portal_magic_login(payload: ManagerMagicLoginIn, request: Request):
+    check_rate_limit(f"mgr_magic:{get_client_ip(request)}", max_requests=30, window_seconds=300)
+    conn = get_conn()
+    try:
+        mgr_dict = verify_manager_magic_token(conn, payload.token)
+        if not mgr_dict:
+            raise HTTPException(status_code=401, detail="Liên kết duyệt nhanh đã hết hạn hoặc không hợp lệ")
+        log_audit(conn, mgr_dict["full_name"], "magic_login", "employee", mgr_dict["id"], "Đăng nhập từ link email")
+        conn.commit()
+        return _build_manager_session_payload(conn, mgr_dict)
     finally:
         conn.close()
 
@@ -2775,6 +2894,50 @@ def list_audit_logs(limit: int = Query(default=100, ge=1, le=500)):
     conn = get_conn()
     try:
         return rows_to_dicts(conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall())
+    finally:
+        conn.close()
+
+
+@app.get("/api/system/email-settings")
+def get_system_email_settings():
+    conn = get_conn()
+    try:
+        return get_email_settings(conn, include_secrets=False)
+    finally:
+        conn.close()
+
+
+@app.post("/api/system/email-settings")
+def update_system_email_settings(payload: EmailSettingsIn):
+    conn = get_conn()
+    try:
+        saved = save_email_settings(conn, payload.model_dump())
+        log_audit(conn, "admin", "update_email_settings", "system", "", f"enabled={saved['enabled']}, provider={saved['provider']}")
+        conn.commit()
+        return {"ok": True, "settings": saved}
+    finally:
+        conn.close()
+
+
+@app.post("/api/system/email-settings/test")
+def test_system_email_settings(payload: EmailTestIn, request: Request):
+    conn = get_conn()
+    try:
+        cfg = get_email_settings(conn, include_secrets=True)
+        base_url = _resolve_public_base_url(request, cfg.get("public_base_url", ""))
+        sample_link = f"{base_url}/quan-ly/"
+        subj = "[Auto Đông Nam] Email kiểm tra cấu hình thông báo duyệt đơn"
+        text_body = f"Đây là email kiểm tra từ Hệ thống Nhân sự Auto Đông Nam.\nLink Cổng Quản lý: {sample_link}"
+        html_body = (
+            f"<div style='font-family:Arial,sans-serif;padding:16px'>"
+            f"<h3>Kết nối Email thành công!</h3>"
+            f"<p>Hệ thống Auto Đông Nam đã sẵn sàng gửi thông báo duyệt đơn tự động kèm link đăng nhập nhanh.</p>"
+            f"<p><a href='{sample_link}'>Mở Cổng Quản lý</a></p></div>"
+        )
+        ok, detail = send_email_message(cfg, payload.to_email, subj, html_body, text_body)
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        return {"ok": True, "detail": detail}
     finally:
         conn.close()
 

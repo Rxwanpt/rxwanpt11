@@ -400,6 +400,10 @@ async function renderDashboard() {
 
   area.innerHTML = `
     <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <button class="btn btn-sm" onclick="openEmailSettingsModal()" title="Cấu hình gửi Email thông báo + link duyệt nhanh cho Quản lý">
+        <span class="btn-icon">${icon("inbox")}</span>
+        <span>Cài đặt Email</span>
+      </button>
       <a class="btn btn-sm" href="/api/system/backup-json" title="Tải xuống bản sao lưu JSON toàn bộ dữ liệu HR">
         <span class="btn-icon">${icon("download")}</span>
         <span>Sao lưu JSON</span>
@@ -809,6 +813,126 @@ async function openAuditLogsModal() {
           </tbody>
         </table>
       </div>`, 780);
+}
+
+async function openEmailSettingsModal() {
+  const cfg = await api("/api/system/email-settings");
+  openModal("Cài đặt Email Thông Báo Duyệt Đơn", `
+    <form id="email-cfg-form">
+      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
+        Khi nhân viên nộp đơn ở <code>/nop-don/</code>, hệ thống tự động gửi email cho Quản lý trực tiếp kèm nút bấm <strong>vào thẳng trang duyệt không cần đăng nhập</strong>.
+        <br/><em>Lưu ý: Mỗi Quản lý cần có địa chỉ Email trong mục Hồ sơ nhân sự.</em>
+      </p>
+      <div class="form-grid">
+        <div class="form-field full">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" name="enabled" ${cfg.enabled ? "checked" : ""}/> Bật tự động gửi Email thông báo cho Quản lý
+          </label>
+        </div>
+        <div class="form-field">
+          <label>Phương thức gửi</label>
+          <select class="select-input" name="provider" id="email-provider-sel">
+            <option value="smtp" ${cfg.provider !== "resend" ? "selected" : ""}>SMTP (Gmail / Mail công ty)</option>
+            <option value="resend" ${cfg.provider === "resend" ? "selected" : ""}>Resend API (HTTP)</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label>Link gốc trang Web (tùy chọn)</label>
+          <input class="text-input" name="public_base_url" placeholder="VD: https://auto-dong-nam-hr.onrender.com (để trống tự nhận)" value="${esc(cfg.public_base_url || "")}"/>
+        </div>
+
+        <div class="form-field smtp-only"><label>SMTP Host</label><input class="text-input" name="smtp_host" value="${esc(cfg.smtp_host || "smtp.gmail.com")}"/></div>
+        <div class="form-field smtp-only"><label>SMTP Port (465 SSL / 587 TLS)</label><input type="number" class="text-input" name="smtp_port" value="${cfg.smtp_port || 465}"/></div>
+        <div class="form-field smtp-only"><label>Email gửi (Gmail / SMTP User)</label><input class="text-input" name="smtp_user" placeholder="hr@congty.vn" value="${esc(cfg.smtp_user || "")}"/></div>
+        <div class="form-field smtp-only">
+          <label>Mật khẩu ứng dụng (App Password) ${cfg.has_smtp_password ? '<span style="color:var(--success)">(Đã lưu)</span>' : ""}</label>
+          <input type="password" class="text-input" name="smtp_password" placeholder="${cfg.has_smtp_password ? "Để trống để giữ nguyên mật khẩu cũ" : "Nhập 16 ký tự App Password Gmail"}"/>
+        </div>
+
+        <div class="form-field resend-only hidden full">
+          <label>Resend API Key ${cfg.has_resend_key ? '<span style="color:var(--success)">(Đã lưu)</span>' : ""}</label>
+          <input type="password" class="text-input" name="resend_api_key" placeholder="${cfg.has_resend_key ? "Để trống để giữ nguyên key cũ" : "re_xxxxxxxxx"}"/>
+        </div>
+        <div class="form-field full"><label>Tên / Email hiển thị người gửi (From)</label><input class="text-input" name="smtp_from" placeholder="VD: hr@congty.vn" value="${esc(cfg.smtp_from || "")}"/></div>
+      </div>
+
+      <div style="margin-top:14px;padding:12px;background:#f8fafc;border:1px solid var(--border);border-radius:8px">
+        <div style="font-size:12.5px;font-weight:600;margin-bottom:6px">Kiểm tra gửi mail thử nghiệm</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input type="email" id="email-test-to" class="text-input" style="flex:1;min-width:200px" placeholder="Nhập email nhận test (VD: quanly@gmail.com)"/>
+          <button type="button" class="btn btn-sm" id="btn-send-test-email">Gửi Email Test</button>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+        <button type="submit" class="btn btn-primary">Lưu cấu hình Email</button>
+      </div>
+    </form>
+  `, 660);
+
+  const provSel = document.getElementById("email-provider-sel");
+  function syncProvFields() {
+    const isResend = provSel.value === "resend";
+    document.querySelectorAll(".smtp-only").forEach((el) => el.classList.toggle("hidden", isResend));
+    document.querySelectorAll(".resend-only").forEach((el) => el.classList.toggle("hidden", !isResend));
+  }
+  provSel.onchange = syncProvFields;
+  syncProvFields();
+
+  async function saveCfgFromForm() {
+    const fd = new FormData(document.getElementById("email-cfg-form"));
+    const body = {
+      enabled: Boolean(fd.get("enabled")),
+      provider: String(fd.get("provider") || "smtp"),
+      smtp_host: String(fd.get("smtp_host") || "smtp.gmail.com").trim(),
+      smtp_port: Number(fd.get("smtp_port") || 465),
+      smtp_user: String(fd.get("smtp_user") || "").trim(),
+      smtp_from: String(fd.get("smtp_from") || "").trim(),
+      public_base_url: String(fd.get("public_base_url") || "").trim(),
+    };
+    const pwd = String(fd.get("smtp_password") || "").trim();
+    if (pwd) body.smtp_password = pwd;
+    const rk = String(fd.get("resend_api_key") || "").trim();
+    if (rk) body.resend_api_key = rk;
+    await api("/api/system/email-settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  document.getElementById("email-cfg-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    await saveCfgFromForm();
+    toast("Đã lưu cấu hình Email thông báo", "success");
+    closeModal();
+  };
+
+  document.getElementById("btn-send-test-email").onclick = async () => {
+    const to = document.getElementById("email-test-to").value.trim();
+    if (!to) {
+      toast("Vui lòng nhập email nhận để test", "error");
+      return;
+    }
+    const btn = document.getElementById("btn-send-test-email");
+    btn.disabled = true;
+    btn.textContent = "Đang gửi...";
+    try {
+      await saveCfgFromForm();
+      const res = await api("/api/system/email-settings/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to_email: to }),
+      });
+      toast(res.detail || "Đã gửi email test thành công!", "success");
+    } catch (err) {
+      toast(err.message || "Không gửi được email", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Gửi Email Test";
+    }
+  };
 }
 
 async function openEmployeeProfile(empId) {
@@ -2126,6 +2250,10 @@ async function renderRequests() {
         </div>
       </div>
       <div class="toolbar-group">
+        <button class="btn" onclick="openEmailSettingsModal()">
+          <span class="btn-icon">${icon("inbox")}</span>
+          <span>Cài đặt Email</span>
+        </button>
         <button class="btn" onclick="copyPublicRequestLink()">
           <span class="btn-icon">${icon("external")}</span>
           <span>Copy link NV</span>

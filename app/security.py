@@ -169,6 +169,61 @@ def resolve_manager_label(conn: Any, emp_row: Any, hint: str = "") -> str:
     return ""
 
 
+def resolve_manager_employee(conn: Any, emp_row: Any, hint: str = "") -> Optional[Dict[str, Any]]:
+    """Find the full employee record of the direct manager so email & magic link can be generated."""
+    target = (hint or "").strip()
+    if not target and "manager_name" in emp_row.keys():
+        target = str(emp_row["manager_name"] or "").strip()
+
+    if target:
+        row = conn.execute(
+            "SELECT * FROM employees WHERE id != ? AND (LOWER(code)=LOWER(?) OR LOWER(TRIM(full_name))=LOWER(?)) LIMIT 1",
+            (emp_row["id"], target, target),
+        ).fetchone()
+        if row:
+            return dict(row)
+
+    dept_rows = conn.execute(
+        "SELECT * FROM employees WHERE department=? AND id != ? ORDER BY id ASC",
+        (emp_row["department"], emp_row["id"]),
+    ).fetchall()
+    for r in dept_rows:
+        pos_low = str(r["position"] or "").lower()
+        if any(k in pos_low for k in MANAGER_POS_KEYWORDS):
+            return dict(r)
+    return None
+
+
+def sign_manager_magic_token(conn: Any, emp_id: int, ttl_seconds: int = 7 * 86400) -> str:
+    sec = get_or_create_token_secret(conn)
+    exp = int(time.time()) + ttl_seconds
+    msg = f"ml:{emp_id}:{exp}"
+    sig = hmac.new(sec.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{msg}:{sig}"
+
+
+def verify_manager_magic_token(conn: Any, token: str) -> Optional[Dict[str, Any]]:
+    parts = str(token or "").strip().split(":")
+    if len(parts) != 4 or parts[0] != "ml":
+        return None
+    _, emp_id_str, exp_str, sig = parts
+    try:
+        emp_id = int(emp_id_str)
+        exp = int(exp_str)
+    except ValueError:
+        return None
+    if exp < int(time.time()):
+        return None
+    sec = get_or_create_token_secret(conn)
+    expected = hmac.new(sec.encode("utf-8"), f"ml:{emp_id}:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    emp = conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone()
+    if not emp or not is_manager_employee(conn, emp):
+        return None
+    return dict(emp)
+
+
 def get_allowed_cors_origins() -> list[str]:
     raw = os.environ.get("CORS_ORIGINS", "").strip()
     if raw:

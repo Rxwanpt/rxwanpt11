@@ -374,11 +374,16 @@
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Không gửi được đơn");
 
+          const emailInfo = data.email_notification || {};
+          const emailLine = emailInfo.queued
+            ? `<br/>📧 Đã tự động gửi thông báo + link duyệt nhanh qua email <strong>${esc(emailInfo.to || "")}</strong> cho Quản lý.`
+            : (emailInfo.reason ? `<br/><span class="hint">(${esc(emailInfo.reason)})</span>` : "");
+
           fb.innerHTML = `
             <div class="alert alert-success">
               <strong>Đã gửi đơn tới Quản lý trực tiếp!</strong><br/>
               Mã đơn của bạn: <strong>#${esc(data.request_id)}</strong> (${esc(data.request_code || "")}) • Nhân sự: <strong>${esc(data.employee_name)}</strong><br/>
-              Trạng thái: <strong>Chờ quản lý duyệt</strong>${data.manager_approver ? ` (chuyển tới <strong>${esc(data.manager_approver)}</strong>)` : ""}. Hãy lưu số <strong>#${esc(data.request_id)}</strong> để theo dõi bên dưới.
+              Trạng thái: <strong>Chờ quản lý duyệt</strong>${data.manager_approver ? ` (chuyển tới <strong>${esc(data.manager_approver)}</strong>)` : ""}. Hãy lưu số <strong>#${esc(data.request_id)}</strong> để theo dõi bên dưới.${emailLine}
             </div>`;
           fb.classList.remove("hidden");
           document.getElementById("lk-id").value = data.request_id;

@@ -244,6 +244,7 @@
       let token = localStorage.getItem(TOKEN_KEY) || "";
       let teamMembers = [];
       let allRows = [];
+      let focusReqId = 0;
 
       const today = new Date().toISOString().slice(0, 10);
       document.getElementById("ms-start").value = today;
@@ -279,7 +280,7 @@
         pEl.innerHTML = pending.length === 0
           ? '<div class="hint" style="text-align:center;padding:24px;">Không có đơn nào đang chờ bạn duyệt.</div>'
           : pending.map(r => `
-            <div class="req-item">
+            <div class="req-item" id="req-item-${r.id}" style="${focusReqId === r.id ? "border-color:#4f46e5;box-shadow:0 0 0 3px rgba(79,70,229,0.16);" : ""}">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
                 <div>
                   <div class="hint">${esc(r.request_code)} • Gửi ngày ${esc(r.created_at)}</div>
@@ -334,6 +335,10 @@
         const data = await res.json();
         allRows = data.rows || [];
         renderLists();
+        if (focusReqId) {
+          const targetEl = document.getElementById("req-item-" + focusReqId);
+          if (targetEl) targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
       }
 
       let decidingReqId = null;
@@ -482,7 +487,42 @@
         document.getElementById("login-card").classList.remove("hidden");
       });
 
-      if (token) {
+      async function tryMagicLogin(magicToken, targetReqId) {
+        if (targetReqId) focusReqId = Number(targetReqId) || 0;
+        const errEl = document.getElementById("login-err");
+        errEl.classList.add("hidden");
+        try {
+          const res = await fetch("/api/public/manager/magic-login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: magicToken }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Liên kết duyệt nhanh không hợp lệ hoặc đã hết hạn");
+          token = data.token;
+          localStorage.setItem(TOKEN_KEY, token);
+          localStorage.setItem("mgr_portal_info_v1", JSON.stringify({ manager: data.manager, team_members: data.team_members, has_pin: Boolean(data.has_pin) }));
+          switchMgrTab("pending");
+          enterWorkspace(data.manager, data.team_members, Boolean(data.has_pin));
+        } catch (err) {
+          localStorage.removeItem(TOKEN_KEY);
+          localStorage.removeItem("mgr_portal_info_v1");
+          token = "";
+          document.getElementById("mgr-workspace").classList.add("hidden");
+          document.getElementById("login-card").classList.remove("hidden");
+          errEl.innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
+          errEl.classList.remove("hidden");
+        }
+      }
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const magicParam = (urlParams.get("ml") || "").trim();
+      const reqIdParam = (urlParams.get("req_id") || "").trim();
+      if (magicParam) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        tryMagicLogin(magicParam, reqIdParam);
+      } else if (token) {
+        if (reqIdParam) focusReqId = Number(reqIdParam) || 0;
         try {
           const cached = JSON.parse(localStorage.getItem("mgr_portal_info_v1") || "{}");
           if (cached.manager) enterWorkspace(cached.manager, cached.team_members || [], Boolean(cached.has_pin));
