@@ -134,10 +134,6 @@
           <label for="mgr-phone">Số điện thoại đã đăng ký *</label>
           <input id="mgr-phone" required class="input" placeholder="VD: 0909111222" />
         </div>
-        <div class="field full">
-          <label for="mgr-pin">Mã PIN bảo vệ (nếu đã thiết lập)</label>
-          <input id="mgr-pin" type="password" class="input" placeholder="Để trống nếu chưa cài mã PIN" />
-        </div>
         <div id="login-err" class="field full hidden"></div>
         <div class="field full">
           <button type="submit" id="btn-mgr-login" class="btn btn-primary" style="width:100%;">Vào trang duyệt đơn nhóm</button>
@@ -153,22 +149,9 @@
           <div class="hint" id="mgr-sub">—</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" id="btn-mgr-pin" class="btn btn-sm">Cài mã PIN</button>
           <button type="button" id="btn-mgr-refresh" class="btn btn-sm">Tải lại</button>
           <button type="button" id="btn-mgr-logout" class="btn btn-sm">Đăng xuất</button>
         </div>
-      </div>
-
-      <div id="mgr-pin-panel" class="card hidden" style="padding:16px 20px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-          <strong style="font-size:14.5px;">Bảo mật tài khoản Quản lý bằng mã PIN riêng</strong>
-          <button type="button" id="btn-pin-close" class="btn btn-sm">Đóng</button>
-        </div>
-        <form id="mgr-pin-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <input id="mgr-new-pin" type="password" minlength="4" class="input" style="flex:1;min-width:200px;height:36px;" placeholder="Nhập mã PIN mới (tối thiểu 4 ký tự, để trống nếu muốn tắt PIN)..." />
-          <button type="submit" class="btn btn-sm btn-primary">Lưu mã PIN</button>
-        </form>
-        <div id="mgr-pin-msg" class="hint" style="margin-top:6px;"></div>
       </div>
 
       <div class="segmented" id="mgr-tabs">
@@ -364,11 +347,10 @@
         }
       };
 
-      function enterWorkspace(mgr, members, hasPin = false) {
+      function enterWorkspace(mgr, members) {
         teamMembers = members || [];
         document.getElementById("mgr-title").textContent = mgr.full_name;
-        document.getElementById("mgr-sub").textContent = `${mgr.position} • ${mgr.department} • Phụ trách ${teamMembers.length} nhân sự${hasPin ? " • Đã bật PIN" : " • Chưa cài PIN"}`;
-        document.getElementById("btn-mgr-pin").textContent = hasPin ? "Đổi mã PIN" : "Cài mã PIN";
+        document.getElementById("mgr-sub").textContent = `${mgr.position} • ${mgr.department} • Phụ trách ${teamMembers.length} nhân sự`;
         const sel = document.getElementById("ms-emp");
         sel.innerHTML = teamMembers.length === 0
           ? '<option value="">Chưa có nhân sự nào thuộc nhóm này</option>'
@@ -389,19 +371,18 @@
         errEl.classList.add("hidden");
         const code_or_name = document.getElementById("mgr-ident").value.trim();
         const phone = document.getElementById("mgr-phone").value.trim();
-        const pin = document.getElementById("mgr-pin").value.trim();
         try {
           const res = await fetch("/api/public/manager/login", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code_or_name, phone, pin }),
+            body: JSON.stringify({ code_or_name, phone }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Đăng nhập thất bại");
           token = data.token;
           localStorage.setItem(TOKEN_KEY, token);
-          localStorage.setItem("mgr_portal_info_v1", JSON.stringify({ manager: data.manager, team_members: data.team_members, has_pin: Boolean(data.has_pin) }));
-          enterWorkspace(data.manager, data.team_members, Boolean(data.has_pin));
+          localStorage.setItem("mgr_portal_info_v1", JSON.stringify({ manager: data.manager, team_members: data.team_members }));
+          enterWorkspace(data.manager, data.team_members);
         } catch (err) {
           errEl.innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
           errEl.classList.remove("hidden");
@@ -410,39 +391,6 @@
           loginBtn.disabled = false;
           loginBtn.textContent = "Vào trang duyệt đơn nhóm";
         }
-      });
-
-      document.getElementById("btn-mgr-pin").addEventListener("click", () => {
-        document.getElementById("mgr-pin-panel").classList.toggle("hidden");
-        document.getElementById("mgr-pin-msg").textContent = "";
-      });
-      document.getElementById("btn-pin-close").addEventListener("click", () => {
-        document.getElementById("mgr-pin-panel").classList.add("hidden");
-      });
-      document.getElementById("mgr-pin-form").addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        const pin = document.getElementById("mgr-new-pin").value.trim();
-        const msgEl = document.getElementById("mgr-pin-msg");
-        const res = await fetch("/api/public/manager/set-pin", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Manager-Token": token },
-          body: JSON.stringify({ pin }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          msgEl.style.color = "var(--danger)";
-          msgEl.textContent = data.detail || "Không lưu được mã PIN";
-          return;
-        }
-        msgEl.style.color = "var(--success)";
-        msgEl.textContent = data.has_pin ? "Đã cập nhật mã PIN bảo vệ thành công." : "Đã tắt mã PIN bảo vệ.";
-        document.getElementById("mgr-new-pin").value = "";
-        try {
-          const cached = JSON.parse(localStorage.getItem("mgr_portal_info_v1") || "{}");
-          cached.has_pin = Boolean(data.has_pin);
-          localStorage.setItem("mgr_portal_info_v1", JSON.stringify(cached));
-          if (cached.manager) enterWorkspace(cached.manager, cached.team_members || [], Boolean(data.has_pin));
-        } catch (_) {}
       });
 
       document.getElementById("mgr-submit-form").addEventListener("submit", async (ev) => {

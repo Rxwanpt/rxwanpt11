@@ -400,21 +400,13 @@ async function renderDashboard() {
 
   area.innerHTML = `
     <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-      <button class="btn btn-sm" onclick="openEmailSettingsModal()" title="Cấu hình gửi Email thông báo + link duyệt nhanh cho Quản lý">
+      <button class="btn btn-sm" onclick="openEmailSettingsModal()">
         <span class="btn-icon">${icon("inbox")}</span>
         <span>Cài đặt Email</span>
       </button>
-      <a class="btn btn-sm" href="/api/system/backup-json" title="Tải xuống bản sao lưu JSON toàn bộ dữ liệu HR">
-        <span class="btn-icon">${icon("download")}</span>
-        <span>Sao lưu JSON</span>
-      </a>
-      <button class="btn btn-sm" onclick="openAuditLogsModal()" title="Xem lịch sử thao tác hệ thống">
+      <button class="btn btn-sm" onclick="openSystemToolsModal()">
         <span class="btn-icon">${icon("book")}</span>
-        <span>Nhật ký thao tác</span>
-      </button>
-      <button class="btn btn-danger btn-sm" onclick="resetAllSystemData()" title="Xóa sạch toàn bộ nhân viên, hợp đồng, chấm công, KPI, đơn từ, bảng lương và tuyển dụng">
-        <span class="btn-icon">${icon("trash")}</span>
-        <span>Xóa toàn bộ dữ liệu</span>
+        <span>Hệ thống &amp; Sao lưu</span>
       </button>
     </div>
     <div class="kpi-cards-grid">
@@ -815,61 +807,105 @@ async function openAuditLogsModal() {
       </div>`, 780);
 }
 
+function openSystemToolsModal() {
+  openModal("Hệ thống &amp; Sao lưu dữ liệu", `
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid var(--border);border-radius:10px">
+        <div>
+          <div style="font-weight:600">Sao lưu toàn bộ dữ liệu (JSON)</div>
+          <div style="font-size:12px;color:var(--text-muted)">Tải về máy 1 file dự phòng toàn bộ nhân sự, hợp đồng, chấm công, KPI, lương</div>
+        </div>
+        <a class="btn btn-sm" href="/api/system/backup-json">Tải sao lưu</a>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid var(--border);border-radius:10px">
+        <div>
+          <div style="font-weight:600">Nhật ký thao tác</div>
+          <div style="font-size:12px;color:var(--text-muted)">Xem lịch sử tạo, sửa, xóa, duyệt đơn và gửi email gần đây</div>
+        </div>
+        <button class="btn btn-sm" onclick="openAuditLogsModal()">Xem nhật ký</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px">
+        <div>
+          <div style="font-weight:600;color:#b91c1c">Xóa toàn bộ dữ liệu</div>
+          <div style="font-size:12px;color:#991b1b">Làm mới sạch sẽ toàn bộ hệ thống (không thể hoàn tác)</div>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="closeModal();resetAllSystemData()">Xóa sạch</button>
+      </div>
+    </div>
+  `, 540);
+}
+
 async function openEmailSettingsModal() {
   const cfg = await api("/api/system/email-settings");
   openModal("Cài đặt Email Thông Báo Duyệt Đơn", `
     <form id="email-cfg-form">
-      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
-        Khi nhân viên nộp đơn ở <code>/nop-don/</code>, hệ thống tự động gửi email cho Quản lý trực tiếp kèm nút bấm <strong>vào thẳng trang duyệt không cần đăng nhập</strong>.
-        <br/><em>Lưu ý: Mỗi Quản lý cần có địa chỉ Email trong mục Hồ sơ nhân sự.</em>
+      <p style="font-size:13px;color:var(--text-muted);margin-top:0">
+        Khi nhân viên nộp đơn, hệ thống gửi email cho Quản lý kèm nút bấm <strong>vào thẳng trang duyệt không cần đăng nhập</strong>.
+        <br/><em>(Lưu ý: Hồ sơ của Quản lý cần có sẵn địa chỉ Email.)</em>
       </p>
       <div class="form-grid">
         <div class="form-field full">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" name="enabled" ${cfg.enabled ? "checked" : ""}/> Bật tự động gửi Email thông báo cho Quản lý
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600">
+            <input type="checkbox" name="enabled" ${cfg.enabled ? "checked" : ""}/> Bật tự động gửi Email cho Quản lý
           </label>
         </div>
-        <div class="form-field">
-          <label>Phương thức gửi</label>
-          <select class="select-input" name="provider" id="email-provider-sel">
-            <option value="smtp" ${cfg.provider !== "resend" ? "selected" : ""}>SMTP (Gmail / Mail công ty)</option>
-            <option value="resend" ${cfg.provider === "resend" ? "selected" : ""}>Resend API (HTTP)</option>
-          </select>
-        </div>
-        <div class="form-field">
-          <label>Link gốc trang Web (tùy chọn)</label>
-          <input class="text-input" name="public_base_url" placeholder="VD: https://auto-dong-nam-hr.onrender.com (để trống tự nhận)" value="${esc(cfg.public_base_url || "")}"/>
-        </div>
 
-        <div class="form-field smtp-only"><label>SMTP Host</label><input class="text-input" name="smtp_host" value="${esc(cfg.smtp_host || "smtp.gmail.com")}"/></div>
-        <div class="form-field smtp-only"><label>SMTP Port (465 SSL / 587 TLS)</label><input type="number" class="text-input" name="smtp_port" value="${cfg.smtp_port || 465}"/></div>
-        <div class="form-field smtp-only"><label>Email gửi (Gmail / SMTP User)</label><input class="text-input" name="smtp_user" placeholder="hr@congty.vn" value="${esc(cfg.smtp_user || "")}"/></div>
         <div class="form-field smtp-only">
-          <label>Mật khẩu ứng dụng (App Password) ${cfg.has_smtp_password ? '<span style="color:var(--success)">(Đã lưu)</span>' : ""}</label>
-          <input type="password" class="text-input" name="smtp_password" placeholder="${cfg.has_smtp_password ? "Để trống để giữ nguyên mật khẩu cũ" : "Nhập 16 ký tự App Password Gmail"}"/>
+          <label>Gmail dùng để gửi thông báo</label>
+          <input class="text-input" name="smtp_user" placeholder="VD: nhansu.dongnam@gmail.com" value="${esc(cfg.smtp_user || "")}"/>
+        </div>
+        <div class="form-field smtp-only">
+          <label>Mật khẩu ứng dụng Gmail (16 ký tự) ${cfg.has_smtp_password ? '<span style="color:var(--success)">(Đã lưu)</span>' : ""}</label>
+          <input type="password" class="text-input" name="smtp_password" placeholder="${cfg.has_smtp_password ? "Để trống để giữ nguyên" : "Dán 16 ký tự App Password"}"/>
+        </div>
+        <div class="form-field full smtp-only" style="margin-top:-6px">
+          <div style="font-size:12px;color:var(--text-muted)">
+            Lấy nhanh tại <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (cần bật Xác minh 2 bước của Google).
+          </div>
         </div>
 
         <div class="form-field resend-only hidden full">
           <label>Resend API Key ${cfg.has_resend_key ? '<span style="color:var(--success)">(Đã lưu)</span>' : ""}</label>
           <input type="password" class="text-input" name="resend_api_key" placeholder="${cfg.has_resend_key ? "Để trống để giữ nguyên key cũ" : "re_xxxxxxxxx"}"/>
         </div>
-        <div class="form-field full"><label>Tên / Email hiển thị người gửi (From)</label><input class="text-input" name="smtp_from" placeholder="VD: hr@congty.vn" value="${esc(cfg.smtp_from || "")}"/></div>
+
+        <div class="form-field full">
+          <details style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:#fafafa">
+            <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text-secondary)">Tùy chọn nâng cao (Mail công ty / Resend / Link web)</summary>
+            <div class="form-grid" style="margin-top:10px">
+              <div class="form-field">
+                <label>Phương thức gửi</label>
+                <select class="select-input" name="provider" id="email-provider-sel">
+                  <option value="smtp" ${cfg.provider !== "resend" ? "selected" : ""}>SMTP (Gmail / Mail riêng)</option>
+                  <option value="resend" ${cfg.provider === "resend" ? "selected" : ""}>Resend API (Nếu Render chặn SMTP)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>Link gốc trang Web (tùy chọn)</label>
+                <input class="text-input" name="public_base_url" placeholder="Để trống tự động nhận" value="${esc(cfg.public_base_url || "")}"/>
+              </div>
+              <div class="form-field smtp-only"><label>SMTP Host</label><input class="text-input" name="smtp_host" value="${esc(cfg.smtp_host || "smtp.gmail.com")}"/></div>
+              <div class="form-field smtp-only"><label>SMTP Port</label><input type="number" class="text-input" name="smtp_port" value="${cfg.smtp_port || 465}"/></div>
+              <div class="form-field full"><label>Email hiển thị người gửi (From)</label><input class="text-input" name="smtp_from" placeholder="Mặc định dùng Gmail gửi ở trên" value="${esc(cfg.smtp_from || "")}"/></div>
+            </div>
+          </details>
+        </div>
       </div>
 
       <div style="margin-top:14px;padding:12px;background:#f8fafc;border:1px solid var(--border);border-radius:8px">
-        <div style="font-size:12.5px;font-weight:600;margin-bottom:6px">Kiểm tra gửi mail thử nghiệm</div>
+        <div style="font-size:12.5px;font-weight:600;margin-bottom:6px">Gửi thử để kiểm tra ngay</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <input type="email" id="email-test-to" class="text-input" style="flex:1;min-width:200px" placeholder="Nhập email nhận test (VD: quanly@gmail.com)"/>
-          <button type="button" class="btn btn-sm" id="btn-send-test-email">Gửi Email Test</button>
+          <input type="email" id="email-test-to" class="text-input" style="flex:1;min-width:200px" placeholder="Nhập email nhận test..."/>
+          <button type="button" class="btn btn-sm" id="btn-send-test-email">Gửi thử</button>
         </div>
       </div>
 
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Đóng</button>
-        <button type="submit" class="btn btn-primary">Lưu cấu hình Email</button>
+        <button type="submit" class="btn btn-primary">Lưu cài đặt</button>
       </div>
     </form>
-  `, 660);
+  `, 600);
 
   const provSel = document.getElementById("email-provider-sel");
   function syncProvFields() {
@@ -1038,14 +1074,11 @@ async function openEmployeeForm(empId = null) {
             ${SUGGESTED_POSITIONS.map((p) => `<option value="${esc(p)}">`).join("")}
           </datalist>
         </div>
-        <div class="form-field"><label>Quản lý trực tiếp (Trưởng phòng / Quản lý)</label>
+        <div class="form-field full"><label>Quản lý trực tiếp (Trưởng phòng / Quản lý)</label>
           <input class="text-input" name="manager_name" list="emp-mgr-list" placeholder="Chọn hoặc nhập tên quản lý trực tiếp..." value="${esc(emp.manager_name || "")}"/>
           <datalist id="emp-mgr-list">
             ${mgrOpts.map((m) => `<option value="${esc(m.full_name)}">${esc(m.position)} (${esc(m.department)})</option>`).join("")}
           </datalist>
-        </div>
-        <div class="form-field"><label>Mã PIN Cổng Quản Lý ${emp.has_manager_pin ? '<span style="color:var(--success)">(Đã cài)</span>' : '(Tùy chọn)'}</label>
-          <input type="password" class="text-input" name="manager_pin" placeholder="${emp.has_manager_pin ? "Để trống để giữ nguyên PIN cũ" : "Nhập PIN (>=4 ký tự) nếu là Quản lý"}"/>
         </div>
         <div class="form-field"><label>Số điện thoại</label><input class="text-input" name="phone" value="${esc(emp.phone)}"/></div>
         <div class="form-field"><label>Email</label><input class="text-input" name="email" value="${esc(emp.email)}"/></div>
