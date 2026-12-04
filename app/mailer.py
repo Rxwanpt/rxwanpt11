@@ -1,11 +1,12 @@
 import html
 import json
 import os
+import re
 import smtplib
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 def _read_db_email_settings(conn: Any) -> Dict[str, Any]:
@@ -29,18 +30,35 @@ def get_email_settings(conn: Any, include_secrets: bool = False) -> Dict[str, An
     except (TypeError, ValueError):
         smtp_port = 465
     smtp_user = (db_cfg.get("smtp_user") or os.environ.get("SMTP_USER") or "").strip()
-    smtp_password = str(db_cfg.get("smtp_password") or os.environ.get("SMTP_PASSWORD") or "")
+    smtp_password = str(db_cfg.get("smtp_password") or os.environ.get("SMTP_PASSWORD") or "").strip()
+    if smtp_host.lower().endswith("gmail.com"):
+        smtp_password = re.sub(r"\s+", "", smtp_password)
     smtp_from = (db_cfg.get("smtp_from") or os.environ.get("SMTP_FROM") or smtp_user).strip()
     resend_api_key = (db_cfg.get("resend_api_key") or os.environ.get("RESEND_API_KEY") or "").strip()
+    brevo_api_key = (db_cfg.get("brevo_api_key") or os.environ.get("BREVO_API_KEY") or "").strip()
+    gmail_webhook_url = (db_cfg.get("gmail_webhook_url") or os.environ.get("GMAIL_WEBHOOK_URL") or "").strip()
+    gmail_webhook_secret = str(db_cfg.get("gmail_webhook_secret") or os.environ.get("GMAIL_WEBHOOK_SECRET") or "").strip()
     public_base_url = (db_cfg.get("public_base_url") or os.environ.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
-    provider = (db_cfg.get("provider") or ("resend" if resend_api_key and not smtp_password else "smtp")).strip()
 
-    if "enabled" in db_cfg:
-        enabled = bool(db_cfg["enabled"])
-    elif os.environ.get("EMAIL_ENABLED", "").strip():
-        enabled = os.environ.get("EMAIL_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+    # HTTPS providers take precedence over SMTP so Render Free (which blocks SMTP 25/465/587) works cleanly.
+    db_provider = str(db_cfg.get("provider") or "").strip()
+    if gmail_webhook_url and db_provider in ("", "smtp", "gmail_webhook"):
+        provider = "gmail_webhook"
+    elif brevo_api_key and db_provider in ("", "smtp", "brevo"):
+        provider = "brevo"
+    elif resend_api_key and (db_provider == "resend" or not smtp_password):
+        provider = "resend"
     else:
-        enabled = bool((smtp_user and smtp_password) or resend_api_key)
+        provider = db_provider or "smtp"
+
+    has_https_sender = bool(gmail_webhook_url or brevo_api_key or resend_api_key)
+    has_smtp_sender = bool(smtp_user and smtp_password)
+    if os.environ.get("EMAIL_ENABLED", "").strip():
+        enabled = os.environ.get("EMAIL_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+    elif "enabled" in db_cfg:
+        enabled = bool(db_cfg["enabled"]) or has_https_sender or has_smtp_sender
+    else:
+        enabled = has_https_sender or has_smtp_sender
 
     out: Dict[str, Any] = {
         "enabled": enabled,
@@ -52,10 +70,15 @@ def get_email_settings(conn: Any, include_secrets: bool = False) -> Dict[str, An
         "public_base_url": public_base_url,
         "has_smtp_password": bool(smtp_password),
         "has_resend_key": bool(resend_api_key),
+        "has_brevo_key": bool(brevo_api_key),
+        "has_gmail_webhook": bool(gmail_webhook_url),
     }
     if include_secrets:
         out["smtp_password"] = smtp_password
         out["resend_api_key"] = resend_api_key
+        out["brevo_api_key"] = brevo_api_key
+        out["gmail_webhook_url"] = gmail_webhook_url
+        out["gmail_webhook_secret"] = gmail_webhook_secret
     return out
 
 
@@ -89,6 +112,43 @@ def save_email_settings(conn: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
     return get_email_settings(conn, include_secrets=False)
 
 
+def _post_json_email(
+    provider_label: str,
+    url: str,
+    payload: Dict[str, Any],
+    headers: Optional[Dict[str, str]] = None,
+    timeout: int = 20,
+    check_ok_flag: bool = False,
+) -> Tuple[bool, str]:
+    merged_headers = {"Content-Type": "application/json"}
+    if headers:
+        merged_headers.update(headers)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=merged_headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw_resp = resp.read().decode("utf-8", errors="ignore").strip()
+            if check_ok_flag and raw_resp.startswith("{"):
+                try:
+                    parsed = json.loads(raw_resp)
+                    if parsed.get("ok") is False:
+                        return False, f"Lỗi {provider_label}: {parsed.get('error') or raw_resp[:160]}"
+                except Exception:
+                    pass
+            if 200 <= resp.status < 300:
+                return True, f"Đã gửi qua {provider_label}"
+            return False, f"{provider_label} HTTP {resp.status}"
+    except urllib.error.HTTPError as exc:
+        err_detail = exc.read().decode("utf-8", errors="ignore")
+        return False, f"Lỗi {provider_label} ({exc.code}): {err_detail[:200]}"
+    except Exception as exc:
+        return False, f"Lỗi kết nối {provider_label}: {exc}"
+
+
 def send_email_message(
     settings: Dict[str, Any],
     to_email: str,
@@ -103,35 +163,62 @@ def send_email_message(
         return False, "Tính năng gửi email chưa được bật"
 
     provider = settings.get("provider") or "smtp"
+
+    gmail_webhook_url = str(settings.get("gmail_webhook_url") or "").strip()
+    if provider == "gmail_webhook" and gmail_webhook_url:
+        ok, detail = _post_json_email(
+            "Gmail Webhook",
+            gmail_webhook_url,
+            {
+                "secret": str(settings.get("gmail_webhook_secret") or ""),
+                "to": to_clean,
+                "subject": subject,
+                "html": html_body,
+                "text": text_body,
+            },
+            timeout=20,
+            check_ok_flag=True,
+        )
+        return ok, f"{detail} tới {to_clean}" if ok else detail
+
+    brevo_key = str(settings.get("brevo_api_key") or "").strip()
+    if provider == "brevo" and brevo_key:
+        sender_email = str(settings.get("smtp_from") or settings.get("smtp_user") or "").strip()
+        if "<" in sender_email and ">" in sender_email:
+            sender_email = sender_email.split("<", 1)[1].split(">", 1)[0].strip()
+        if not sender_email or "@" not in sender_email:
+            return False, "Thiếu SMTP_USER / SMTP_FROM làm email người gửi cho Brevo"
+        ok, detail = _post_json_email(
+            "Brevo",
+            "https://api.brevo.com/v3/smtp/email",
+            {
+                "sender": {"name": "Auto Đông Nam HR", "email": sender_email},
+                "to": [{"email": to_clean}],
+                "subject": subject,
+                "htmlContent": html_body,
+                "textContent": text_body,
+            },
+            headers={"api-key": brevo_key},
+            timeout=15,
+        )
+        return ok, f"{detail} tới {to_clean}" if ok else detail
+
     resend_key = str(settings.get("resend_api_key") or "").strip()
     if provider == "resend" and resend_key:
         from_addr = settings.get("smtp_from") or "Auto Dong Nam HR <onboarding@resend.dev>"
-        req_body = json.dumps({
-            "from": from_addr,
-            "to": [to_clean],
-            "subject": subject,
-            "html": html_body,
-            "text": text_body,
-        }).encode("utf-8")
-        req = urllib.request.Request(
+        return _post_json_email(
+            "Resend",
             "https://api.resend.com/emails",
-            data=req_body,
-            headers={
-                "Authorization": f"Bearer {resend_key}",
-                "Content-Type": "application/json",
+            {
+                "from": from_addr,
+                "to": [to_clean],
+                "subject": subject,
+                "html": html_body,
+                "text": text_body,
             },
-            method="POST",
+            headers={"Authorization": f"Bearer {resend_key}"},
+            timeout=15,
         )
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                if 200 <= resp.status < 300:
-                    return True, "Đã gửi qua Resend"
-                return False, f"Resend HTTP {resp.status}"
-        except urllib.error.HTTPError as exc:
-            err_detail = exc.read().decode("utf-8", errors="ignore")
-            return False, f"Lỗi Resend ({exc.code}): {err_detail[:200]}"
-        except Exception as exc:
-            return False, f"Lỗi kết nối Resend: {exc}"
 
     host = str(settings.get("smtp_host") or "").strip()
     port = int(settings.get("smtp_port") or 465)
@@ -140,7 +227,7 @@ def send_email_message(
     sender = str(settings.get("smtp_from") or user).strip()
 
     if not host or not user or not password:
-        return False, "Thiếu thông tin SMTP (Host / Email gửi / Mật khẩu ứng dụng)"
+        return False, "Thiếu thông tin gửi mail (GMAIL_WEBHOOK_URL hoặc SMTP_USER + SMTP_PASSWORD)"
 
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -163,7 +250,10 @@ def send_email_message(
                 server.send_message(msg)
         return True, f"Đã gửi tới {to_clean}"
     except Exception as exc:
-        return False, f"Lỗi SMTP: {exc}"
+        err_msg = str(exc)
+        if "timed out" in err_msg.lower() or "timeout" in err_msg.lower() or "network is unreachable" in err_msg.lower():
+            return False, f"Lỗi SMTP (Render Free chặn cổng 465/587 — hãy dùng GMAIL_WEBHOOK_URL qua HTTPS): {err_msg}"
+        return False, f"Lỗi SMTP: {err_msg}"
 
 
 def build_manager_approval_email(

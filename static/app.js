@@ -803,9 +803,42 @@ async function openAuditLogsModal() {
       </div>`, 780);
 }
 
-function openSystemToolsModal() {
+async function openSystemToolsModal() {
+  let emailHtml = `<div style="font-size:12px;color:var(--text-muted)">Đang kiểm tra cấu hình email...</div>`;
+  try {
+    const cfg = await api("/api/system/email-settings");
+    const provNames = {
+      gmail_webhook: "Gmail Webhook (HTTPS)",
+      brevo: "Brevo API (HTTPS)",
+      resend: "Resend API (HTTPS)",
+      smtp: `SMTP (${cfg.smtp_host || "smtp.gmail.com"}:${cfg.smtp_port || 465})`,
+    };
+    const provLabel = provNames[cfg.provider] || cfg.provider || "smtp";
+    const statusText = cfg.enabled
+      ? `<span style="color:#15803d;font-weight:600">Đã bật</span> • Kênh: <strong>${esc(provLabel)}</strong>`
+      : `<span style="color:#b91c1c;font-weight:600">Chưa cấu hình biến môi trường trên Render</span>`;
+    const lastLog = cfg.last_email_log;
+    const logLine = lastLog
+      ? `<div style="margin-top:4px;font-size:11.5px;color:${lastLog.action === "email_failed" ? "#b91c1c" : "#15803d"}">Gần nhất (${esc(lastLog.created_at)}): ${esc(lastLog.detail)}</div>`
+      : "";
+    emailHtml = `
+      <div style="font-size:12px;color:var(--text-secondary)">${statusText}${logLine}</div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input type="email" id="sys-test-email-to" class="text-input" style="flex:1" placeholder="Nhập email nhận test..." />
+        <button class="btn btn-sm" id="btn-sys-test-email" onclick="sendQuickSystemTestEmail()">Gửi thử</button>
+      </div>
+      <div id="sys-test-email-msg" style="font-size:12px;margin-top:6px"></div>
+    `;
+  } catch (e) {
+    emailHtml = `<div style="font-size:12px;color:#b91c1c">Không đọc được trạng thái email</div>`;
+  }
+
   openModal("Hệ thống &amp; Sao lưu dữ liệu", `
     <div style="display:flex;flex-direction:column;gap:12px">
+      <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc">
+        <div style="font-weight:600;margin-bottom:4px">Kiểm tra gửi Email tự động</div>
+        ${emailHtml}
+      </div>
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px">
         <div>
           <div style="font-weight:600;color:#3730a3">Nạp danh sách gốc Auto Đông Nam (DN001–DN067)</div>
@@ -836,6 +869,31 @@ function openSystemToolsModal() {
       </div>
     </div>
   `, 580);
+}
+
+async function sendQuickSystemTestEmail() {
+  const inp = document.getElementById("sys-test-email-to");
+  const msg = document.getElementById("sys-test-email-msg");
+  const btn = document.getElementById("btn-sys-test-email");
+  const to = (inp?.value || "").trim();
+  if (!to) {
+    if (msg) msg.innerHTML = `<span style="color:#b91c1c">Vui lòng nhập email nhận test.</span>`;
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = "Đang gửi..."; }
+  if (msg) msg.textContent = "";
+  try {
+    const res = await api("/api/system/email-settings/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to_email: to }),
+    });
+    if (msg) msg.innerHTML = `<span style="color:#15803d;font-weight:600">${esc(res.detail || "Đã gửi thử thành công!")}</span>`;
+  } catch (err) {
+    if (msg) msg.innerHTML = `<span style="color:#b91c1c">${esc(err.message || "Gửi mail thất bại")}</span>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Gửi thử"; }
+  }
 }
 
 async function importDongNamMaster() {

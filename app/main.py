@@ -2937,7 +2937,12 @@ def list_audit_logs(limit: int = Query(default=100, ge=1, le=500)):
 def get_system_email_settings():
     conn = get_conn()
     try:
-        return get_email_settings(conn, include_secrets=False)
+        cfg = get_email_settings(conn, include_secrets=False)
+        last_log = conn.execute(
+            "SELECT created_at, action, detail FROM audit_logs WHERE entity_type='hr_request' AND action IN ('email_sent', 'email_failed') ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        cfg["last_email_log"] = dict(last_log) if last_log else None
+        return cfg
     finally:
         conn.close()
 
