@@ -36,6 +36,7 @@ from app.db import (
     init_schema,
     log_audit,
 )
+from app.dong_nam_master import import_dong_nam_master
 from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text
 from app.mailer import (
     build_manager_approval_email,
@@ -1516,7 +1517,8 @@ def list_contracts(status: str = "", department: str = ""):
     try:
         rows = conn.execute(
             """
-            SELECT c.*, e.full_name, e.code as emp_code, e.department, e.position
+            SELECT c.*, e.full_name, e.code as emp_code, e.department, e.position,
+                   e.dob, e.address, e.cccd, e.cccd_date, e.cccd_place, e.gender
             FROM contracts c JOIN employees e ON c.employee_id = e.id
             ORDER BY c.id DESC
             """
@@ -2938,6 +2940,16 @@ def test_system_email_settings(payload: EmailTestIn, request: Request):
         if not ok:
             raise HTTPException(status_code=400, detail=detail)
         return {"ok": True, "detail": detail}
+    finally:
+        conn.close()
+
+
+@app.post("/api/system/import-dong-nam-master")
+def run_import_dong_nam_master(update_existing: bool = True):
+    conn = get_conn()
+    try:
+        res = import_dong_nam_master(conn, update_existing=update_existing)
+        return {"ok": True, **res}
     finally:
         conn.close()
 

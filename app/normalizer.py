@@ -71,7 +71,11 @@ _DEPT_EXACT_MAP = {
 _CCCD_PLACE_MAP = {
     "bo cong an": "Bộ Công an",
     "cuc canh sat": "Cục Cảnh sát QLHC về TTXH",
+    "cuc truong cuc canh sat": "Cục Cảnh sát QLHC về TTXH",
     "cuc cs": "Cục Cảnh sát QLHC về TTXH",
+    "cuc csql": "Cục Cảnh sát QLHC về TTXH",
+    "cuc cs dkql": "Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư",
+    "cuc cs qlhc": "Cục Cảnh sát QLHC về TTXH",
     "c06": "Cục Cảnh sát QLHC về TTXH (C06)",
     "ctccsqlhcvttxh": "Cục Cảnh sát QLHC về TTXH",
     "cuc cs qlhc ve ttxh": "Cục Cảnh sát QLHC về TTXH",
@@ -83,6 +87,8 @@ _CCCD_PLACE_MAP = {
     "cuc quan ly hanh chinh ve trat tu xa hoi": "Cục Cảnh sát QLHC về TTXH",
     "cuc canh sat quan ly trat tu va xa hoi c06": "Cục Cảnh sát QLHC về TTXH (C06)",
     "cuc quan ly hanh chinh ha noi": "Công an TP Hà Nội",
+    "ca ha noi": "Công an TP Hà Nội",
+    "ha noi": "Công an TP Hà Nội",
 }
 
 
@@ -230,7 +236,7 @@ def normalize_contact_other(raw: Any) -> str:
 
 
 def normalize_date_value(raw: Any) -> str:
-    s = clean_spaces(raw)
+    s = clean_spaces(raw).lstrip("'").strip()
     if not s:
         return ""
     # Excel serial date (e.g., "33240.0" or "46125")

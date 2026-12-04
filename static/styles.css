@@ -1167,6 +1167,37 @@ tbody tr:last-child td { border-bottom: none; }
   .content-area { padding: 0; max-width: 100%; }
   body.printing-modal .app-shell { display: none !important; }
   body.printing-modal .modal-backdrop { position: static; background: #fff; padding: 0; }
-  body.printing-modal .modal-box { box-shadow: none; border: none; max-height: none; }
+  body.printing-modal .modal-box { box-shadow: none; border: none; max-height: none; max-width: 100% !important; width: 100% !important; }
+  body.printing-modal .modal-body { overflow: visible !important; max-height: none !important; padding: 0 !important; }
   body.printing-modal .modal-header, body.printing-modal .form-actions { display: none !important; }
+}
+
+.doc-print-sheet {
+  font-family: "Times New Roman", Times, serif;
+  color: #111827;
+  font-size: 13.5px;
+  line-height: 1.5;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 26px 30px;
+}
+.doc-print-sheet h2, .doc-print-sheet h3 { font-family: inherit; margin: 4px 0; }
+.doc-print-header {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  text-align: center;
+  margin-bottom: 14px;
+}
+.doc-print-sign {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  text-align: center;
+  margin-top: 26px;
+  page-break-inside: avoid;
+}
+@media print {
+  .doc-print-sheet { border: none; padding: 8mm 10mm; border-radius: 0; }
 }
