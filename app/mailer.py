@@ -229,3 +229,64 @@ def build_manager_approval_email(
     </div>
     """
     return subject, html_body, text_body
+
+
+def build_employee_status_email(
+    req_data: Dict[str, Any],
+    emp_data: Dict[str, Any],
+    new_status: str,
+    reviewer_label: str,
+    note: str = "",
+    portal_url: str = "",
+) -> Tuple[str, str, str]:
+    emp_name = str(emp_data.get("full_name") or "")
+    req_code = str(req_data.get("request_code") or "")
+    req_type = str(req_data.get("request_type") or "")
+    start_date = str(req_data.get("start_date") or "")
+    end_date = str(req_data.get("end_date") or "")
+    duration_text = str(req_data.get("duration_text") or "")
+    date_span = start_date if (not end_date or end_date == start_date) else f"{start_date} → {end_date}"
+
+    if new_status == "Đã duyệt":
+        status_label = "ĐÃ ĐƯỢC DUYỆT"
+        badge_bg, badge_fg = "#dcfce7", "#15803d"
+    elif new_status == "Chờ duyệt":
+        status_label = "QUẢN LÝ ĐÃ DUYỆT (CHỜ HCNS TỔNG HỢP)"
+        badge_bg, badge_fg = "#eef2ff", "#4f46e5"
+    else:
+        status_label = "KHÔNG ĐƯỢC DUYỆT" if "từ chối" in new_status.lower() else new_status.upper()
+        badge_bg, badge_fg = "#fee2e2", "#b91c1c"
+
+    subject = f"[Auto Đông Nam] Kết quả đơn {req_code}: {status_label}"
+    text_body = (
+        f"Xin chào {emp_name},\n\n"
+        f"Đơn {req_code} ({req_type}, {date_span} - {duration_text}) của bạn vừa được cập nhật trạng thái:\n"
+        f"- Trạng thái: {status_label}\n"
+        f"- Người xử lý: {reviewer_label}\n"
+        + (f"- Ghi chú: {note}\n" if note else "")
+        + (f"\nTra cứu chi tiết tại: {portal_url}\n" if portal_url else "")
+    )
+
+    e = html.escape
+    html_body = f"""
+    <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f7fb;padding:24px 16px;color:#0f172a;">
+      <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:24px;">
+        <div style="display:inline-block;padding:4px 12px;border-radius:999px;background:{badge_bg};color:{badge_fg};font-size:12px;font-weight:700;margin-bottom:10px;">
+          {e(status_label)}
+        </div>
+        <h2 style="margin:0 0 8px;font-size:18px;color:#0f172a;">Xin chào {e(emp_name)},</h2>
+        <p style="margin:0 0 14px;font-size:14.5px;color:#475569;">
+          Đơn từ của bạn vừa có cập nhật mới từ <strong>{e(reviewer_label)}</strong>:
+        </p>
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;font-size:14px;line-height:1.65;">
+          <div><strong>Mã đơn:</strong> {e(req_code)}</div>
+          <div><strong>Loại đơn:</strong> {e(req_type)}</div>
+          <div><strong>Thời gian:</strong> {e(date_span)} ({e(duration_text)})</div>
+          <div><strong>Trạng thái:</strong> <strong>{e(new_status)}</strong></div>
+          {f"<div><strong>Ghi chú:</strong> {e(note)}</div>" if note else ""}
+        </div>
+        {f'<p style="margin:16px 0 0;font-size:13px;"><a href="{e(portal_url)}" style="color:#4f46e5;font-weight:600;text-decoration:none;">Mở cổng tra cứu đơn →</a></p>' if portal_url else ""}
+      </div>
+    </div>
+    """
+    return subject, html_body, text_body

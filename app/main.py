@@ -39,6 +39,7 @@ from app.db import (
 from app.dong_nam_master import import_dong_nam_master
 from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text
 from app.mailer import (
+    build_employee_status_email,
     build_manager_approval_email,
     get_email_settings,
     save_email_settings,
@@ -807,7 +808,7 @@ def manager_list_team_requests(request: Request, status: str = ""):
 
 
 @app.post("/api/public/manager/requests/{req_id}/decision")
-def manager_decide_request(req_id: int, payload: ManagerDecisionIn, request: Request):
+def manager_decide_request(req_id: int, payload: ManagerDecisionIn, request: Request, background_tasks: BackgroundTasks):
     token = request.headers.get("X-Manager-Token", "")
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Hành động không hợp lệ")
@@ -819,7 +820,7 @@ def manager_decide_request(req_id: int, payload: ManagerDecisionIn, request: Req
 
         row = conn.execute(
             """
-            SELECT r.*, e.department, e.manager_name
+            SELECT r.*, e.department, e.manager_name, e.full_name as emp_full_name, e.email as emp_email
             FROM hr_requests r JOIN employees e ON r.employee_id = e.id
             WHERE r.id = ?
             """,
@@ -836,15 +837,31 @@ def manager_decide_request(req_id: int, payload: ManagerDecisionIn, request: Req
 
         new_status = "Chờ duyệt" if payload.action == "approve" else "Quản lý từ chối"
         today_str = date.today().isoformat()
+        note_clean = (payload.note or "").strip()
         conn.execute(
             """
             UPDATE hr_requests SET
                 status=?, manager_approver=?, manager_reviewed_at=?, manager_note=?
             WHERE id=?
             """,
-            (new_status, mgr["full_name"], today_str, (payload.note or "").strip(), req_id),
+            (new_status, mgr["full_name"], today_str, note_clean, req_id),
         )
         log_audit(conn, mgr["full_name"], f"manager_{payload.action}", "hr_request", req_id, new_status)
+
+        email_cfg = get_email_settings(conn, include_secrets=True)
+        emp_email = str(row_d.get("emp_email") or "").strip()
+        if email_cfg.get("enabled") and emp_email and "@" in emp_email:
+            base_url = _resolve_public_base_url(request, email_cfg.get("public_base_url", ""))
+            subj, html_body, text_body = build_employee_status_email(
+                row_d,
+                {"full_name": row_d.get("emp_full_name", "")},
+                new_status,
+                f"Quản lý ({mgr['full_name']})",
+                note_clean,
+                f"{base_url}/nop-don/",
+            )
+            background_tasks.add_task(_send_email_and_audit, email_cfg, emp_email, subj, html_body, text_body, req_id)
+
         conn.commit()
         return {"ok": True, "status": new_status, "manager_approver": mgr["full_name"], "manager_reviewed_at": today_str}
     finally:
@@ -2336,7 +2353,7 @@ def create_request(payload: HrRequestIn):
 
 
 @app.post("/api/requests/{req_id}/review")
-def review_request(req_id: int, payload: HrRequestReviewIn):
+def review_request(req_id: int, payload: HrRequestReviewIn, request: Request, background_tasks: BackgroundTasks):
     conn = get_conn()
     try:
         req = conn.execute("SELECT * FROM hr_requests WHERE id=?", (req_id,)).fetchone()
@@ -2360,6 +2377,22 @@ def review_request(req_id: int, payload: HrRequestReviewIn):
             (payload.status, date.today().isoformat(), payload.review_note, applied_json, req_id),
         )
         log_audit(conn, "admin", "review", "hr_request", req_id, f"{req['request_code']} -> {payload.status}")
+
+        emp_row = conn.execute("SELECT full_name, email FROM employees WHERE id=?", (req["employee_id"],)).fetchone()
+        email_cfg = get_email_settings(conn, include_secrets=True)
+        emp_email = str((emp_row["email"] if emp_row else "") or "").strip()
+        if email_cfg.get("enabled") and emp_email and "@" in emp_email:
+            base_url = _resolve_public_base_url(request, email_cfg.get("public_base_url", ""))
+            subj, html_body, text_body = build_employee_status_email(
+                dict(req),
+                dict(emp_row),
+                payload.status,
+                "Phòng HCNS",
+                (payload.review_note or "").strip(),
+                f"{base_url}/nop-don/",
+            )
+            background_tasks.add_task(_send_email_and_audit, email_cfg, emp_email, subj, html_body, text_body, req_id)
+
         conn.commit()
         return {"ok": True}
     finally:
