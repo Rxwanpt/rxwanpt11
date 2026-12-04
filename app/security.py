@@ -1,0 +1,176 @@
+import hashlib
+import hmac
+import os
+import secrets
+import threading
+import time
+from collections import deque
+from typing import Any, Deque, Dict, Optional
+
+from fastapi import HTTPException, Request
+
+MANAGER_POS_KEYWORDS = (
+    "quản lý",
+    "trưởng phòng",
+    "trưởng bộ phận",
+    "giám đốc",
+    "phó phòng",
+    "leader",
+    "team lead",
+    "giám sát",
+    "chủ quản",
+    "trưởng nhóm",
+)
+
+_RL_LOCK = threading.Lock()
+_RL_BUCKETS: Dict[str, Deque[float]] = {}
+
+
+def get_client_ip(request: Request) -> str:
+    fwd = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    if fwd:
+        return fwd
+    return request.client.host if request.client else "unknown"
+
+
+def check_rate_limit(bucket_key: str, max_requests: int = 20, window_seconds: int = 300) -> None:
+    """Thread-safe sliding window rate limiter for public endpoints."""
+    now = time.monotonic()
+    cutoff = now - window_seconds
+    with _RL_LOCK:
+        dq = _RL_BUCKETS.get(bucket_key)
+        if dq is None:
+            dq = deque()
+            _RL_BUCKETS[bucket_key] = dq
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= max_requests:
+            raise HTTPException(
+                status_code=429,
+                detail="Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.",
+            )
+        dq.append(now)
+
+
+def hash_pin_pbkdf2(pin: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return f"pbkdf2_sha256${salt}${dk.hex()}"
+
+
+def verify_pin_pbkdf2(pin: str, stored: str) -> bool:
+    parts = (stored or "").split("$")
+    if len(parts) != 3 or parts[0] != "pbkdf2_sha256":
+        return False
+    _, salt, expected_hex = parts
+    dk = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return hmac.compare_digest(dk.hex(), expected_hex)
+
+
+def get_or_create_token_secret(conn: Any) -> str:
+    row = conn.execute("SELECT value FROM sync_meta WHERE key='public_token_secret'").fetchone()
+    if row and row["value"]:
+        return str(row["value"])
+    sec = secrets.token_hex(32)
+    conn.execute(
+        "INSERT INTO sync_meta (key, value) VALUES ('public_token_secret', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (sec,),
+    )
+    conn.commit()
+    return sec
+
+
+def sign_manager_token(conn: Any, emp_id: int) -> str:
+    sec = get_or_create_token_secret(conn)
+    exp = int(time.time()) + 7 * 86400
+    msg = f"{emp_id}:{exp}"
+    sig = hmac.new(sec.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{msg}:{sig}"
+
+
+def is_manager_employee(conn: Any, emp_row: Any) -> bool:
+    pos_low = str(emp_row["position"] or "").lower()
+    dept_low = str(emp_row["department"] or "").lower()
+    if any(k in pos_low for k in MANAGER_POS_KEYWORDS) or "ban giám đốc" in dept_low:
+        return True
+    code_low = str(emp_row["code"] or "").strip().lower()
+    name_low = str(emp_row["full_name"] or "").strip().lower()
+    sub = conn.execute(
+        "SELECT id FROM employees WHERE LOWER(TRIM(manager_name)) IN (?, ?) LIMIT 1",
+        (code_low, name_low),
+    ).fetchone()
+    return bool(sub)
+
+
+def verify_manager_token(conn: Any, token: str) -> Optional[Dict[str, Any]]:
+    parts = str(token or "").strip().split(":")
+    if len(parts) != 3:
+        return None
+    emp_id_str, exp_str, sig = parts
+    try:
+        emp_id = int(emp_id_str)
+        exp = int(exp_str)
+    except ValueError:
+        return None
+    if exp < int(time.time()):
+        return None
+    sec = get_or_create_token_secret(conn)
+    expected = hmac.new(sec.encode("utf-8"), f"{emp_id}:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    emp = conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone()
+    if not emp or not is_manager_employee(conn, emp):
+        return None
+    return dict(emp)
+
+
+def is_subordinate_for_manager(
+    mgr: Dict[str, Any],
+    emp: Dict[str, Any],
+    req: Optional[Dict[str, Any]] = None,
+) -> bool:
+    mgr_code = str(mgr.get("code") or "").strip().lower()
+    mgr_name = str(mgr.get("full_name") or "").strip().lower()
+    mgr_dept = str(mgr.get("department") or "").strip().lower()
+    mgr_pos = str(mgr.get("position") or "").strip().lower()
+
+    emp_mgr = str(emp.get("manager_name") or "").strip().lower()
+    emp_dept = str(emp.get("department") or "").strip().lower()
+    req_mgr = str((req or {}).get("manager_approver") or "").strip().lower()
+
+    if req_mgr and req_mgr in (mgr_code, mgr_name):
+        return True
+    if emp_mgr and emp_mgr in (mgr_code, mgr_name):
+        return True
+    if emp["id"] == mgr["id"]:
+        return False
+    if not emp_mgr and (not req_mgr) and emp_dept and emp_dept == mgr_dept:
+        return True
+    if not emp_mgr and ("ban giám đốc" in mgr_dept or "giám đốc" in mgr_pos):
+        return True
+    return False
+
+
+def resolve_manager_label(conn: Any, emp_row: Any, hint: str = "") -> str:
+    h = (hint or "").strip()
+    if h:
+        return h
+    configured = str(emp_row["manager_name"] or "").strip() if "manager_name" in emp_row.keys() else ""
+    if configured:
+        return configured
+    dept_rows = conn.execute(
+        "SELECT id, full_name, position FROM employees WHERE department=? AND id != ?",
+        (emp_row["department"], emp_row["id"]),
+    ).fetchall()
+    for r in dept_rows:
+        pos_low = str(r["position"] or "").lower()
+        if any(k in pos_low for k in MANAGER_POS_KEYWORDS):
+            return str(r["full_name"])
+    return ""
+
+
+def get_allowed_cors_origins() -> list[str]:
+    raw = os.environ.get("CORS_ORIGINS", "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    return ["http://127.0.0.1:8090", "http://localhost:8090"]

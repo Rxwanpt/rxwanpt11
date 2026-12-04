@@ -1,0 +1,561 @@
+import json
+import re
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from app.db import exec_batch
+
+TD_SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
+
+
+def rows_to_dicts(rows: Any) -> List[Dict[str, Any]]:
+    return [dict(r) for r in rows]
+
+
+def _split_days_by_month(start_str: str, end_str: str, total_days: float) -> List[Tuple[str, float]]:
+    """Split day-based request duration across month boundaries when start/end span months."""
+    fallback_month = (start_str or date.today().isoformat())[:7]
+    if total_days <= 0:
+        return [(fallback_month, 0.0)]
+    try:
+        d1 = datetime.strptime(start_str[:10], "%Y-%m-%d").date()
+        d2 = datetime.strptime((end_str or start_str)[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return [(fallback_month, float(total_days))]
+
+    if d2 < d1 or d1.strftime("%Y-%m") == d2.strftime("%Y-%m"):
+        return [(d1.strftime("%Y-%m"), float(total_days))]
+
+    counts: Dict[str, int] = {}
+    cur = d1
+    span_days = 0
+    while cur <= d2 and span_days < 366:
+        mk = cur.strftime("%Y-%m")
+        counts[mk] = counts.get(mk, 0) + 1
+        cur += timedelta(days=1)
+        span_days += 1
+
+    if not counts or span_days == 0:
+        return [(fallback_month, float(total_days))]
+
+    out: List[Tuple[str, float]] = []
+    remaining = float(total_days)
+    items = list(counts.items())
+    for idx, (mk, cnt) in enumerate(items):
+        if idx == len(items) - 1:
+            part = round(remaining, 2)
+        else:
+            part = round(float(total_days) * (cnt / span_days), 2)
+            remaining -= part
+        if part > 0:
+            out.append((mk, part))
+    return out or [(fallback_month, float(total_days))]
+
+
+def apply_approved_request_to_attendance(conn: Any, req_row: Any) -> str:
+    """Apply an approved HR request to attendance/employee status and return rollback metadata JSON."""
+    req = dict(req_row)
+    emp_id = req["employee_id"]
+    rtype = req["request_type"]
+    val = float(req.get("days_or_hours") or 0)
+    sub_low = str(req.get("sub_type") or "").lower()
+    start_str = str(req.get("start_date") or date.today().isoformat())
+    end_str = str(req.get("end_date") or start_str)
+
+    applied: Dict[str, Any] = {"months": [], "employee_status_prev": None}
+
+    if rtype in ("Đơn xin nghỉ thai sản", "Đơn xin nghỉ việc"):
+        emp = conn.execute("SELECT status FROM employees WHERE id=?", (emp_id,)).fetchone()
+        if emp:
+            applied["employee_status_prev"] = emp["status"]
+        new_emp_status = "Tạm nghỉ" if rtype == "Đơn xin nghỉ thai sản" else "Đã nghỉ việc"
+        conn.execute("UPDATE employees SET status=? WHERE id=?", (new_emp_status, emp_id))
+        return json.dumps(applied, ensure_ascii=False)
+
+    is_day_split = rtype in ("Đơn xin nghỉ phép", "Đơn xin nghỉ ốm", "Đơn giải trình chấm công")
+    month_parts = _split_days_by_month(start_str, end_str, val) if is_day_split else [(start_str[:7], val)]
+
+    for month, part_val in month_parts:
+        att = conn.execute("SELECT * FROM attendance WHERE employee_id=? AND month=?", (emp_id, month)).fetchone()
+        if not att:
+            conn.execute(
+                "INSERT INTO attendance (employee_id, month, standard_days, actual_days) VALUES (?, ?, 26, 26)",
+                (emp_id, month),
+            )
+            att = conn.execute("SELECT * FROM attendance WHERE employee_id=? AND month=?", (emp_id, month)).fetchone()
+
+        att_id = att["id"]
+        delta: Dict[str, Any] = {"month": month, "attendance_id": att_id}
+
+        if rtype == "Đơn xin nghỉ phép":
+            if "không lương" in sub_low:
+                prev_act = float(att["actual_days"] or 0)
+                new_act = max(0.0, prev_act - part_val)
+                act_delta = new_act - prev_act
+                conn.execute(
+                    "UPDATE attendance SET unpaid_leave_days = unpaid_leave_days + ?, actual_days = ? WHERE id=?",
+                    (part_val, new_act, att_id),
+                )
+                delta["unpaid_leave_days"] = part_val
+                delta["actual_days"] = act_delta
+            else:
+                conn.execute("UPDATE attendance SET paid_leave_days = paid_leave_days + ? WHERE id=?", (part_val, att_id))
+                delta["paid_leave_days"] = part_val
+        elif rtype == "Đơn xin nghỉ ốm":
+            conn.execute("UPDATE attendance SET paid_leave_days = paid_leave_days + ? WHERE id=?", (part_val, att_id))
+            delta["paid_leave_days"] = part_val
+        elif rtype == "Đơn xin đi muộn/về sớm":
+            # Approved late/early request is excused — record in notes instead of penalizing late_count
+            note_tag = f"[Duyệt {req.get('sub_type') or 'đi muộn/về sớm'} {start_str}]"
+            cur_notes = str(att["notes"] or "").strip()
+            if note_tag not in cur_notes:
+                merged_notes = f"{cur_notes}; {note_tag}".strip("; ")
+                conn.execute("UPDATE attendance SET notes=? WHERE id=?", (merged_notes, att_id))
+        elif rtype == "Đơn xin làm thêm giờ":
+            conn.execute("UPDATE attendance SET ot_hours = ot_hours + ? WHERE id=?", (part_val, att_id))
+            delta["ot_hours"] = part_val
+        elif rtype == "Đơn giải trình chấm công":
+            add_v = part_val or 1.0
+            prev_act = float(att["actual_days"] or 0)
+            std_d = float(att["standard_days"] or 26)
+            new_act = min(std_d, prev_act + add_v)
+            act_delta = new_act - prev_act
+            if act_delta != 0:
+                conn.execute("UPDATE attendance SET actual_days = ? WHERE id=?", (new_act, att_id))
+                delta["actual_days"] = act_delta
+
+        applied["months"].append(delta)
+
+    return json.dumps(applied, ensure_ascii=False)
+
+
+def rollback_request_from_attendance(conn: Any, req_row: Any) -> None:
+    """Reverse attendance or employee-status changes previously applied by an approved HR request."""
+    req = dict(req_row)
+    raw = str(req.get("applied_attendance_json") or "").strip()
+    if not raw:
+        return
+    try:
+        applied = json.loads(raw)
+    except Exception:
+        return
+
+    emp_id = req["employee_id"]
+    prev_status = applied.get("employee_status_prev")
+    if prev_status:
+        conn.execute("UPDATE employees SET status=? WHERE id=?", (prev_status, emp_id))
+
+    for d in applied.get("months") or []:
+        month = d.get("month")
+        if not month:
+            continue
+        att = conn.execute("SELECT * FROM attendance WHERE employee_id=? AND month=?", (emp_id, month)).fetchone()
+        if not att:
+            continue
+        att_id = att["id"]
+        if d.get("unpaid_leave_days"):
+            conn.execute(
+                "UPDATE attendance SET unpaid_leave_days = MAX(0, unpaid_leave_days - ?) WHERE id=?",
+                (float(d["unpaid_leave_days"]), att_id),
+            )
+        if d.get("paid_leave_days"):
+            conn.execute(
+                "UPDATE attendance SET paid_leave_days = MAX(0, paid_leave_days - ?) WHERE id=?",
+                (float(d["paid_leave_days"]), att_id),
+            )
+        if d.get("ot_hours"):
+            conn.execute(
+                "UPDATE attendance SET ot_hours = MAX(0, ot_hours - ?) WHERE id=?",
+                (float(d["ot_hours"]), att_id),
+            )
+        if d.get("actual_days"):
+            conn.execute(
+                "UPDATE attendance SET actual_days = MAX(0, actual_days - ?) WHERE id=?",
+                (float(d["actual_days"]), att_id),
+            )
+
+
+def read_recruitment_firebase_config(recruitment_dir: Path) -> Dict[str, str]:
+    endpoint = ""
+    workspace = "cong-ty-cua-ban"
+    cfg_path = recruitment_dir / "config.js"
+    if cfg_path.exists():
+        txt = cfg_path.read_text(encoding="utf-8", errors="ignore")
+        m_ep = re.search(r'cloudEndpoint\s*:\s*["\']([^"\']*)["\']', txt)
+        m_ws = re.search(r'workspaceId\s*:\s*["\']([^"\']+)["\']', txt)
+        if m_ep:
+            endpoint = m_ep.group(1).strip().rstrip("/")
+        if m_ws:
+            workspace = m_ws.group(1).strip()
+    return {"endpoint": endpoint, "workspace": workspace}
+
+
+def infer_department_from_position(pos: str, addr: str = "") -> str:
+    txt = f"{pos} {addr}".lower()
+    if "hotline" in txt or "tổng đài" in txt or "cskh" in txt:
+        return "BP Hotline"
+    if "mê linh" in txt:
+        return "CN Mê Linh"
+    if "thanh trì" in txt:
+        return "CN Thanh Trì"
+    if "chương mỹ" in txt:
+        return "CN Chương Mỹ"
+    if "nam định" in txt:
+        return "CN Nam Định"
+    if "hcns" in txt or "nhân sự" in txt or "hành chính" in txt:
+        return "Phòng HCNS"
+    return "CN Mê Linh"
+
+
+def map_external_stage(stage: str) -> str:
+    s = (stage or "").strip()
+    low = s.lower()
+    if "trúng tuyển" in low or low == "đạt":
+        return "Trúng tuyển"
+    if "cân nhắc" in low:
+        return "Cân nhắc thêm"
+    if "từ chối" in low or "không đạt" in low or "không đến" in low:
+        return s or "Không đạt"
+    if "đã nhận việc" in low:
+        return "Đã nhận việc"
+    return "Đang đánh giá"
+
+
+def upsert_external_candidates(conn: Any, items: List[Dict[str, Any]], source_system: str = "he-thong-tuyen-dung") -> Dict[str, int]:
+    created = 0
+    updated = 0
+    cand_rows = conn.execute("SELECT id, external_id, phone, full_name, converted_employee_id FROM candidates").fetchall()
+    by_ext_id: Dict[str, Any] = {}
+    by_phone_name: Dict[tuple, Any] = {}
+    for cr in cand_rows:
+        if cr["external_id"]:
+            by_ext_id[str(cr["external_id"])] = cr
+        if cr["phone"] and cr["full_name"]:
+            by_phone_name[(str(cr["phone"]), str(cr["full_name"]).lower())] = cr
+
+    stmts: List[tuple] = []
+    for item in items:
+        ext_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or item.get("full_name") or "").strip()
+        if not name:
+            continue
+        dob = str(item.get("dob") or "").strip()
+        address = str(item.get("address") or "").strip()
+        phone = str(item.get("phone") or "").strip()
+        position = str(item.get("position") or "Nhân viên Kinh doanh").strip()
+        interviewer = str(item.get("interviewer") or "").strip()
+        channel = str(item.get("channel") or item.get("source") or "Web Tuyển dụng").strip()
+        stage = map_external_stage(str(item.get("stage") or item.get("status") or ""))
+        note_parts = [str(item.get("note") or "").strip(), str(item.get("reason") or "").strip()]
+        notes = " | ".join([p for p in note_parts if p])
+        total_score = str(item.get("totalScore") or "").strip()
+        rating_val = 0
+        try:
+            num_score = float(str(total_score).split("/")[0])
+            rating_val = min(5, max(0, round(num_score / 20))) if num_score > 5 else min(5, max(0, round(num_score)))
+        except (ValueError, IndexError):
+            rating_val = 0
+        updated_at = str(item.get("updatedAt") or datetime.now().strftime("%Y-%m-%d %H:%M")).strip()
+        dept = infer_department_from_position(position, address)
+
+        existing = by_ext_id.get(ext_id) if ext_id else None
+        if not existing and phone:
+            existing = by_phone_name.get((phone, name.lower()))
+
+        if existing:
+            if existing["converted_employee_id"]:
+                # Never overwrite status or local notes of already-hired employees
+                stmts.append((
+                    """
+                    UPDATE candidates SET
+                        external_id=COALESCE(external_id, ?),
+                        status='Đã nhận việc',
+                        score_summary=CASE WHEN ? != '' THEN ? ELSE score_summary END,
+                        rating=CASE WHEN ? > 0 THEN ? ELSE rating END,
+                        updated_at=?
+                    WHERE id=?
+                    """,
+                    (ext_id or None, total_score, total_score, rating_val, rating_val, updated_at, existing["id"]),
+                ))
+            else:
+                stmts.append((
+                    """
+                    UPDATE candidates SET
+                        external_id=COALESCE(external_id, ?),
+                        full_name=?, dob=?, address=?, phone=?, position=?,
+                        source=?, interviewer=?, status=?, rating=?, score_summary=?,
+                        notes=?, source_system=?, updated_at=?
+                    WHERE id=?
+                    """,
+                    (
+                        ext_id or None, name, dob, address, phone, position,
+                        channel, interviewer, stage, rating_val, total_score,
+                        notes, source_system, updated_at, existing["id"],
+                    ),
+                ))
+            updated += 1
+        else:
+            stmts.append((
+                """
+                INSERT INTO candidates (
+                    external_id, full_name, dob, address, phone, email, position,
+                    department, source, interview_date, interviewer, status,
+                    rating, score_summary, expected_salary, notes, source_system, updated_at
+                ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', ?, ?, ?, ?, 9000000, ?, ?, ?)
+                """,
+                (
+                    ext_id or None, name, dob, address, phone, position,
+                    dept, channel, interviewer, stage, rating_val, total_score,
+                    notes, source_system, updated_at,
+                ),
+            ))
+            created += 1
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    stmts.append((
+        "INSERT INTO sync_meta (key, value) VALUES ('recruitment_last_sync', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (now_str,),
+    ))
+    exec_batch(conn, stmts)
+    conn.commit()
+    return {"created": created, "updated": updated, "synced_at": now_str}
+
+
+def td_now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def td_prune_deleted(deleted_map: Dict[str, Any], now_ms: int) -> Dict[str, int]:
+    cutoff = now_ms - TD_SEVEN_DAYS_MS
+    cleaned: Dict[str, int] = {}
+    for k, v in (deleted_map or {}).items():
+        try:
+            ts = int(v or 0)
+        except (TypeError, ValueError):
+            ts = 0
+        if k and ts >= cutoff and ts > 0:
+            cleaned[str(k)] = ts
+    return cleaned
+
+
+def td_rec_id(item: Dict[str, Any]) -> str:
+    return str(item.get("id") or item.get("key") or "").strip()
+
+
+def td_read_workspace(conn: Any, now_ms: Optional[int] = None) -> Dict[str, Any]:
+    ts_now = now_ms or td_now_ms()
+    cutoff = ts_now - TD_SEVEN_DAYS_MS
+    _, c_del, c_cand, c_bank, c_pin = exec_batch(
+        conn,
+        [
+            ("DELETE FROM recruitment_deleted WHERE deleted_ts < ?", (cutoff,)),
+            ("SELECT id, deleted_ts FROM recruitment_deleted", ()),
+            ("SELECT id, payload_json, updated_at_ts FROM recruitment_candidates ORDER BY rowid ASC", ()),
+            ("SELECT key, payload_json, updated_at_ts FROM recruitment_bank ORDER BY rowid ASC", ()),
+            ("SELECT value FROM recruitment_settings WHERE key='pin_hash'", ()),
+        ],
+    )
+
+    deleted_ids = {r["id"]: int(r["deleted_ts"] or 0) for r in c_del.fetchall()}
+
+    data: List[Dict[str, Any]] = []
+    for r in c_cand.fetchall():
+        try:
+            obj = json.loads(r["payload_json"])
+        except Exception:
+            continue
+        rid = td_rec_id(obj) or r["id"]
+        upd = int(obj.get("updatedAtTs") or r["updated_at_ts"] or 0)
+        if deleted_ids.get(rid, 0) > upd:
+            continue
+        data.append(obj)
+
+    custom_bank: Dict[str, Any] = {
+        "roles": [],
+        "questions": [],
+        "tests": [],
+        "overrides": {"roles": [], "questions": [], "tests": []},
+    }
+    prefix_targets = {
+        "role:": custom_bank["roles"],
+        "question:": custom_bank["questions"],
+        "test:": custom_bank["tests"],
+        "ov_role:": custom_bank["overrides"]["roles"],
+        "ov_question:": custom_bank["overrides"]["questions"],
+        "ov_test:": custom_bank["overrides"]["tests"],
+    }
+    for r in c_bank.fetchall():
+        raw_key = r["key"]
+        try:
+            obj = json.loads(r["payload_json"])
+        except Exception:
+            continue
+        upd = int(obj.get("updatedAtTs") or r["updated_at_ts"] or 0)
+        rid = td_rec_id(obj) or raw_key.split(":", 1)[-1]
+        if deleted_ids.get(rid, 0) > upd:
+            continue
+        for prefix, target in prefix_targets.items():
+            if raw_key.startswith(prefix):
+                target.append(obj)
+                break
+
+    pin_row = c_pin.fetchone()
+    pin_hash = pin_row["value"] if pin_row and pin_row["value"] else ""
+
+    return {
+        "data": data,
+        "customBank": custom_bank,
+        "deletedIds": deleted_ids,
+        "pinHash": pin_hash,
+    }
+
+
+def td_merge_lists(
+    server_list: List[Dict[str, Any]],
+    client_list: List[Dict[str, Any]],
+    merged_deleted: Dict[str, int],
+    last_sync_ts: int,
+) -> Dict[str, Any]:
+    s_map = {td_rec_id(x): x for x in server_list if isinstance(x, dict) and td_rec_id(x)}
+    c_map = {td_rec_id(x): x for x in client_list if isinstance(x, dict) and td_rec_id(x)}
+    ordered_ids: List[str] = list(s_map.keys())
+    for cid in c_map.keys():
+        if cid not in s_map:
+            ordered_ids.append(cid)
+
+    merged: List[Dict[str, Any]] = []
+    conflicts = 0
+    for rid in ordered_ids:
+        s_item = s_map.get(rid)
+        c_item = c_map.get(rid)
+        s_ts = int((s_item or {}).get("updatedAtTs") or 0)
+        c_ts = int((c_item or {}).get("updatedAtTs") or 0)
+        del_ts = int(merged_deleted.get(rid, 0))
+
+        if s_item and c_item:
+            if last_sync_ts > 0 and s_ts > last_sync_ts and c_ts > last_sync_ts:
+                if json.dumps(s_item, sort_keys=True, ensure_ascii=False) != json.dumps(c_item, sort_keys=True, ensure_ascii=False):
+                    conflicts += 1
+            chosen = c_item if c_ts >= s_ts else s_item
+        else:
+            chosen = c_item or s_item
+
+        if not chosen:
+            continue
+        chosen_ts = int(chosen.get("updatedAtTs") or 0)
+        if del_ts > chosen_ts:
+            continue
+        if del_ts and chosen_ts >= del_ts:
+            merged_deleted.pop(rid, None)
+        merged.append(chosen)
+
+    return {"items": merged, "conflicts": conflicts}
+
+
+def td_save_workspace(conn: Any, state: Dict[str, Any], now_ms: int) -> None:
+    """Differential sync update — upsert active records and prune only removed IDs instead of wiping tables."""
+    existing_cands = {r["id"] for r in conn.execute("SELECT id FROM recruitment_candidates").fetchall()}
+    existing_bank = {r["key"] for r in conn.execute("SELECT key FROM recruitment_bank").fetchall()}
+    existing_del = {r["id"] for r in conn.execute("SELECT id FROM recruitment_deleted").fetchall()}
+
+    stmts: List[tuple] = []
+    keep_cands = set()
+    for item in state.get("data") or []:
+        rid = td_rec_id(item)
+        if not rid:
+            continue
+        keep_cands.add(rid)
+        upd = int(item.get("updatedAtTs") or now_ms)
+        stmts.append((
+            "INSERT INTO recruitment_candidates (id, payload_json, updated_at_ts) VALUES (?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json, updated_at_ts=excluded.updated_at_ts",
+            (rid, json.dumps(item, ensure_ascii=False), upd),
+        ))
+    for stale_id in existing_cands - keep_cands:
+        stmts.append(("DELETE FROM recruitment_candidates WHERE id=?", (stale_id,)))
+
+    bank = state.get("customBank") or {}
+    overrides = bank.get("overrides") or {}
+    sections = [
+        ("role:", bank.get("roles") or []),
+        ("question:", bank.get("questions") or []),
+        ("test:", bank.get("tests") or []),
+        ("ov_role:", overrides.get("roles") or []),
+        ("ov_question:", overrides.get("questions") or []),
+        ("ov_test:", overrides.get("tests") or []),
+    ]
+    keep_bank = set()
+    for prefix, items in sections:
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            rid = td_rec_id(item)
+            if not rid:
+                continue
+            full_key = f"{prefix}{rid}"
+            keep_bank.add(full_key)
+            upd = int(item.get("updatedAtTs") or now_ms)
+            stmts.append((
+                "INSERT INTO recruitment_bank (key, payload_json, updated_at_ts) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET payload_json=excluded.payload_json, updated_at_ts=excluded.updated_at_ts",
+                (full_key, json.dumps(item, ensure_ascii=False), upd),
+            ))
+    for stale_key in existing_bank - keep_bank:
+        stmts.append(("DELETE FROM recruitment_bank WHERE key=?", (stale_key,)))
+
+    keep_del = set()
+    for del_id, del_ts in (state.get("deletedIds") or {}).items():
+        did = str(del_id)
+        keep_del.add(did)
+        stmts.append((
+            "INSERT INTO recruitment_deleted (id, deleted_ts) VALUES (?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET deleted_ts=excluded.deleted_ts",
+            (did, int(del_ts or 0)),
+        ))
+    for stale_del in existing_del - keep_del:
+        stmts.append(("DELETE FROM recruitment_deleted WHERE id=?", (stale_del,)))
+
+    if stmts:
+        exec_batch(conn, stmts)
+
+
+def td_insert_snapshot(
+    conn: Any,
+    state: Dict[str, Any],
+    ts_ms: int,
+    label: str = "Tự động sao lưu",
+    device: str = "Trình duyệt",
+    saved_at: str = "",
+) -> Dict[str, Any]:
+    cutoff = ts_ms - TD_SEVEN_DAYS_MS
+    conn.execute("DELETE FROM recruitment_snapshots WHERE ts < ?", (cutoff,))
+    snap_id = f"snap_{ts_ms}"
+    saved_str = saved_at or datetime.fromtimestamp(ts_ms / 1000).strftime("%d/%m/%Y %H:%M")
+    data = state.get("data") or []
+    snap_payload = {
+        "id": snap_id,
+        "timestamp": ts_ms,
+        "savedAt": saved_str,
+        "device": device or "Trình duyệt",
+        "label": label or "Tự động sao lưu",
+        "count": len(data),
+        "data": data,
+        "customBank": state.get("customBank") or {},
+        "deletedIds": state.get("deletedIds") or {},
+    }
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO recruitment_snapshots (id, ts, label, device, count, payload_json)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (snap_id, ts_ms, snap_payload["label"], snap_payload["device"], len(data), json.dumps(snap_payload, ensure_ascii=False)),
+    )
+    conn.execute(
+        """
+        DELETE FROM recruitment_snapshots
+        WHERE id NOT IN (SELECT id FROM recruitment_snapshots ORDER BY ts DESC LIMIT 60)
+        """
+    )
+    return snap_payload

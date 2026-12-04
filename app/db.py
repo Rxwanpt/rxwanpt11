@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
@@ -256,6 +257,25 @@ def init_schema(conn: Any) -> None:
             key TEXT PRIMARY KEY,
             value TEXT DEFAULT ''
         );
+
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            actor TEXT NOT NULL DEFAULT 'system',
+            action TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            entity_id TEXT DEFAULT '',
+            detail TEXT DEFAULT ''
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_employees_dept_status ON employees(department, status);
+        CREATE INDEX IF NOT EXISTS idx_contracts_emp_status ON contracts(employee_id, status);
+        CREATE INDEX IF NOT EXISTS idx_attendance_month_emp ON attendance(month, employee_id);
+        CREATE INDEX IF NOT EXISTS idx_kpi_month_emp ON kpi_evaluations(month, employee_id);
+        CREATE INDEX IF NOT EXISTS idx_hr_requests_status_emp ON hr_requests(status, employee_id);
+        CREATE INDEX IF NOT EXISTS idx_payroll_month_emp ON payroll(month, employee_id);
+        CREATE INDEX IF NOT EXISTS idx_candidates_status_conv ON candidates(status, converted_employee_id);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(id DESC);
         """
     )
     emp_cols = {r[1] for r in conn.execute("PRAGMA table_info(employees)").fetchall()}
@@ -263,11 +283,61 @@ def init_schema(conn: Any) -> None:
         conn.execute("ALTER TABLE employees ADD COLUMN contact_other TEXT DEFAULT ''")
     if "manager_name" not in emp_cols:
         conn.execute("ALTER TABLE employees ADD COLUMN manager_name TEXT DEFAULT ''")
+    if "manager_pin_hash" not in emp_cols:
+        conn.execute("ALTER TABLE employees ADD COLUMN manager_pin_hash TEXT DEFAULT ''")
     req_cols = {r[1] for r in conn.execute("PRAGMA table_info(hr_requests)").fetchall()}
-    for col_name in ("manager_approver", "manager_reviewed_at", "manager_note"):
+    for col_name in ("manager_approver", "manager_reviewed_at", "manager_note", "applied_attendance_json"):
         if col_name not in req_cols:
             conn.execute(f"ALTER TABLE hr_requests ADD COLUMN {col_name} TEXT DEFAULT ''")
     conn.commit()
+
+
+def generate_unique_code(
+    conn: Any,
+    table: str,
+    column: str,
+    prefix: str,
+    width: int = 3,
+) -> str:
+    """Generate the next unused sequential code safely against deletions and custom codes."""
+    rows = conn.execute(f"SELECT {column} FROM {table} WHERE {column} LIKE ?", (f"{prefix}%",)).fetchall()
+    max_num = 0
+    used = set()
+    pat = re.compile(rf"^{re.escape(prefix)}(\d+)$", re.IGNORECASE)
+    for r in rows:
+        val = str(r[0] or "").strip()
+        if not val:
+            continue
+        used.add(val.upper())
+        m = pat.match(val)
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    nxt = max_num + 1
+    while f"{prefix}{nxt:0{width}d}".upper() in used:
+        nxt += 1
+    return f"{prefix}{nxt:0{width}d}"
+
+
+def log_audit(
+    conn: Any,
+    actor: str,
+    action: str,
+    entity_type: str,
+    entity_id: Any = "",
+    detail: str = "",
+) -> None:
+    """Record an operational audit entry without failing the primary transaction."""
+    try:
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            """
+            INSERT INTO audit_logs (created_at, actor, action, entity_type, entity_id, detail)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (now_str, (actor or "system")[:80], action[:80], entity_type[:60], str(entity_id or "")[:60], (detail or "")[:400]),
+        )
+    except Exception:
+        pass
 
 
 def compute_contract_status(end_date_str: str, current_status: str = "Đang hiệu lực") -> str:
@@ -293,7 +363,8 @@ def calculate_payroll_for_month(
     month: str,
     bonus_map: Optional[Dict[str, int]] = None,
     status: Optional[str] = None,
-) -> int:
+    force: bool = False,
+) -> Dict[str, Any]:
     bmap = bonus_map or DEFAULT_KPI_BONUSES
     c_emp, c_kpi, c_att, c_rd, c_bhxh, c_pay = exec_batch(
         conn,
@@ -339,6 +410,8 @@ def calculate_payroll_for_month(
     """
 
     stmts = []
+    skipped_locked = 0
+    missing_attendance = 0
     for emp in emps:
         emp_id = emp["id"]
         kpi = kpi_map.get(emp_id)
@@ -346,6 +419,14 @@ def calculate_payroll_for_month(
 
         if emp["status"] == "Đã nghỉ việc" and not kpi and not att:
             continue
+
+        existing = pay_map.get(emp_id)
+        if existing and existing["status"] in ("Đã chốt", "Đã chi trả") and not force:
+            skipped_locked += 1
+            continue
+
+        if not att:
+            missing_attendance += 1
 
         base_salary = emp["base_salary"]
         allowance = emp["allowance"]
@@ -372,9 +453,7 @@ def calculate_payroll_for_month(
         else:
             bhxh_ded = 0
 
-        net = prorated_base + allowance + ot_pay + kpi_bonus + reward_amt - penalty_amt - bhxh_ded
-
-        existing = pay_map.get(emp_id)
+        net = max(0, prorated_base + allowance + ot_pay + kpi_bonus + reward_amt - penalty_amt - bhxh_ded)
         row_status = status or (existing["status"] if existing else "Nháp")
 
         stmts.append((
@@ -389,4 +468,8 @@ def calculate_payroll_for_month(
     if stmts:
         exec_batch(conn, stmts)
     conn.commit()
-    return len(stmts)
+    return {
+        "calculated": len(stmts),
+        "skipped_locked": skipped_locked,
+        "missing_attendance": missing_attendance,
+    }

@@ -404,7 +404,7 @@ async function syncWithPythonBackend({ pushLocal = true, createCloudSnapshot = f
     const useForceRestore = nextSyncForceRestore;
 
     if (!pushLocal && !useForceRestore) {
-        const res = await fetch(`${base}/api/tuyen-dung/workspace`);
+        const res = await fetch(`${base}/api/tuyen-dung/workspace`, { credentials: "same-origin" });
         if (!res.ok) {
             setSyncStatus("err", `Lỗi SQLite Python (${res.status})`);
             return { ok: false, reason: `Backend Python báo lỗi HTTP ${res.status}.` };
@@ -440,6 +440,7 @@ async function syncWithPythonBackend({ pushLocal = true, createCloudSnapshot = f
 
     const res = await fetch(`${base}/api/tuyen-dung/sync`, {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             ...localState,

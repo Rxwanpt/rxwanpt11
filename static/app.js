@@ -31,6 +31,11 @@ const state = {
   kpiMonths: [],
   employees: [],
   employeesLoaded: false,
+  empPage: 1,
+  reqPage: 1,
+  candidateMap: {},
+  kpiMap: {},
+  payrollMap: {},
   dashCache: {},
   initialDash: null,
   kpiViewMode: "matrix",
@@ -394,7 +399,15 @@ async function renderDashboard() {
   const isFresh = s.active_employees === 0 && s.left_employees === 0 && dash.monthly_trends.length === 0;
 
   area.innerHTML = `
-    <div style="display:flex;justify-content:flex-end;margin-bottom:14px">
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <a class="btn btn-sm" href="/api/system/backup-json" title="Tải xuống bản sao lưu JSON toàn bộ dữ liệu HR">
+        <span class="btn-icon">${icon("download")}</span>
+        <span>Sao lưu JSON</span>
+      </a>
+      <button class="btn btn-sm" onclick="openAuditLogsModal()" title="Xem lịch sử thao tác hệ thống">
+        <span class="btn-icon">${icon("book")}</span>
+        <span>Nhật ký thao tác</span>
+      </button>
       <button class="btn btn-danger btn-sm" onclick="resetAllSystemData()" title="Xóa sạch toàn bộ nhân viên, hợp đồng, chấm công, KPI, đơn từ, bảng lương và tuyển dụng">
         <span class="btn-icon">${icon("trash")}</span>
         <span>Xóa toàn bộ dữ liệu</span>
@@ -645,7 +658,9 @@ async function renderEmployees() {
     state.employeesLoaded = true;
   }
 
-  function loadTable() {
+  const EMP_PAGE_SIZE = 50;
+  function loadTable(resetPage = false) {
+    if (resetPage) state.empPage = 1;
     const q = document.getElementById("emp-search").value.trim().toLowerCase();
     const d = document.getElementById("emp-dept").value;
     const st = document.getElementById("emp-status").value;
@@ -653,7 +668,7 @@ async function renderEmployees() {
       if (d && e.department !== d) return false;
       if (st && e.status !== st) return false;
       if (q) {
-        const hay = `${e.full_name || ""} ${e.cccd || ""} ${e.phone || ""} ${e.email || ""} ${e.contact_other || ""} ${e.position || ""} ${e.department || ""}`.toLowerCase();
+        const hay = `${e.full_name || ""} ${e.code || ""} ${e.cccd || ""} ${e.phone || ""} ${e.email || ""} ${e.contact_other || ""} ${e.position || ""} ${e.department || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -669,6 +684,20 @@ async function renderEmployees() {
       );
       return;
     }
+    const totalPages = Math.max(1, Math.ceil(rows.length / EMP_PAGE_SIZE));
+    if (state.empPage > totalPages) state.empPage = totalPages;
+    const startIdx = (state.empPage - 1) * EMP_PAGE_SIZE;
+    const pageRows = rows.slice(startIdx, startIdx + EMP_PAGE_SIZE);
+    const pagerHtml = totalPages > 1
+      ? `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-top:1px solid var(--border);font-size:12.5px;color:var(--text-muted)">
+           <span>Hiển thị ${startIdx + 1}–${Math.min(startIdx + EMP_PAGE_SIZE, rows.length)} / ${rows.length} nhân sự</span>
+           <div style="display:flex;gap:6px">
+             <button class="btn btn-xs" ${state.empPage <= 1 ? "disabled" : ""} onclick="window.__setEmpPage(${state.empPage - 1})">Trước</button>
+             <span style="padding:3px 8px">Trang ${state.empPage}/${totalPages}</span>
+             <button class="btn btn-xs" ${state.empPage >= totalPages ? "disabled" : ""} onclick="window.__setEmpPage(${state.empPage + 1})">Sau</button>
+           </div>
+         </div>`
+      : "";
     wrap.innerHTML = `
       <div class="table-wrap">
         <table class="emp-table">
@@ -679,7 +708,7 @@ async function renderEmployees() {
             </tr>
           </thead>
           <tbody>
-            ${rows
+            ${pageRows
               .map(
                 (e) => `
               <tr>
@@ -694,7 +723,7 @@ async function renderEmployees() {
                 <td class="center col-actions">
                   <button class="btn btn-xs" onclick="openEmployeeProfile(${e.id})">Chi tiết</button>
                   <button class="btn btn-xs" onclick="openEmployeeForm(${e.id})">Sửa</button>
-                  <button class="btn btn-xs btn-danger" onclick="deleteEmployee(${e.id}, '${esc(e.full_name)}')">Xóa</button>
+                  <button class="btn btn-xs btn-danger" onclick="deleteEmployeeById(${e.id})">Xóa</button>
                 </td>
               </tr>
             `
@@ -703,13 +732,25 @@ async function renderEmployees() {
           </tbody>
         </table>
       </div>
+      ${pagerHtml}
     `;
   }
 
-  ["emp-search", "emp-dept", "emp-status"].forEach((id) => {
-    document.getElementById(id).addEventListener("input", loadTable);
+  window.__setEmpPage = (p) => { state.empPage = p; loadTable(false); };
+  let empSearchTimer = null;
+  document.getElementById("emp-search").addEventListener("input", () => {
+    clearTimeout(empSearchTimer);
+    empSearchTimer = setTimeout(() => loadTable(true), 120);
+  });
+  ["emp-dept", "emp-status"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", () => loadTable(true));
   });
   loadTable();
+}
+
+async function deleteEmployeeById(id) {
+  const emp = (state.employees || []).find((x) => x.id === id);
+  return deleteEmployee(id, emp ? emp.full_name : `#${id}`);
 }
 
 async function deleteEmployee(id, name) {
@@ -746,6 +787,28 @@ async function resetAllSystemData() {
   toast("Đã xóa sạch toàn bộ dữ liệu trên hệ thống", "success");
   await refreshGlobalState();
   renderCurrentTab();
+}
+
+async function openAuditLogsModal() {
+  const logs = await api("/api/audit-logs?limit=80");
+  openModal("Nhật ký thao tác hệ thống", logs.length === 0
+    ? '<p style="color:var(--text-muted)">Chưa có nhật ký thao tác nào.</p>'
+    : `<div class="table-wrap" style="max-height:420px;overflow:auto">
+        <table>
+          <thead><tr><th>Thời gian</th><th>Người thao tác</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead>
+          <tbody>
+            ${logs.map((l) => `
+              <tr>
+                <td style="white-space:nowrap;font-size:12px">${esc(l.created_at)}</td>
+                <td><strong>${esc(l.actor)}</strong></td>
+                <td><span class="badge badge-slate">${esc(l.action)}</span></td>
+                <td style="font-size:12px">${esc(l.entity_type)}${l.entity_id ? ` #${esc(l.entity_id)}` : ""}</td>
+                <td style="font-size:12px;color:var(--text-secondary)">${esc(l.detail)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>`, 780);
 }
 
 async function openEmployeeProfile(empId) {
@@ -851,11 +914,14 @@ async function openEmployeeForm(empId = null) {
             ${SUGGESTED_POSITIONS.map((p) => `<option value="${esc(p)}">`).join("")}
           </datalist>
         </div>
-        <div class="form-field full"><label>Quản lý trực tiếp (Trưởng phòng / Quản lý)</label>
+        <div class="form-field"><label>Quản lý trực tiếp (Trưởng phòng / Quản lý)</label>
           <input class="text-input" name="manager_name" list="emp-mgr-list" placeholder="Chọn hoặc nhập tên quản lý trực tiếp..." value="${esc(emp.manager_name || "")}"/>
           <datalist id="emp-mgr-list">
             ${mgrOpts.map((m) => `<option value="${esc(m.full_name)}">${esc(m.position)} (${esc(m.department)})</option>`).join("")}
           </datalist>
+        </div>
+        <div class="form-field"><label>Mã PIN Cổng Quản Lý ${emp.has_manager_pin ? '<span style="color:var(--success)">(Đã cài)</span>' : '(Tùy chọn)'}</label>
+          <input type="password" class="text-input" name="manager_pin" placeholder="${emp.has_manager_pin ? "Để trống để giữ nguyên PIN cũ" : "Nhập PIN (>=4 ký tự) nếu là Quản lý"}"/>
         </div>
         <div class="form-field"><label>Số điện thoại</label><input class="text-input" name="phone" value="${esc(emp.phone)}"/></div>
         <div class="form-field"><label>Email</label><input class="text-input" name="email" value="${esc(emp.email)}"/></div>
@@ -885,6 +951,7 @@ async function openEmployeeForm(empId = null) {
     const body = Object.fromEntries(new FormData(ev.target).entries());
     body.base_salary = Number(body.base_salary || 0);
     body.allowance = Number(body.allowance || 0);
+    if (!body.manager_pin) delete body.manager_pin;
     if (empId) {
       await api(`/api/employees/${empId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       toast("Đã cập nhật hồ sơ nhân sự", "success");
@@ -1334,6 +1401,8 @@ async function renderRecruitment() {
     api(`/api/candidates?status=${encodeURIComponent(state.candidateStatusFilter)}`),
     api("/api/recruitment/sync-info"),
   ]);
+  state.candidateMap = {};
+  rows.forEach((c) => { state.candidateMap[c.id] = c; });
 
   document.getElementById("content-area").innerHTML = `
     <div class="sync-banner">
@@ -1402,7 +1471,7 @@ async function renderRecruitment() {
                       <td class="center" style="white-space:nowrap">
                         ${
                           (c.status === "Trúng tuyển" || c.status === "Đạt phỏng vấn") && !c.converted_employee_id
-                            ? `<button class="btn btn-xs btn-success" onclick='openHireCandidateModal(${JSON.stringify(c)})'>Tiếp nhận → NV</button>`
+                            ? `<button class="btn btn-xs btn-success" onclick="openHireCandidateById(${c.id})">Tiếp nhận → NV</button>`
                             : (c.converted_employee_id ? `<button class="btn btn-xs" onclick="openEmployeeProfile(${c.converted_employee_id})">Xem NV</button>` : "")
                         }
                         <button class="btn btn-xs" onclick="openCandidateForm(${c.id})">Sửa</button>
@@ -1460,6 +1529,11 @@ function openImportRecruitmentJsonModal() {
     await refreshGlobalState();
     renderRecruitment();
   };
+}
+
+function openHireCandidateById(candId) {
+  const c = state.candidateMap[candId];
+  if (c) openHireCandidateModal(c);
 }
 
 function openHireCandidateModal(c) {
@@ -1718,7 +1792,6 @@ async function renderBhxh() {
   const activeRows = rows.filter((r) => r.status === "Đang tham gia" || r.status === "Tăng mới");
   const sumCo = activeRows.reduce((a, r) => a + r.company_amount, 0);
   const sumEmp = activeRows.reduce((a, r) => a + r.employee_amount, 0);
-
   document.getElementById("content-area").innerHTML = `
     <div class="kpi-cards-grid">
       <div class="stat-card"><div class="stat-label">Đang tham gia BHXH <span class="stat-dot dot-green"></span></div><div class="stat-value">${activeRows.length}</div><div class="stat-meta">Tổng hồ sơ: ${rows.length}</div></div>
@@ -1858,6 +1931,8 @@ function openBhxhEdit(id, empId, code, joinM, salBase, st, cType, cMonth, notes)
 
 async function renderAttendance() {
   const rows = await api(`/api/attendance?month=${encodeURIComponent(state.month)}`);
+  state.attMap = {};
+  rows.forEach((r) => { state.attMap[r.id] = r; });
   document.getElementById("content-area").innerHTML = `
     <div class="card">
       <div class="card-header">
@@ -1903,7 +1978,7 @@ async function renderAttendance() {
                       <td class="num">${r.ot_hours}</td>
                       <td class="center"><strong>${r.kpi_late_score}</strong>/10</td>
                       <td class="center"><strong>${r.kpi_absence_score}</strong>/5</td>
-                      <td class="center"><button class="btn btn-xs" onclick='openAttendanceEdit(${JSON.stringify(r)})'>Sửa</button></td>
+                      <td class="center"><button class="btn btn-xs" onclick="openAttendanceEditById(${r.id})">Sửa</button></td>
                     </tr>
                   `
                     )
@@ -1926,6 +2001,11 @@ async function initAttendanceMonth() {
 async function syncAttendanceToKpi() {
   const res = await api(`/api/attendance/sync-kpi?month=${encodeURIComponent(state.month)}`, { method: "POST" });
   toast(`Đã đồng bộ chấm công sang ${res.updated} bản ghi KPI`, "success");
+}
+
+function openAttendanceEditById(attId) {
+  const r = state.attMap && state.attMap[attId];
+  if (r) openAttendanceEdit(r);
 }
 
 function openAttendanceEdit(r) {
@@ -2012,6 +2092,22 @@ async function renderRequests() {
   const rows = await api(
     `/api/requests?request_type=${encodeURIComponent(state.requestTypeFilter)}&status=${encodeURIComponent(state.requestStatusFilter)}`
   );
+  const REQ_PAGE_SIZE = 50;
+  const totalReqPages = Math.max(1, Math.ceil(rows.length / REQ_PAGE_SIZE));
+  if (state.reqPage > totalReqPages) state.reqPage = totalReqPages;
+  const reqStart = (state.reqPage - 1) * REQ_PAGE_SIZE;
+  const pagedRows = rows.slice(reqStart, reqStart + REQ_PAGE_SIZE);
+  const reqPagerHtml = totalReqPages > 1
+    ? `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-top:1px solid var(--border);font-size:12.5px;color:var(--text-muted)">
+         <span>Hiển thị ${reqStart + 1}–${Math.min(reqStart + REQ_PAGE_SIZE, rows.length)} / ${rows.length} đơn</span>
+         <div style="display:flex;gap:6px">
+           <button class="btn btn-xs" ${state.reqPage <= 1 ? "disabled" : ""} onclick="window.__setReqPage(${state.reqPage - 1})">Trước</button>
+           <span style="padding:3px 8px">Trang ${state.reqPage}/${totalReqPages}</span>
+           <button class="btn btn-xs" ${state.reqPage >= totalReqPages ? "disabled" : ""} onclick="window.__setReqPage(${state.reqPage + 1})">Sau</button>
+         </div>
+       </div>`
+    : "";
+
   document.getElementById("content-area").innerHTML = `
     <div class="toolbar">
       <div class="toolbar-group">
@@ -2050,7 +2146,7 @@ async function renderRequests() {
         ? `<div class="card">${renderEmptyState("inbox", "Chưa có đơn từ nhân sự", "Hỗ trợ đầy đủ 8 loại đơn: nghỉ phép, nghỉ ốm, thai sản, nghỉ việc, đi muộn/về sớm, làm thêm giờ, công tác và giải trình chấm công.", `<button class="btn btn-primary" onclick="openRequestModal()">Tạo đơn từ mới</button>`)}</div>`
         : state.requestViewMode === "cards"
         ? `<div class="req-cards-grid">
-            ${rows
+            ${pagedRows
               .map(
                 (r) => `
               <div class="req-card">
@@ -2095,7 +2191,7 @@ async function renderRequests() {
                   </tr>
                 </thead>
                 <tbody>
-                  ${rows
+                  ${pagedRows
                     .map(
                       (r) => `
                     <tr>
@@ -2124,17 +2220,20 @@ async function renderRequests() {
                     .join("")}
                 </tbody>
               </table>
-            </div></div>`
+            </div>${reqPagerHtml}</div>`
     }
   `;
+  window.__setReqPage = (p) => { state.reqPage = p; renderRequests(); };
   document.getElementById("req-type-filter").onchange = (ev) => {
     state.requestTypeFilter = ev.target.value;
+    state.reqPage = 1;
     renderRequests();
   };
 }
 
 function setReqStatusFilter(st) {
   state.requestStatusFilter = st;
+  state.reqPage = 1;
   renderRequests();
 }
 
@@ -2151,15 +2250,24 @@ async function deleteRequest(id) {
   renderRequests();
 }
 
+let _reviewInFlight = false;
 async function reviewRequest(id, status) {
-  await api(`/api/requests/${id}/review`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status, review_note: status === "Đã duyệt" ? "Đã phê duyệt" : "Từ chối" }),
-  });
-  toast(`Đã ${status.toLowerCase()} đơn từ`, status === "Đã duyệt" ? "success" : "info");
-  await refreshGlobalState();
-  if (state.tab === "requests") renderRequests();
+  if (_reviewInFlight) return;
+  _reviewInFlight = true;
+  try {
+    await api(`/api/requests/${id}/review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, review_note: status === "Đã duyệt" ? "Đã phê duyệt" : "Từ chối" }),
+    });
+    toast(`Đã ${status.toLowerCase()} đơn từ`, status === "Đã duyệt" ? "success" : "info");
+    await refreshGlobalState();
+    if (state.tab === "requests") renderRequests();
+  } catch (err) {
+    toast(err.message || "Không thể xử lý đơn", "error");
+  } finally {
+    _reviewInFlight = false;
+  }
 }
 
 function openRequestModal(defaultType = REQUEST_TYPES[0]) {
@@ -2245,6 +2353,8 @@ async function renderKpi() {
   );
   const area = document.getElementById("content-area");
   const records = data.records;
+  state.kpiMap = {};
+  records.forEach((r) => { state.kpiMap[r.id] = r; });
 
   const branchGroups = [];
   records.forEach((r) => {
@@ -2290,7 +2400,7 @@ async function renderKpi() {
         <td class="sticky-col-3"><strong>${c.max_score}</strong></td>
         ${records
           .map(
-            (r) => `<td class="score-cell ${r.unranked ? "unranked" : ""}" onclick='openKpiEditModal(${JSON.stringify(r)})'>${r.unranked ? "Chưa XL" : fmtScore(r[c.key])}</td>`
+            (r) => `<td class="score-cell ${r.unranked ? "unranked" : ""}" onclick="openKpiEditById(${r.id})">${r.unranked ? "Chưa XL" : fmtScore(r[c.key])}</td>`
           )
           .join("")}
       </tr>
@@ -2314,7 +2424,7 @@ async function renderKpi() {
               <tr>
                 ${records
                   .map(
-                    (r) => `<th class="emp-th" onclick='openKpiEditModal(${JSON.stringify(r)})'>${esc(r.employee_name)}</th>`
+                    (r) => `<th class="emp-th" onclick="openKpiEditById(${r.id})">${esc(r.employee_name)}</th>`
                   )
                   .join("")}
               </tr>
@@ -2398,7 +2508,7 @@ async function renderKpi() {
                   <td class="num"><strong>${fmtScore(r.total_score)}</strong></td>
                   <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
                   <td style="font-size:12px;color:var(--text-muted)">${esc(r.comment || "—")}</td>
-                  <td class="center"><button class="btn btn-xs" onclick='openKpiEditModal(${JSON.stringify(r)})'>Chấm điểm</button></td>
+                  <td class="center"><button class="btn btn-xs" onclick="openKpiEditById(${r.id})">Chấm điểm</button></td>
                 </tr>
               `
                 )
@@ -2530,6 +2640,11 @@ function openKpiGuideModal() {
       </div>
     </div>
   `, 780);
+}
+
+function openKpiEditById(kpiId) {
+  const r = state.kpiMap[kpiId];
+  if (r) openKpiEditModal(r);
 }
 
 function openKpiEditModal(r) {
@@ -2679,6 +2794,12 @@ function openKpiImportModal() {
 async function renderPayroll() {
   const data = await api(`/api/payroll?month=${encodeURIComponent(state.month)}`);
   const t = data.totals;
+  state.payrollMap = {};
+  (data.rows || []).forEach((r) => { state.payrollMap[r.id] = r; });
+
+  const allLocked = data.rows.length > 0 && data.rows.every((r) => r.status === "Đã chốt" || r.status === "Đã chi trả");
+  const hasPaid = data.rows.some((r) => r.status === "Đã chi trả");
+
   document.getElementById("content-area").innerHTML = `
     <div class="kpi-cards-grid">
       <div class="stat-card"><div class="stat-label">Nhân sự tính lương</div><div class="stat-value">${t.count}</div><div class="stat-meta">${esc(fmtMonthLabel(state.month))}</div></div>
@@ -2692,7 +2813,13 @@ async function renderPayroll() {
         <h3 class="card-title">Bảng Lương — ${esc(fmtMonthLabel(state.month))}</h3>
         <div class="toolbar-group">
           <button class="btn btn-sm btn-primary" onclick="openCalcPayrollModal()">Tính bảng lương</button>
-          ${data.rows.length > 0 ? `<button class="btn btn-sm btn-success" onclick="lockPayroll('Đã chi trả')">Đã chi trả</button><a class="btn btn-sm" href="/api/payroll/export-csv?month=${encodeURIComponent(state.month)}"><span class="btn-icon">${icon("download")}</span><span>Xuất CSV</span></a>` : ""}
+          ${
+            data.rows.length > 0
+              ? `${!allLocked ? `<button class="btn btn-sm" onclick="lockPayroll('Đã chốt')">Chốt lương</button>` : `<button class="btn btn-sm" onclick="lockPayroll('Nháp')">Mở khóa Nháp</button>`}
+                 ${!hasPaid ? `<button class="btn btn-sm btn-success" onclick="lockPayroll('Đã chi trả')">Đã chi trả</button>` : ""}
+                 <a class="btn btn-sm" href="/api/payroll/export-csv?month=${encodeURIComponent(state.month)}"><span class="btn-icon">${icon("download")}</span><span>Xuất CSV</span></a>`
+              : ""
+          }
         </div>
       </div>
       ${
@@ -2727,7 +2854,7 @@ async function renderPayroll() {
                       <td class="num" style="color:var(--text-muted)">-${fmtMoney(r.bhxh_deduction)}</td>
                       <td class="num"><strong>${fmtMoney(r.net_salary)}</strong></td>
                       <td>${statusBadge(r.status)}</td>
-                      <td class="center"><button class="btn btn-xs" onclick='openPayslipModal(${JSON.stringify(r)})'>Phiếu lương</button></td>
+                      <td class="center"><button class="btn btn-xs" onclick="openPayslipById(${r.id})">Phiếu lương</button></td>
                     </tr>
                   `
                     )
@@ -2744,12 +2871,17 @@ function openCalcPayrollModal() {
   if (!requireEmployeeOrNotify()) return;
   openModal(`Tính bảng lương ${fmtMonthLabel(state.month)}`, `
     <form id="calc-pay-form">
-      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">Tổng hợp từ Công thực tế, OT, Khen thưởng/Kỷ luật, Khấu trừ BHXH và xếp loại KPI tháng ${esc(state.month)}.</p>
+      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">Tổng hợp từ Công thực tế, OT, Khen thưởng/Kỷ luật, Khấu trừ BHXH và xếp loại KPI tháng ${esc(state.month)}. Các dòng đã "Đã chốt" hoặc "Đã chi trả" sẽ được bảo vệ mặc định.</p>
       <div class="form-grid">
         <div class="form-field"><label>Thưởng KPI Hạng A (Tốt)</label><input type="number" class="text-input" name="bonus_a" value="3000000"/></div>
         <div class="form-field"><label>Thưởng KPI Hạng B (Khá)</label><input type="number" class="text-input" name="bonus_b" value="1500000"/></div>
         <div class="form-field"><label>Thưởng KPI Hạng C (TB)</label><input type="number" class="text-input" name="bonus_c" value="500000"/></div>
         <div class="form-field"><label>Thưởng KPI Hạng D (Yếu)</label><input type="number" class="text-input" name="bonus_d" value="0"/></div>
+        <div class="form-field full">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" name="force"/> Tính đè cả các hồ sơ đã chốt / đã chi trả
+          </label>
+        </div>
       </div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Hủy</button>
@@ -2759,16 +2891,20 @@ function openCalcPayrollModal() {
   `, 500);
   document.getElementById("calc-pay-form").onsubmit = async (ev) => {
     ev.preventDefault();
-    const fd = Object.fromEntries(new FormData(ev.target).entries());
+    const fd = new FormData(ev.target);
     const body = {
       month: state.month,
-      bonus_a: Number(fd.bonus_a),
-      bonus_b: Number(fd.bonus_b),
-      bonus_c: Number(fd.bonus_c),
-      bonus_d: Number(fd.bonus_d),
+      bonus_a: Number(fd.get("bonus_a")),
+      bonus_b: Number(fd.get("bonus_b")),
+      bonus_c: Number(fd.get("bonus_c")),
+      bonus_d: Number(fd.get("bonus_d")),
+      force: Boolean(fd.get("force")),
     };
     const res = await api("/api/payroll/calculate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    toast(`Đã tính lương cho ${res.calculated} nhân viên`, "success");
+    const parts = [`Đã tính lương cho ${res.calculated} nhân viên`];
+    if (res.skipped_locked > 0) parts.push(`bỏ qua ${res.skipped_locked} hồ sơ đã khóa`);
+    if (res.missing_attendance > 0) parts.push(`${res.missing_attendance} NV chưa có chấm công (tạm tính 26/26)`);
+    toast(parts.join(" • "), res.missing_attendance > 0 || res.skipped_locked > 0 ? "info" : "success");
     closeModal();
     renderPayroll();
   };
@@ -2782,6 +2918,11 @@ async function lockPayroll(status) {
   });
   toast(`Đã cập nhật trạng thái: ${status}`, "success");
   renderPayroll();
+}
+
+function openPayslipById(payId) {
+  const r = state.payrollMap[payId];
+  if (r) openPayslipModal(r);
 }
 
 function openPayslipModal(r) {

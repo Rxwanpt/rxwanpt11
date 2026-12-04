@@ -1,13 +1,11 @@
 import base64
 import csv
-import hashlib
 import hmac
 import io
 import json
 import os
 import re
-import secrets
-import time
+import threading
 import urllib.request
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -33,17 +31,50 @@ from app.db import (
     calculate_payroll_for_month,
     compute_contract_status,
     exec_batch,
+    generate_unique_code,
     get_conn,
     init_schema,
+    log_audit,
 )
 from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text
-from app.normalizer import normalize_employee_fields
+from app.normalizer import normalize_employee_fields, strip_accents_key
+from app.security import (
+    check_rate_limit,
+    get_allowed_cors_origins,
+    get_client_ip,
+    hash_pin_pbkdf2,
+    is_manager_employee,
+    is_subordinate_for_manager,
+    resolve_manager_label,
+    sign_manager_token,
+    verify_manager_token,
+    verify_pin_pbkdf2,
+)
+from app.services import (
+    apply_approved_request_to_attendance,
+    read_recruitment_firebase_config,
+    rollback_request_from_attendance,
+    rows_to_dicts,
+    td_insert_snapshot,
+    td_merge_lists,
+    td_now_ms,
+    td_prune_deleted,
+    td_read_workspace,
+    td_save_workspace,
+    upsert_external_candidates,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 _SIBLING_RECRUITMENT_DIR = BASE_DIR.parent / "he-thong-tuyen-dung"
 _EMBEDDED_RECRUITMENT_DIR = BASE_DIR / "tuyen_dung"
 RECRUITMENT_DIR = _SIBLING_RECRUITMENT_DIR if _SIBLING_RECRUITMENT_DIR.exists() else _EMBEDDED_RECRUITMENT_DIR
+
+_TD_SYNC_LOCK = threading.Lock()
+
+
+def _default_month(month: Optional[str] = None) -> str:
+    return (month or "").strip() or date.today().strftime("%Y-%m")
 
 
 @asynccontextmanager
@@ -60,7 +91,7 @@ app = FastAPI(title="Auto Đông Nam — HR, KPI & Recruitment Bridge", lifespan
 
 
 @app.middleware("http")
-async def optional_basic_auth_middleware(request: Request, call_next):
+async def security_and_auth_middleware(request: Request, call_next):
     access_password = os.environ.get("HR_ACCESS_PASSWORD", "")
     path = request.url.path
     is_public_path = (
@@ -87,6 +118,9 @@ async def optional_basic_auth_middleware(request: Request, call_next):
                 headers={"WWW-Authenticate": 'Basic realm="Auto Dong Nam"'},
             )
     resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     if request.method == "GET" and (path.startswith("/static/") or path.startswith("/tuyen-dung/")):
         if path.endswith(".html") or path.endswith("/"):
             resp.headers.setdefault("Cache-Control", "no-cache")
@@ -100,9 +134,9 @@ async def optional_basic_auth_middleware(request: Request, call_next):
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=get_allowed_cors_origins(),
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Manager-Token"],
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 if RECRUITMENT_DIR.exists():
@@ -112,142 +146,6 @@ if RECRUITMENT_DIR.exists():
 @app.get("/api/health")
 def health_check():
     return {"ok": True, "recruitment_mounted": RECRUITMENT_DIR.exists()}
-
-
-def _rows_to_dicts(rows) -> List[Dict[str, Any]]:
-    return [dict(r) for r in rows]
-
-
-def _read_recruitment_firebase_config() -> Dict[str, str]:
-    endpoint = "https://henry-f9534-default-rtdb.firebaseio.com"
-    workspace = "cong-ty-cua-ban"
-    cfg_path = RECRUITMENT_DIR / "config.js"
-    if cfg_path.exists():
-        txt = cfg_path.read_text(encoding="utf-8", errors="ignore")
-        m_ep = re.search(r'cloudEndpoint\s*:\s*["\']([^"\']+)["\']', txt)
-        m_ws = re.search(r'workspaceId\s*:\s*["\']([^"\']+)["\']', txt)
-        if m_ep:
-            endpoint = m_ep.group(1).strip().rstrip("/")
-        if m_ws:
-            workspace = m_ws.group(1).strip()
-    return {"endpoint": endpoint, "workspace": workspace}
-
-
-def _infer_department_from_position(pos: str, addr: str = "") -> str:
-    txt = f"{pos} {addr}".lower()
-    if "hotline" in txt or "tổng đài" in txt or "cskh" in txt:
-        return "BP Hotline"
-    if "mê linh" in txt:
-        return "CN Mê Linh"
-    if "thanh trì" in txt:
-        return "CN Thanh Trì"
-    if "chương mỹ" in txt:
-        return "CN Chương Mỹ"
-    if "nam định" in txt:
-        return "CN Nam Định"
-    if "hcns" in txt or "nhân sự" in txt or "hành chính" in txt:
-        return "Phòng HCNS"
-    return "CN Mê Linh"
-
-
-def _map_external_stage(stage: str) -> str:
-    s = (stage or "").strip()
-    low = s.lower()
-    if "trúng tuyển" in low or low == "đạt":
-        return "Trúng tuyển"
-    if "cân nhắc" in low:
-        return "Cân nhắc thêm"
-    if "từ chối" in low or "không đạt" in low or "không đến" in low:
-        return s or "Không đạt"
-    if "đã nhận việc" in low:
-        return "Đã nhận việc"
-    return "Đang đánh giá"
-
-
-def _upsert_external_candidates(conn, items: List[Dict[str, Any]], source_system: str = "he-thong-tuyen-dung") -> Dict[str, int]:
-    created = 0
-    updated = 0
-    cand_rows = conn.execute("SELECT id, external_id, phone, full_name, converted_employee_id FROM candidates").fetchall()
-    by_ext_id: Dict[str, Any] = {}
-    by_phone_name: Dict[tuple, Any] = {}
-    for cr in cand_rows:
-        if cr["external_id"]:
-            by_ext_id[str(cr["external_id"])] = cr
-        if cr["phone"] and cr["full_name"]:
-            by_phone_name[(str(cr["phone"]), str(cr["full_name"]).lower())] = cr
-
-    stmts: List[tuple] = []
-    for item in items:
-        ext_id = str(item.get("id") or "").strip()
-        name = str(item.get("name") or item.get("full_name") or "").strip()
-        if not name:
-            continue
-        dob = str(item.get("dob") or "").strip()
-        address = str(item.get("address") or "").strip()
-        phone = str(item.get("phone") or "").strip()
-        position = str(item.get("position") or "Nhân viên Kinh doanh").strip()
-        interviewer = str(item.get("interviewer") or "").strip()
-        channel = str(item.get("channel") or item.get("source") or "Web Tuyển dụng").strip()
-        stage = _map_external_stage(str(item.get("stage") or item.get("status") or ""))
-        note_parts = [str(item.get("note") or "").strip(), str(item.get("reason") or "").strip()]
-        notes = " | ".join([p for p in note_parts if p])
-        total_score = str(item.get("totalScore") or "").strip()
-        rating_val = 0
-        try:
-            num_score = float(str(total_score).split("/")[0])
-            rating_val = min(5, max(0, round(num_score / 20))) if num_score > 5 else min(5, max(0, round(num_score)))
-        except (ValueError, IndexError):
-            rating_val = 0
-        updated_at = str(item.get("updatedAt") or datetime.now().strftime("%Y-%m-%d %H:%M")).strip()
-        dept = _infer_department_from_position(position, address)
-
-        existing = by_ext_id.get(ext_id) if ext_id else None
-        if not existing and phone:
-            existing = by_phone_name.get((phone, name.lower()))
-
-        if existing:
-            final_status = "Đã nhận việc" if existing["converted_employee_id"] else stage
-            stmts.append((
-                """
-                UPDATE candidates SET
-                    external_id=COALESCE(external_id, ?),
-                    full_name=?, dob=?, address=?, phone=?, position=?,
-                    source=?, interviewer=?, status=?, rating=?, score_summary=?,
-                    notes=?, source_system=?, updated_at=?
-                WHERE id=?
-                """,
-                (
-                    ext_id or None, name, dob, address, phone, position,
-                    channel, interviewer, final_status, rating_val, total_score,
-                    notes, source_system, updated_at, existing["id"],
-                ),
-            ))
-            updated += 1
-        else:
-            stmts.append((
-                """
-                INSERT INTO candidates (
-                    external_id, full_name, dob, address, phone, email, position,
-                    department, source, interview_date, interviewer, status,
-                    rating, score_summary, expected_salary, notes, source_system, updated_at
-                ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', ?, ?, ?, ?, 9000000, ?, ?, ?)
-                """,
-                (
-                    ext_id or None, name, dob, address, phone, position,
-                    dept, channel, interviewer, stage, rating_val, total_score,
-                    notes, source_system, updated_at,
-                ),
-            ))
-            created += 1
-
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    stmts.append((
-        "INSERT INTO sync_meta (key, value) VALUES ('recruitment_last_sync', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (now_str,),
-    ))
-    exec_batch(conn, stmts)
-    conn.commit()
-    return {"created": created, "updated": updated, "synced_at": now_str}
 
 
 # ---------- Pydantic Models ----------
@@ -267,6 +165,7 @@ class EmployeeIn(BaseModel):
     department: str
     position: str
     manager_name: str = ""
+    manager_pin: Optional[str] = None
     join_date: str = ""
     status: str = "Đang làm việc"
     base_salary: int = 9000000
@@ -366,7 +265,7 @@ class HrRequestIn(BaseModel):
     start_date: str
     end_date: str = ""
     duration_text: str = ""
-    days_or_hours: float = 0
+    days_or_hours: float = Field(default=0, ge=0)
     location: str = ""
     attachment_note: str = ""
     reason: str = ""
@@ -381,16 +280,16 @@ class HrRequestReviewIn(BaseModel):
 class KpiScoreIn(BaseModel):
     month: str
     employee_id: int
-    c1_sales: float = 0
-    c2_care: float = 0
-    c3_info: float = 0
-    c4_hot: float = 0
-    c5_mkt_daily: float = 0
-    c6_mkt_system: float = 0
-    c7_delivery: float = 0
-    c8_late: float = 10
-    c9_absence: float = 5
-    c10_teamwork: float = 5
+    c1_sales: float = Field(default=0, ge=0, le=30)
+    c2_care: float = Field(default=0, ge=0, le=5)
+    c3_info: float = Field(default=0, ge=0, le=10)
+    c4_hot: float = Field(default=0, ge=0, le=5)
+    c5_mkt_daily: float = Field(default=0, ge=0, le=10)
+    c6_mkt_system: float = Field(default=0, ge=0, le=10)
+    c7_delivery: float = Field(default=0, ge=0, le=10)
+    c8_late: float = Field(default=10, ge=0, le=10)
+    c9_absence: float = Field(default=5, ge=0, le=5)
+    c10_teamwork: float = Field(default=5, ge=0, le=5)
     unranked: int = 0
     over_3_absences: int = 0
     comment: str = ""
@@ -403,17 +302,18 @@ class RewardDisciplineIn(BaseModel):
     action_type: str
     month: str
     decision_date: str
-    amount: int = 0
+    amount: int = Field(default=0, ge=0)
     reason: str = ""
     approver: str = "Giám đốc Kinh doanh"
 
 
 class PayrollCalcIn(BaseModel):
     month: str
-    bonus_a: int = DEFAULT_KPI_BONUSES["A"]
-    bonus_b: int = DEFAULT_KPI_BONUSES["B"]
-    bonus_c: int = DEFAULT_KPI_BONUSES["C"]
-    bonus_d: int = DEFAULT_KPI_BONUSES["D"]
+    bonus_a: int = Field(default=DEFAULT_KPI_BONUSES["A"], ge=0)
+    bonus_b: int = Field(default=DEFAULT_KPI_BONUSES["B"], ge=0)
+    bonus_c: int = Field(default=DEFAULT_KPI_BONUSES["C"], ge=0)
+    bonus_d: int = Field(default=DEFAULT_KPI_BONUSES["D"], ge=0)
+    force: bool = False
 
 
 class PayrollStatusIn(BaseModel):
@@ -421,7 +321,82 @@ class PayrollStatusIn(BaseModel):
     status: str
 
 
-# ---------- Root ----------
+class PublicRequestIn(BaseModel):
+    employee_code: str = ""
+    full_name: str = ""
+    phone: str = ""
+    manager_name: str = ""
+    request_type: str
+    sub_type: str = ""
+    start_date: str
+    end_date: str = ""
+    duration_text: str = ""
+    days_or_hours: float = Field(default=1, ge=0)
+    reason: str
+
+
+class PublicRequestLookupIn(BaseModel):
+    request_id: int
+    verify: str
+
+
+class ManagerLoginIn(BaseModel):
+    code_or_name: str
+    phone: str
+    pin: str = ""
+
+
+class ManagerSetPinIn(BaseModel):
+    pin: str
+
+
+class ManagerDecisionIn(BaseModel):
+    action: str
+    note: str = ""
+
+
+class ManagerSubmitRequestIn(BaseModel):
+    employee_id: int
+    request_type: str
+    sub_type: str = ""
+    start_date: str
+    end_date: str = ""
+    duration_text: str = ""
+    days_or_hours: float = Field(default=1, ge=0)
+    reason: str
+
+
+class RecruitmentWorkspaceSyncIn(BaseModel):
+    data: List[Dict[str, Any]] = Field(default_factory=list)
+    customBank: Dict[str, Any] = Field(default_factory=dict)
+    deletedIds: Dict[str, Any] = Field(default_factory=dict)
+    lastSyncTs: int = 0
+    createSnapshot: bool = False
+    snapshotLabel: str = "Tự động sao lưu"
+    device: str = "Trình duyệt"
+    forceRestore: bool = False
+
+
+class RecruitmentSnapshotIn(BaseModel):
+    timestamp: Optional[int] = None
+    savedAt: str = ""
+    device: str = "Trình duyệt"
+    label: str = "Sao lưu thủ công"
+    count: Optional[int] = None
+    data: List[Dict[str, Any]] = Field(default_factory=list)
+    customBank: Dict[str, Any] = Field(default_factory=dict)
+    deletedIds: Dict[str, Any] = Field(default_factory=dict)
+
+
+class RecruitmentPinIn(BaseModel):
+    pinHash: str = ""
+
+
+class ParseCvTextIn(BaseModel):
+    text: str
+
+
+# ---------- Root & Public Portals ----------
 
 @app.get("/")
 def serve_index():
@@ -440,158 +415,19 @@ def serve_manager_portal():
     return FileResponse(str(STATIC_DIR / "quan-ly.html"))
 
 
-_MANAGER_POS_KEYWORDS = ("quản lý", "trưởng phòng", "trưởng bộ phận", "giám đốc", "phó phòng", "leader", "team lead", "giám sát", "chủ quản", "trưởng nhóm")
-
-
-def _get_or_create_token_secret(conn) -> str:
-    row = conn.execute("SELECT value FROM sync_meta WHERE key='public_token_secret'").fetchone()
-    if row and row["value"]:
-        return str(row["value"])
-    sec = secrets.token_hex(32)
-    conn.execute(
-        "INSERT INTO sync_meta (key, value) VALUES ('public_token_secret', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (sec,),
-    )
-    conn.commit()
-    return sec
-
-
-def _sign_manager_token(conn, emp_id: int) -> str:
-    sec = _get_or_create_token_secret(conn)
-    exp = int(time.time()) + 7 * 86400
-    msg = f"{emp_id}:{exp}"
-    sig = hmac.new(sec.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{msg}:{sig}"
-
-
-def _verify_manager_token(conn, token: str) -> Optional[Dict[str, Any]]:
-    parts = str(token or "").strip().split(":")
-    if len(parts) != 3:
-        return None
-    emp_id_str, exp_str, sig = parts
-    try:
-        emp_id = int(emp_id_str)
-        exp = int(exp_str)
-    except ValueError:
-        return None
-    if exp < int(time.time()):
-        return None
-    sec = _get_or_create_token_secret(conn)
-    expected = hmac.new(sec.encode("utf-8"), f"{emp_id}:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected):
-        return None
-    emp = conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone()
-    if not emp:
-        return None
-    if not _is_manager_employee(conn, emp):
-        return None
-    return dict(emp)
-
-
-def _is_manager_employee(conn, emp_row) -> bool:
-    pos_low = str(emp_row["position"] or "").lower()
-    dept_low = str(emp_row["department"] or "").lower()
-    if any(k in pos_low for k in _MANAGER_POS_KEYWORDS) or "ban giám đốc" in dept_low:
-        return True
-    code_low = str(emp_row["code"] or "").strip().lower()
-    name_low = str(emp_row["full_name"] or "").strip().lower()
-    sub = conn.execute(
-        "SELECT id FROM employees WHERE LOWER(TRIM(manager_name)) IN (?, ?) LIMIT 1",
-        (code_low, name_low),
-    ).fetchone()
-    return bool(sub)
-
-
-def _is_subordinate_for_manager(mgr: Dict[str, Any], emp: Dict[str, Any], req: Optional[Dict[str, Any]] = None) -> bool:
-    mgr_code = str(mgr.get("code") or "").strip().lower()
-    mgr_name = str(mgr.get("full_name") or "").strip().lower()
-    mgr_dept = str(mgr.get("department") or "").strip().lower()
-    mgr_pos = str(mgr.get("position") or "").strip().lower()
-
-    emp_mgr = str(emp.get("manager_name") or "").strip().lower()
-    emp_dept = str(emp.get("department") or "").strip().lower()
-    req_mgr = str((req or {}).get("manager_approver") or "").strip().lower()
-
-    if req_mgr and req_mgr in (mgr_code, mgr_name):
-        return True
-    if emp_mgr and emp_mgr in (mgr_code, mgr_name):
-        return True
-    if emp["id"] == mgr["id"]:
-        return False
-    if not emp_mgr and (not req_mgr) and emp_dept and emp_dept == mgr_dept:
-        return True
-    if not emp_mgr and ("ban giám đốc" in mgr_dept or "giám đốc" in mgr_pos):
-        return True
-    return False
-
-
-def _resolve_manager_label(conn, emp_row, hint: str = "") -> str:
-    h = (hint or "").strip()
-    if h:
-        return h
-    configured = str(emp_row["manager_name"] or "").strip() if "manager_name" in emp_row.keys() else ""
-    if configured:
-        return configured
-    dept_rows = conn.execute(
-        "SELECT id, full_name, position FROM employees WHERE department=? AND id != ?",
-        (emp_row["department"], emp_row["id"]),
-    ).fetchall()
-    for r in dept_rows:
-        pos_low = str(r["position"] or "").lower()
-        if any(k in pos_low for k in _MANAGER_POS_KEYWORDS):
-            return str(r["full_name"])
-    return ""
-
-
-class PublicRequestIn(BaseModel):
-    employee_code: str = ""
-    full_name: str = ""
-    phone: str = ""
-    manager_name: str = ""
-    request_type: str
-    sub_type: str = ""
-    start_date: str
-    end_date: str = ""
-    duration_text: str = ""
-    days_or_hours: float = 1
-    reason: str
-
-
-class PublicRequestLookupIn(BaseModel):
-    request_id: int
-    verify: str
-
-
-class ManagerLoginIn(BaseModel):
-    code_or_name: str
-    phone: str
-
-
-class ManagerDecisionIn(BaseModel):
-    action: str
-    note: str = ""
-
-
-class ManagerSubmitRequestIn(BaseModel):
-    employee_id: int
-    request_type: str
-    sub_type: str = ""
-    start_date: str
-    end_date: str = ""
-    duration_text: str = ""
-    days_or_hours: float = 1
-    reason: str
-
-
 @app.post("/api/public/requests")
-def submit_public_hr_request(payload: PublicRequestIn):
+def submit_public_hr_request(payload: PublicRequestIn, request: Request):
+    check_rate_limit(f"pub_req:{get_client_ip(request)}", max_requests=25, window_seconds=300)
     code_q = (payload.employee_code or "").strip()
-    name_q = (payload.full_name or "").strip()
+    name_q = re.sub(r"\s+", " ", (payload.full_name or "")).strip()
     phone_q = re.sub(r"\D+", "", payload.phone or "")
     if not code_q and not name_q:
         raise HTTPException(status_code=400, detail="Vui lòng nhập Mã nhân viên hoặc Họ và tên")
     if not (payload.reason or "").strip():
         raise HTTPException(status_code=400, detail="Vui lòng nhập lý do chi tiết")
+    end_date = (payload.end_date or "").strip() or payload.start_date.strip()
+    if payload.start_date.strip() and end_date and end_date < payload.start_date.strip():
+        raise HTTPException(status_code=400, detail="Ngày kết thúc không được nhỏ hơn ngày bắt đầu")
 
     conn = get_conn()
     try:
@@ -601,10 +437,11 @@ def submit_public_hr_request(payload: PublicRequestIn):
         if not emp and phone_q:
             for r in conn.execute("SELECT * FROM employees WHERE phone != ''").fetchall():
                 if re.sub(r"\D+", "", str(r["phone"] or "")) == phone_q:
-                    if not name_q or name_q.lower() in str(r["full_name"] or "").lower() or str(r["full_name"] or "").lower() in name_q.lower():
+                    r_name = re.sub(r"\s+", " ", str(r["full_name"] or "")).strip()
+                    if not name_q or name_q.lower() == r_name.lower():
                         emp = r
                         break
-        if not emp and name_q:
+        if not emp and name_q and not phone_q:
             matches = conn.execute("SELECT * FROM employees WHERE LOWER(TRIM(full_name))=LOWER(?)", (name_q,)).fetchall()
             if len(matches) == 1:
                 emp = matches[0]
@@ -614,14 +451,12 @@ def submit_public_hr_request(payload: PublicRequestIn):
         if not emp:
             raise HTTPException(
                 status_code=404,
-                detail="Không tìm thấy hồ sơ nhân sự khớp với Họ tên / SĐT / Mã NV. Vui lòng kiểm tra lại với HCNS.",
+                detail="Không tìm thấy hồ sơ nhân sự khớp chính xác Họ tên / SĐT / Mã NV. Vui lòng kiểm tra lại với HCNS.",
             )
 
         now_str = date.today().isoformat()
-        end_date = (payload.end_date or "").strip() or payload.start_date
-        nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM hr_requests").fetchone()[0]
-        rcode = f"DN-{date.today().year}-{nxt:03d}"
-        mgr_label = _resolve_manager_label(conn, emp, payload.manager_name)
+        rcode = generate_unique_code(conn, "hr_requests", "request_code", f"DN-{date.today().year}-", width=3)
+        mgr_label = resolve_manager_label(conn, emp, payload.manager_name)
         cur = conn.execute(
             """
             INSERT INTO hr_requests (
@@ -644,6 +479,7 @@ def submit_public_hr_request(payload: PublicRequestIn):
                 now_str,
             ),
         )
+        log_audit(conn, emp["full_name"], "public_submit", "hr_request", cur.lastrowid, f"{rcode} ({payload.request_type})")
         conn.commit()
         return {
             "ok": True,
@@ -660,7 +496,8 @@ def submit_public_hr_request(payload: PublicRequestIn):
 
 
 @app.post("/api/public/request-status")
-def check_public_request_status(payload: PublicRequestLookupIn):
+def check_public_request_status(payload: PublicRequestLookupIn, request: Request):
+    check_rate_limit(f"pub_lookup:{get_client_ip(request)}", max_requests=30, window_seconds=300)
     verify_raw = (payload.verify or "").strip()
     verify_digits = re.sub(r"\D+", "", verify_raw)
     if not verify_raw:
@@ -685,8 +522,8 @@ def check_public_request_status(payload: PublicRequestLookupIn):
 
         emp_code = str(row["emp_code"] or "").strip()
         emp_phone_digits = re.sub(r"\D+", "", str(row["emp_phone"] or ""))
-        code_ok = bool(emp_code and verify_raw.lower() == emp_code.lower())
-        phone_ok = bool(verify_digits and emp_phone_digits and verify_digits == emp_phone_digits)
+        code_ok = bool(emp_code and hmac.compare_digest(verify_raw.lower(), emp_code.lower()))
+        phone_ok = bool(verify_digits and emp_phone_digits and hmac.compare_digest(verify_digits, emp_phone_digits))
         if not (code_ok or phone_ok):
             raise HTTPException(status_code=403, detail="Mã NV hoặc SĐT xác minh không khớp với đơn này")
 
@@ -711,37 +548,59 @@ def check_public_request_status(payload: PublicRequestLookupIn):
 
 
 @app.post("/api/public/manager/login")
-def manager_portal_login(payload: ManagerLoginIn):
-    ident = (payload.code_or_name or "").strip()
+def manager_portal_login(payload: ManagerLoginIn, request: Request):
+    ip = get_client_ip(request)
+    ident = re.sub(r"\s+", " ", (payload.code_or_name or "")).strip()
     phone_q = re.sub(r"\D+", "", payload.phone or "")
+    check_rate_limit(f"mgr_login:{ip}", max_requests=15, window_seconds=300)
     if not ident or not phone_q:
         raise HTTPException(status_code=400, detail="Vui lòng nhập Mã NV / Họ tên và Số điện thoại")
 
     conn = get_conn()
     try:
-        mgr = conn.execute(
+        candidates = conn.execute(
             "SELECT * FROM employees WHERE LOWER(code)=LOWER(?) OR LOWER(TRIM(full_name))=LOWER(?)",
             (ident, ident),
-        ).fetchone()
-        if not mgr:
+        ).fetchall()
+        if not candidates:
             raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ quản lý")
-        mgr_phone = re.sub(r"\D+", "", str(mgr["phone"] or ""))
-        if not mgr_phone or mgr_phone != phone_q:
+
+        phone_matches = [
+            c for c in candidates
+            if re.sub(r"\D+", "", str(c["phone"] or "")) == phone_q and phone_q
+        ]
+        if not phone_matches:
             raise HTTPException(status_code=401, detail="Số điện thoại xác minh không khớp")
-        if not _is_manager_employee(conn, mgr):
+        if len(phone_matches) > 1:
+            raise HTTPException(status_code=400, detail="Có nhiều hồ sơ trùng tên và SĐT, vui lòng đăng nhập bằng Mã NV")
+
+        mgr = phone_matches[0]
+        if not is_manager_employee(conn, mgr):
             raise HTTPException(status_code=403, detail="Tài khoản này chưa được phân quyền chức danh Quản lý / Trưởng phòng")
 
+        stored_pin_hash = str(mgr["manager_pin_hash"] or "") if "manager_pin_hash" in mgr.keys() else ""
+        if stored_pin_hash:
+            if not (payload.pin or "").strip():
+                raise HTTPException(status_code=401, detail="Tài khoản này đã bật mã PIN bảo vệ, vui lòng nhập mã PIN")
+            if not verify_pin_pbkdf2(payload.pin.strip(), stored_pin_hash):
+                raise HTTPException(status_code=401, detail="Mã PIN quản lý không chính xác")
+
         mgr_dict = dict(mgr)
-        all_emps = _rows_to_dicts(conn.execute("SELECT id, code, full_name, department, position, manager_name, status FROM employees WHERE status != 'Đã nghỉ việc' ORDER BY id ASC").fetchall())
+        all_emps = rows_to_dicts(
+            conn.execute(
+                "SELECT id, code, full_name, department, position, manager_name, status FROM employees WHERE status != 'Đã nghỉ việc' ORDER BY id ASC"
+            ).fetchall()
+        )
         team_members = [
             {k: e[k] for k in ("id", "code", "full_name", "department", "position")}
             for e in all_emps
-            if _is_subordinate_for_manager(mgr_dict, e)
+            if is_subordinate_for_manager(mgr_dict, e)
         ]
-        token = _sign_manager_token(conn, mgr_dict["id"])
+        token = sign_manager_token(conn, mgr_dict["id"])
         return {
             "ok": True,
             "token": token,
+            "has_pin": bool(stored_pin_hash),
             "manager": {
                 "id": mgr_dict["id"],
                 "code": mgr_dict["code"],
@@ -755,16 +614,36 @@ def manager_portal_login(payload: ManagerLoginIn):
         conn.close()
 
 
+@app.post("/api/public/manager/set-pin")
+def manager_set_pin(payload: ManagerSetPinIn, request: Request):
+    token = request.headers.get("X-Manager-Token", "")
+    pin = (payload.pin or "").strip()
+    if pin and len(pin) < 4:
+        raise HTTPException(status_code=400, detail="Mã PIN cần tối thiểu 4 ký tự")
+    conn = get_conn()
+    try:
+        mgr = verify_manager_token(conn, token)
+        if not mgr:
+            raise HTTPException(status_code=401, detail="Phiên đăng nhập quản lý hết hạn hoặc không hợp lệ")
+        pin_hash = hash_pin_pbkdf2(pin) if pin else ""
+        conn.execute("UPDATE employees SET manager_pin_hash=? WHERE id=?", (pin_hash, mgr["id"]))
+        log_audit(conn, mgr["full_name"], "set_manager_pin", "employee", mgr["id"], "Bật/đổi PIN" if pin else "Tắt PIN")
+        conn.commit()
+        return {"ok": True, "has_pin": bool(pin_hash)}
+    finally:
+        conn.close()
+
+
 @app.get("/api/public/manager/requests")
 def manager_list_team_requests(request: Request, status: str = ""):
     token = request.headers.get("X-Manager-Token", "")
     conn = get_conn()
     try:
-        mgr = _verify_manager_token(conn, token)
+        mgr = verify_manager_token(conn, token)
         if not mgr:
             raise HTTPException(status_code=401, detail="Phiên đăng nhập quản lý hết hạn hoặc không hợp lệ")
 
-        rows = _rows_to_dicts(
+        rows = rows_to_dicts(
             conn.execute(
                 """
                 SELECT r.*, e.code as emp_code, e.full_name, e.department, e.position, e.manager_name
@@ -777,7 +656,7 @@ def manager_list_team_requests(request: Request, status: str = ""):
         filtered = []
         for r in rows:
             emp_stub = {"id": r["employee_id"], "department": r["department"], "manager_name": r.get("manager_name", "")}
-            if _is_subordinate_for_manager(mgr, emp_stub, r):
+            if is_subordinate_for_manager(mgr, emp_stub, r):
                 if status and r["status"] != status:
                     continue
                 filtered.append({
@@ -814,7 +693,7 @@ def manager_decide_request(req_id: int, payload: ManagerDecisionIn, request: Req
         raise HTTPException(status_code=400, detail="Hành động không hợp lệ")
     conn = get_conn()
     try:
-        mgr = _verify_manager_token(conn, token)
+        mgr = verify_manager_token(conn, token)
         if not mgr:
             raise HTTPException(status_code=401, detail="Phiên đăng nhập quản lý hết hạn hoặc không hợp lệ")
 
@@ -830,7 +709,7 @@ def manager_decide_request(req_id: int, payload: ManagerDecisionIn, request: Req
             raise HTTPException(status_code=404, detail="Không tìm thấy đơn từ")
         row_d = dict(row)
         emp_stub = {"id": row_d["employee_id"], "department": row_d["department"], "manager_name": row_d.get("manager_name", "")}
-        if not _is_subordinate_for_manager(mgr, emp_stub, row_d):
+        if not is_subordinate_for_manager(mgr, emp_stub, row_d):
             raise HTTPException(status_code=403, detail="Bạn không quản lý nhân sự của đơn này")
         if row_d["status"] != "Chờ quản lý duyệt":
             raise HTTPException(status_code=400, detail="Đơn này đã được xử lý trước đó")
@@ -845,6 +724,7 @@ def manager_decide_request(req_id: int, payload: ManagerDecisionIn, request: Req
             """,
             (new_status, mgr["full_name"], today_str, (payload.note or "").strip(), req_id),
         )
+        log_audit(conn, mgr["full_name"], f"manager_{payload.action}", "hr_request", req_id, new_status)
         conn.commit()
         return {"ok": True, "status": new_status, "manager_approver": mgr["full_name"], "manager_reviewed_at": today_str}
     finally:
@@ -858,7 +738,7 @@ def manager_submit_for_employee(payload: ManagerSubmitRequestIn, request: Reques
         raise HTTPException(status_code=400, detail="Vui lòng nhập lý do chi tiết")
     conn = get_conn()
     try:
-        mgr = _verify_manager_token(conn, token)
+        mgr = verify_manager_token(conn, token)
         if not mgr:
             raise HTTPException(status_code=401, detail="Phiên đăng nhập quản lý hết hạn hoặc không hợp lệ")
 
@@ -866,13 +746,14 @@ def manager_submit_for_employee(payload: ManagerSubmitRequestIn, request: Reques
         if not emp:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
         emp_d = dict(emp)
-        if not _is_subordinate_for_manager(mgr, emp_d):
+        if not is_subordinate_for_manager(mgr, emp_d):
             raise HTTPException(status_code=403, detail="Bạn không quản lý nhân sự này")
 
         now_str = date.today().isoformat()
-        end_date = (payload.end_date or "").strip() or payload.start_date
-        nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM hr_requests").fetchone()[0]
-        rcode = f"DN-{date.today().year}-{nxt:03d}"
+        end_date = (payload.end_date or "").strip() or payload.start_date.strip()
+        if end_date < payload.start_date.strip():
+            raise HTTPException(status_code=400, detail="Ngày kết thúc không được nhỏ hơn ngày bắt đầu")
+        rcode = generate_unique_code(conn, "hr_requests", "request_code", f"DN-{date.today().year}-", width=3)
         cur = conn.execute(
             """
             INSERT INTO hr_requests (
@@ -889,6 +770,7 @@ def manager_submit_for_employee(payload: ManagerSubmitRequestIn, request: Reques
                 mgr["full_name"], now_str, now_str,
             ),
         )
+        log_audit(conn, mgr["full_name"], "manager_submit", "hr_request", cur.lastrowid, f"{rcode} cho {emp_d['full_name']}")
         conn.commit()
         return {"ok": True, "request_id": cur.lastrowid, "request_code": rcode, "status": "Chờ duyệt"}
     finally:
@@ -898,17 +780,15 @@ def manager_submit_for_employee(payload: ManagerSubmitRequestIn, request: Reques
 # ---------- Dashboard & Bootstrap ----------
 
 def _build_dashboard_data(conn, month: Optional[str] = None, include_employees: bool = False) -> Dict[str, Any]:
-    active_month = month or date.today().strftime("%Y-%m")
+    active_month = _default_month(month)
     queries = [
         ("SELECT DISTINCT month FROM kpi_evaluations ORDER BY month", ()),
         ("SELECT COUNT(*) FROM employees WHERE status IN ('Đang làm việc', 'Thử việc')", ()),
         ("SELECT COUNT(*) FROM employees WHERE status = 'Đã nghỉ việc'", ()),
-        ("SELECT id, end_date, status FROM contracts", ()),
         (
             """
             SELECT c.*, e.full_name, e.code, e.department
             FROM contracts c JOIN employees e ON c.employee_id = e.id
-            WHERE c.status IN ('Sắp hết hạn', 'Đã hết hạn')
             ORDER BY c.end_date ASC
             """,
             (),
@@ -997,41 +877,30 @@ def _build_dashboard_data(conn, month: Optional[str] = None, include_employees: 
                 ),
             ],
         )
-        kpi_rows = _rows_to_dicts(c_kpi.fetchall())
+        kpi_rows = rows_to_dicts(c_kpi.fetchall())
         payroll_sum = c_pay.fetchone()[0]
-        branch_averages = _rows_to_dicts(c_br.fetchall())
+        branch_averages = rows_to_dicts(c_br.fetchall())
     else:
-        kpi_rows = _rows_to_dicts(batch_cursors[7].fetchall())
-        payroll_sum = batch_cursors[9].fetchone()[0]
-        branch_averages = _rows_to_dicts(batch_cursors[12].fetchall())
+        kpi_rows = rows_to_dicts(batch_cursors[6].fetchall())
+        payroll_sum = batch_cursors[8].fetchone()[0]
+        branch_averages = rows_to_dicts(batch_cursors[11].fetchall())
 
     total_active = batch_cursors[1].fetchone()[0]
     total_left = batch_cursors[2].fetchone()[0]
-    all_contracts = batch_cursors[3].fetchall()
-    expiring_contracts = _rows_to_dicts(batch_cursors[4].fetchall())
-    pending_requests = _rows_to_dicts(batch_cursors[5].fetchall())
-    dept_counts = _rows_to_dicts(batch_cursors[6].fetchall())
-    monthly_trends = _rows_to_dicts(batch_cursors[8].fetchall())
-    open_candidates = batch_cursors[10].fetchone()[0]
-    hired_ready_candidates = batch_cursors[11].fetchone()[0]
-    employees_list = _rows_to_dicts(batch_cursors[13].fetchall()) if include_employees else None
+    all_contracts = rows_to_dicts(batch_cursors[3].fetchall())
+    pending_requests = rows_to_dicts(batch_cursors[4].fetchall())
+    dept_counts = rows_to_dicts(batch_cursors[5].fetchall())
+    monthly_trends = rows_to_dicts(batch_cursors[7].fetchall())
+    open_candidates = batch_cursors[9].fetchone()[0]
+    hired_ready_candidates = batch_cursors[10].fetchone()[0]
+    employees_list = rows_to_dicts(batch_cursors[12].fetchall()) if include_employees else None
 
-    contract_updates = []
+    # Compute contract status purely in memory on GET (no write-on-GET)
+    expiring_contracts = []
     for c in all_contracts:
-        new_st = compute_contract_status(c["end_date"], c["status"])
-        if new_st != c["status"]:
-            contract_updates.append(("UPDATE contracts SET status=? WHERE id=?", (new_st, c["id"])))
-    if contract_updates:
-        exec_batch(conn, contract_updates)
-        conn.commit()
-        expiring_contracts = _rows_to_dicts(conn.execute(
-            """
-            SELECT c.*, e.full_name, e.code, e.department
-            FROM contracts c JOIN employees e ON c.employee_id = e.id
-            WHERE c.status IN ('Sắp hết hạn', 'Đã hết hạn')
-            ORDER BY c.end_date ASC
-            """
-        ).fetchall())
+        c["status"] = compute_contract_status(c["end_date"], c["status"])
+        if c["status"] in ("Sắp hết hạn", "Đã hết hạn"):
+            expiring_contracts.append(c)
 
     ranked_kpis = [r for r in kpi_rows if not r["unranked"]]
     avg_kpi = round(sum(r["total_score"] for r in ranked_kpis) / len(ranked_kpis), 1) if ranked_kpis else 0
@@ -1062,7 +931,12 @@ def _build_dashboard_data(conn, month: Optional[str] = None, include_employees: 
         "pending_requests": pending_requests,
     }
     if include_employees:
-        return {"dashboard": dash, "employees": employees_list or [], "months": months}
+        # Strip manager_pin_hash from employee payload
+        sanitized_emps = []
+        for e in (employees_list or []):
+            e.pop("manager_pin_hash", None)
+            sanitized_emps.append(e)
+        return {"dashboard": dash, "employees": sanitized_emps, "months": months}
     return dash
 
 
@@ -1107,7 +981,10 @@ def list_employees(search: str = "", department: str = "", status: str = ""):
             sql += " AND status = ?"
             params.append(status)
         sql += " ORDER BY id ASC"
-        return _rows_to_dicts(conn.execute(sql, params).fetchall())
+        out = rows_to_dicts(conn.execute(sql, params).fetchall())
+        for e in out:
+            e["has_manager_pin"] = bool(e.pop("manager_pin_hash", ""))
+        return out
     finally:
         conn.close()
 
@@ -1130,13 +1007,15 @@ def get_employee_detail(emp_id: int):
         emp = c_emp.fetchone()
         if not emp:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
+        emp_dict = dict(emp)
+        emp_dict["has_manager_pin"] = bool(emp_dict.pop("manager_pin_hash", ""))
         return {
-            "employee": dict(emp),
-            "contracts": _rows_to_dicts(c_con.fetchall()),
-            "bhxh": _rows_to_dicts(c_bhxh.fetchall()),
-            "kpis": _rows_to_dicts(c_kpi.fetchall()),
-            "requests": _rows_to_dicts(c_req.fetchall()),
-            "rewards": _rows_to_dicts(c_rew.fetchall()),
+            "employee": emp_dict,
+            "contracts": rows_to_dicts(c_con.fetchall()),
+            "bhxh": rows_to_dicts(c_bhxh.fetchall()),
+            "kpis": rows_to_dicts(c_kpi.fetchall()),
+            "requests": rows_to_dicts(c_req.fetchall()),
+            "rewards": rows_to_dicts(c_rew.fetchall()),
         }
     finally:
         conn.close()
@@ -1147,30 +1026,33 @@ def create_employee(payload: EmployeeIn):
     conn = get_conn()
     try:
         clean = normalize_employee_fields(payload.model_dump())
-        code = clean.get("code") or payload.code
+        code = (clean.get("code") or payload.code or "").strip()
         if not code:
-            nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM employees").fetchone()[0]
-            code = f"ADN-{nxt:03d}"
+            code = generate_unique_code(conn, "employees", "code", "ADN-", width=3)
+        pin_hash = hash_pin_pbkdf2(payload.manager_pin.strip()) if (payload.manager_pin or "").strip() else ""
         cur = conn.execute(
             """
             INSERT INTO employees (
                 code, full_name, gender, dob, cccd, cccd_date, cccd_place,
-                phone, email, contact_other, address, department, position, manager_name, join_date, status,
+                phone, email, contact_other, address, department, position, manager_name, manager_pin_hash, join_date, status,
                 base_salary, allowance, bank_account, bank_name, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 code, clean["full_name"], clean["gender"], clean["dob"], clean["cccd"],
                 clean["cccd_date"], clean["cccd_place"], clean["phone"], clean["email"],
                 clean["contact_other"], clean["address"], clean["department"], clean["position"],
-                clean["manager_name"],
+                clean["manager_name"], pin_hash,
                 clean["join_date"] or date.today().isoformat(), payload.status,
                 payload.base_salary, payload.allowance, payload.bank_account,
                 payload.bank_name, clean["notes"],
             ),
         )
+        log_audit(conn, "admin", "create", "employee", cur.lastrowid, f"{code} - {clean['full_name']}")
         conn.commit()
-        return dict(conn.execute("SELECT * FROM employees WHERE id=?", (cur.lastrowid,)).fetchone())
+        emp_dict = dict(conn.execute("SELECT * FROM employees WHERE id=?", (cur.lastrowid,)).fetchone())
+        emp_dict["has_manager_pin"] = bool(emp_dict.pop("manager_pin_hash", ""))
+        return emp_dict
     finally:
         conn.close()
 
@@ -1185,7 +1067,13 @@ def import_employees_bulk(payload: EmployeeImportIn):
 
         existing_rows = conn.execute("SELECT * FROM employees").fetchall()
         used_codes = {str(r["code"]).strip().upper() for r in existing_rows if r["code"]}
-        next_num = max((int(r["id"]) for r in existing_rows), default=0) + 1
+        max_num = 0
+        for r in existing_rows:
+            m = re.match(r"^ADN-(\d+)$", str(r["code"] or "").strip(), re.IGNORECASE)
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+            max_num = max(max_num, int(r["id"]))
+        next_num = max_num + 1
 
         by_code: Dict[str, Dict[str, Any]] = {}
         by_phone: Dict[str, Dict[str, Any]] = {}
@@ -1342,6 +1230,7 @@ def import_employees_bulk(payload: EmployeeImportIn):
 
         if stmts:
             exec_batch(conn, stmts)
+        log_audit(conn, "admin", "bulk_import", "employee", "", f"created={created}, updated={updated}, skipped={skipped}")
         conn.commit()
         return {"ok": True, "created": created, "updated": updated, "skipped": skipped, "total": created + updated}
     finally:
@@ -1356,25 +1245,49 @@ def update_employee(emp_id: int, payload: EmployeeIn):
         if not exists:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
         clean = normalize_employee_fields(payload.model_dump())
-        conn.execute(
-            """
-            UPDATE employees SET
-                full_name=?, gender=?, dob=?, cccd=?, cccd_date=?, cccd_place=?,
-                phone=?, email=?, contact_other=?, address=?, department=?, position=?, manager_name=?, join_date=?,
-                status=?, base_salary=?, allowance=?, bank_account=?, bank_name=?, notes=?
-            WHERE id=?
-            """,
-            (
-                clean["full_name"], clean["gender"], clean["dob"], clean["cccd"],
-                clean["cccd_date"], clean["cccd_place"], clean["phone"], clean["email"],
-                clean["contact_other"], clean["address"], clean["department"], clean["position"],
-                clean["manager_name"], clean["join_date"],
-                payload.status, payload.base_salary, payload.allowance, payload.bank_account,
-                payload.bank_name, clean["notes"], emp_id,
-            ),
-        )
+        if payload.manager_pin is not None:
+            pin_val = payload.manager_pin.strip()
+            pin_hash = hash_pin_pbkdf2(pin_val) if pin_val else ""
+            conn.execute(
+                """
+                UPDATE employees SET
+                    full_name=?, gender=?, dob=?, cccd=?, cccd_date=?, cccd_place=?,
+                    phone=?, email=?, contact_other=?, address=?, department=?, position=?, manager_name=?, manager_pin_hash=?, join_date=?,
+                    status=?, base_salary=?, allowance=?, bank_account=?, bank_name=?, notes=?
+                WHERE id=?
+                """,
+                (
+                    clean["full_name"], clean["gender"], clean["dob"], clean["cccd"],
+                    clean["cccd_date"], clean["cccd_place"], clean["phone"], clean["email"],
+                    clean["contact_other"], clean["address"], clean["department"], clean["position"],
+                    clean["manager_name"], pin_hash, clean["join_date"],
+                    payload.status, payload.base_salary, payload.allowance, payload.bank_account,
+                    payload.bank_name, clean["notes"], emp_id,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE employees SET
+                    full_name=?, gender=?, dob=?, cccd=?, cccd_date=?, cccd_place=?,
+                    phone=?, email=?, contact_other=?, address=?, department=?, position=?, manager_name=?, join_date=?,
+                    status=?, base_salary=?, allowance=?, bank_account=?, bank_name=?, notes=?
+                WHERE id=?
+                """,
+                (
+                    clean["full_name"], clean["gender"], clean["dob"], clean["cccd"],
+                    clean["cccd_date"], clean["cccd_place"], clean["phone"], clean["email"],
+                    clean["contact_other"], clean["address"], clean["department"], clean["position"],
+                    clean["manager_name"], clean["join_date"],
+                    payload.status, payload.base_salary, payload.allowance, payload.bank_account,
+                    payload.bank_name, clean["notes"], emp_id,
+                ),
+            )
+        log_audit(conn, "admin", "update", "employee", emp_id, clean["full_name"])
         conn.commit()
-        return dict(conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone())
+        emp_dict = dict(conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone())
+        emp_dict["has_manager_pin"] = bool(emp_dict.pop("manager_pin_hash", ""))
+        return emp_dict
     finally:
         conn.close()
 
@@ -1424,6 +1337,7 @@ def clear_all_employees():
                 ("DELETE FROM employees", ()),
             ],
         )
+        log_audit(conn, "admin", "clear_all", "employee", "", f"deleted={cnt}")
         conn.commit()
         return {"ok": True, "deleted": cnt}
     finally:
@@ -1454,6 +1368,7 @@ def reset_all_system_data():
                 ("DELETE FROM sync_meta WHERE key != 'public_token_secret'", ()),
             ],
         )
+        log_audit(conn, "admin", "system_reset", "system", "", "Xóa sạch toàn bộ dữ liệu hệ thống")
         conn.commit()
         return {"ok": True}
     finally:
@@ -1464,7 +1379,10 @@ def reset_all_system_data():
 def delete_employee(emp_id: int):
     conn = get_conn()
     try:
+        emp = conn.execute("SELECT code, full_name FROM employees WHERE id=?", (emp_id,)).fetchone()
         conn.execute("DELETE FROM employees WHERE id=?", (emp_id,))
+        if emp:
+            log_audit(conn, "admin", "delete", "employee", emp_id, f"{emp['code']} - {emp['full_name']}")
         conn.commit()
         return {"ok": True}
     finally:
@@ -1485,13 +1403,9 @@ def list_contracts(status: str = "", department: str = ""):
             """
         ).fetchall()
         out = []
-        updates = []
         for r in rows:
             d = dict(r)
-            new_st = compute_contract_status(d["end_date"], d["status"])
-            if new_st != d["status"]:
-                updates.append(("UPDATE contracts SET status=? WHERE id=?", (new_st, d["id"])))
-                d["status"] = new_st
+            d["status"] = compute_contract_status(d["end_date"], d["status"])
             if status and d["status"] != status:
                 continue
             if department and d["department"] != department:
@@ -1504,9 +1418,6 @@ def list_contracts(status: str = "", department: str = ""):
             else:
                 d["days_left"] = None
             out.append(d)
-        if updates:
-            exec_batch(conn, updates)
-            conn.commit()
         return out
     finally:
         conn.close()
@@ -1516,10 +1427,9 @@ def list_contracts(status: str = "", department: str = ""):
 def create_contract(payload: ContractIn):
     conn = get_conn()
     try:
-        cno = payload.contract_no
+        cno = (payload.contract_no or "").strip()
         if not cno:
-            nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM contracts").fetchone()[0]
-            cno = f"HĐLĐ-{date.today().year}/{nxt:03d}"
+            cno = generate_unique_code(conn, "contracts", "contract_no", f"HĐLĐ-{date.today().year}/", width=3)
         st = compute_contract_status(payload.end_date, payload.status)
         cur = conn.execute(
             """
@@ -1528,6 +1438,7 @@ def create_contract(payload: ContractIn):
             """,
             (cno, payload.employee_id, payload.contract_type, payload.signed_date, payload.start_date, payload.end_date, payload.salary, st, payload.notes),
         )
+        log_audit(conn, "admin", "create", "contract", cur.lastrowid, f"{cno} (NV #{payload.employee_id})")
         conn.commit()
         return {"id": cur.lastrowid, "contract_no": cno, "status": st}
     finally:
@@ -1541,20 +1452,36 @@ def renew_contract(contract_id: int, payload: ContractRenewIn):
         old = conn.execute("SELECT * FROM contracts WHERE id=?", (contract_id,)).fetchone()
         if not old:
             raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng")
-        conn.execute("UPDATE contracts SET status='Đã thanh lý' WHERE id=?", (contract_id,))
-        nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM contracts").fetchone()[0]
-        cno = f"HĐLĐ-{date.today().year}/{nxt:03d}"
+        cno = generate_unique_code(conn, "contracts", "contract_no", f"HĐLĐ-{date.today().year}/", width=3)
         st = compute_contract_status(payload.end_date, "Đang hiệu lực")
-        cur = conn.execute(
-            """
-            INSERT INTO contracts (contract_no, employee_id, contract_type, signed_date, start_date, end_date, salary, status, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (cno, old["employee_id"], payload.contract_type, date.today().isoformat(), payload.start_date, payload.end_date, payload.salary, st, payload.notes or f"Gia hạn từ {old['contract_no']}"),
+        exec_batch(
+            conn,
+            [
+                ("UPDATE contracts SET status='Đã thanh lý' WHERE id=?", (contract_id,)),
+                (
+                    """
+                    INSERT INTO contracts (contract_no, employee_id, contract_type, signed_date, start_date, end_date, salary, status, notes)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cno,
+                        old["employee_id"],
+                        payload.contract_type,
+                        date.today().isoformat(),
+                        payload.start_date,
+                        payload.end_date,
+                        payload.salary,
+                        st,
+                        payload.notes or f"Gia hạn từ {old['contract_no']}",
+                    ),
+                ),
+                ("UPDATE employees SET base_salary=? WHERE id=?", (payload.salary, old["employee_id"])),
+            ],
         )
-        conn.execute("UPDATE employees SET base_salary=? WHERE id=?", (payload.salary, old["employee_id"]))
+        log_audit(conn, "admin", "renew", "contract", contract_id, f"{old['contract_no']} -> {cno}")
         conn.commit()
-        return {"id": cur.lastrowid, "contract_no": cno, "status": st}
+        new_row = conn.execute("SELECT id FROM contracts WHERE contract_no=?", (cno,)).fetchone()
+        return {"id": new_row["id"] if new_row else None, "contract_no": cno, "status": st}
     finally:
         conn.close()
 
@@ -1564,6 +1491,7 @@ def delete_contract(contract_id: int):
     conn = get_conn()
     try:
         conn.execute("DELETE FROM contracts WHERE id=?", (contract_id,))
+        log_audit(conn, "admin", "delete", "contract", contract_id)
         conn.commit()
         return {"ok": True}
     finally:
@@ -1589,7 +1517,7 @@ def list_bhxh(status: str = "", department: str = ""):
             sql += " AND e.department = ?"
             params.append(department)
         sql += " ORDER BY s.id ASC"
-        rows = _rows_to_dicts(conn.execute(sql, params).fetchall())
+        rows = rows_to_dicts(conn.execute(sql, params).fetchall())
         for r in rows:
             r["company_amount"] = round(r["salary_base"] * r["company_rate"] / 100.0)
             r["employee_amount"] = round(r["salary_base"] * r["employee_rate"] / 100.0)
@@ -1660,9 +1588,9 @@ def delete_bhxh(bhxh_id: int):
 def get_recruitment_sync_info():
     conn = get_conn()
     try:
-        cfg = _read_recruitment_firebase_config()
+        cfg = read_recruitment_firebase_config(RECRUITMENT_DIR)
         row = conn.execute("SELECT value FROM sync_meta WHERE key='recruitment_last_sync'").fetchone()
-        firebase_url = f"{cfg['endpoint']}/tuyen_dung_backups/{cfg['workspace']}/latest.json"
+        firebase_url = f"{cfg['endpoint']}/tuyen_dung_backups/{cfg['workspace']}/latest.json" if cfg["endpoint"] else ""
         return {
             "recruitment_mounted": RECRUITMENT_DIR.exists(),
             "recruitment_web_url": "/tuyen-dung/" if RECRUITMENT_DIR.exists() else "",
@@ -1679,7 +1607,7 @@ def get_recruitment_sync_info():
 def bridge_sync_candidates(payload: BridgeSyncIn):
     conn = get_conn()
     try:
-        return _upsert_external_candidates(conn, payload.candidates, source_system=payload.source)
+        return upsert_external_candidates(conn, payload.candidates, source_system=payload.source)
     finally:
         conn.close()
 
@@ -1688,9 +1616,9 @@ def bridge_sync_candidates(payload: BridgeSyncIn):
 def sync_candidates_from_python_workspace():
     conn = get_conn()
     try:
-        ws = _td_read_workspace(conn)
+        ws = td_read_workspace(conn)
         items = ws.get("data") or []
-        res = _upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung")
+        res = upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung")
         res["total_in_workspace"] = len(items)
         return res
     finally:
@@ -1699,7 +1627,9 @@ def sync_candidates_from_python_workspace():
 
 @app.post("/api/recruitment/sync-firebase")
 def sync_candidates_from_firebase():
-    cfg = _read_recruitment_firebase_config()
+    cfg = read_recruitment_firebase_config(RECRUITMENT_DIR)
+    if not cfg["endpoint"]:
+        raise HTTPException(status_code=400, detail="Chưa cấu hình Firebase endpoint trong config.js")
     url = f"{cfg['endpoint']}/tuyen_dung_backups/{cfg['workspace']}/latest.json"
     try:
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
@@ -1712,7 +1642,7 @@ def sync_candidates_from_firebase():
     items = data.get("data", []) if isinstance(data, dict) else []
     conn = get_conn()
     try:
-        res = _upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung")
+        res = upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung")
         res["total_in_cloud"] = len(items)
         return res
     finally:
@@ -1736,268 +1666,19 @@ async def import_recruitment_json(file: UploadFile = File(...)):
 
     conn = get_conn()
     try:
-        return _upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung")
+        return upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung")
     finally:
         conn.close()
 
 
 # ---------- Python-backed Recruitment Workspace (/api/tuyen-dung/*) ----------
 
-TD_SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
-
-
-class RecruitmentWorkspaceSyncIn(BaseModel):
-    data: List[Dict[str, Any]] = Field(default_factory=list)
-    customBank: Dict[str, Any] = Field(default_factory=dict)
-    deletedIds: Dict[str, Any] = Field(default_factory=dict)
-    lastSyncTs: int = 0
-    createSnapshot: bool = False
-    snapshotLabel: str = "Tự động sao lưu"
-    device: str = "Trình duyệt"
-    forceRestore: bool = False
-
-
-class RecruitmentSnapshotIn(BaseModel):
-    timestamp: Optional[int] = None
-    savedAt: str = ""
-    device: str = "Trình duyệt"
-    label: str = "Sao lưu thủ công"
-    count: Optional[int] = None
-    data: List[Dict[str, Any]] = Field(default_factory=list)
-    customBank: Dict[str, Any] = Field(default_factory=dict)
-    deletedIds: Dict[str, Any] = Field(default_factory=dict)
-
-
-class RecruitmentPinIn(BaseModel):
-    pinHash: str = ""
-
-
-def _td_now_ms() -> int:
-    return int(time.time() * 1000)
-
-
-def _td_prune_deleted(deleted_map: Dict[str, Any], now_ms: int) -> Dict[str, int]:
-    cutoff = now_ms - TD_SEVEN_DAYS_MS
-    cleaned: Dict[str, int] = {}
-    for k, v in (deleted_map or {}).items():
-        try:
-            ts = int(v or 0)
-        except (TypeError, ValueError):
-            ts = 0
-        if k and ts >= cutoff and ts > 0:
-            cleaned[str(k)] = ts
-    return cleaned
-
-
-def _td_rec_id(item: Dict[str, Any]) -> str:
-    return str(item.get("id") or item.get("key") or "").strip()
-
-
-def _td_read_workspace(conn, now_ms: Optional[int] = None) -> Dict[str, Any]:
-    ts_now = now_ms or _td_now_ms()
-    cutoff = ts_now - TD_SEVEN_DAYS_MS
-    _, c_del, c_cand, c_bank, c_pin = exec_batch(
-        conn,
-        [
-            ("DELETE FROM recruitment_deleted WHERE deleted_ts < ?", (cutoff,)),
-            ("SELECT id, deleted_ts FROM recruitment_deleted", ()),
-            ("SELECT id, payload_json, updated_at_ts FROM recruitment_candidates ORDER BY rowid ASC", ()),
-            ("SELECT key, payload_json, updated_at_ts FROM recruitment_bank ORDER BY rowid ASC", ()),
-            ("SELECT value FROM recruitment_settings WHERE key='pin_hash'", ()),
-        ],
-    )
-
-    deleted_rows = c_del.fetchall()
-    deleted_ids = {r["id"]: int(r["deleted_ts"] or 0) for r in deleted_rows}
-
-    cand_rows = c_cand.fetchall()
-    data: List[Dict[str, Any]] = []
-    for r in cand_rows:
-        try:
-            obj = json.loads(r["payload_json"])
-        except Exception:
-            continue
-        rid = _td_rec_id(obj) or r["id"]
-        upd = int(obj.get("updatedAtTs") or r["updated_at_ts"] or 0)
-        if deleted_ids.get(rid, 0) > upd:
-            continue
-        data.append(obj)
-
-    custom_bank: Dict[str, Any] = {
-        "roles": [],
-        "questions": [],
-        "tests": [],
-        "overrides": {"roles": [], "questions": [], "tests": []},
-    }
-    bank_rows = c_bank.fetchall()
-    prefix_targets = {
-        "role:": custom_bank["roles"],
-        "question:": custom_bank["questions"],
-        "test:": custom_bank["tests"],
-        "ov_role:": custom_bank["overrides"]["roles"],
-        "ov_question:": custom_bank["overrides"]["questions"],
-        "ov_test:": custom_bank["overrides"]["tests"],
-    }
-    for r in bank_rows:
-        raw_key = r["key"]
-        try:
-            obj = json.loads(r["payload_json"])
-        except Exception:
-            continue
-        upd = int(obj.get("updatedAtTs") or r["updated_at_ts"] or 0)
-        rid = _td_rec_id(obj) or raw_key.split(":", 1)[-1]
-        if deleted_ids.get(rid, 0) > upd:
-            continue
-        for prefix, target in prefix_targets.items():
-            if raw_key.startswith(prefix):
-                target.append(obj)
-                break
-
-    pin_row = c_pin.fetchone()
-    pin_hash = pin_row["value"] if pin_row and pin_row["value"] else ""
-
-    return {
-        "data": data,
-        "customBank": custom_bank,
-        "deletedIds": deleted_ids,
-        "pinHash": pin_hash,
-    }
-
-
-def _td_merge_lists(
-    server_list: List[Dict[str, Any]],
-    client_list: List[Dict[str, Any]],
-    merged_deleted: Dict[str, int],
-    last_sync_ts: int,
-) -> Dict[str, Any]:
-    s_map = {_td_rec_id(x): x for x in server_list if isinstance(x, dict) and _td_rec_id(x)}
-    c_map = {_td_rec_id(x): x for x in client_list if isinstance(x, dict) and _td_rec_id(x)}
-    ordered_ids: List[str] = list(s_map.keys())
-    for cid in c_map.keys():
-        if cid not in s_map:
-            ordered_ids.append(cid)
-
-    merged: List[Dict[str, Any]] = []
-    conflicts = 0
-    for rid in ordered_ids:
-        s_item = s_map.get(rid)
-        c_item = c_map.get(rid)
-        s_ts = int((s_item or {}).get("updatedAtTs") or 0)
-        c_ts = int((c_item or {}).get("updatedAtTs") or 0)
-        del_ts = int(merged_deleted.get(rid, 0))
-
-        if s_item and c_item:
-            if last_sync_ts > 0 and s_ts > last_sync_ts and c_ts > last_sync_ts:
-                if json.dumps(s_item, sort_keys=True, ensure_ascii=False) != json.dumps(c_item, sort_keys=True, ensure_ascii=False):
-                    conflicts += 1
-            chosen = c_item if c_ts >= s_ts else s_item
-        else:
-            chosen = c_item or s_item
-
-        if not chosen:
-            continue
-        chosen_ts = int(chosen.get("updatedAtTs") or 0)
-        if del_ts > chosen_ts:
-            continue
-        if del_ts and chosen_ts >= del_ts:
-            merged_deleted.pop(rid, None)
-        merged.append(chosen)
-
-    return {"items": merged, "conflicts": conflicts}
-
-
-def _td_save_workspace(conn, state: Dict[str, Any], now_ms: int) -> None:
-    stmts: List[tuple] = [("DELETE FROM recruitment_candidates", ())]
-    for item in state.get("data") or []:
-        rid = _td_rec_id(item)
-        if not rid:
-            continue
-        upd = int(item.get("updatedAtTs") or now_ms)
-        stmts.append((
-            "INSERT OR REPLACE INTO recruitment_candidates (id, payload_json, updated_at_ts) VALUES (?, ?, ?)",
-            (rid, json.dumps(item, ensure_ascii=False), upd),
-        ))
-
-    stmts.append(("DELETE FROM recruitment_bank", ()))
-    bank = state.get("customBank") or {}
-    overrides = bank.get("overrides") or {}
-    sections = [
-        ("role:", bank.get("roles") or []),
-        ("question:", bank.get("questions") or []),
-        ("test:", bank.get("tests") or []),
-        ("ov_role:", overrides.get("roles") or []),
-        ("ov_question:", overrides.get("questions") or []),
-        ("ov_test:", overrides.get("tests") or []),
-    ]
-    for prefix, items in sections:
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            rid = _td_rec_id(item)
-            if not rid:
-                continue
-            upd = int(item.get("updatedAtTs") or now_ms)
-            stmts.append((
-                "INSERT OR REPLACE INTO recruitment_bank (key, payload_json, updated_at_ts) VALUES (?, ?, ?)",
-                (f"{prefix}{rid}", json.dumps(item, ensure_ascii=False), upd),
-            ))
-
-    stmts.append(("DELETE FROM recruitment_deleted", ()))
-    for del_id, del_ts in (state.get("deletedIds") or {}).items():
-        stmts.append((
-            "INSERT OR REPLACE INTO recruitment_deleted (id, deleted_ts) VALUES (?, ?)",
-            (str(del_id), int(del_ts or 0)),
-        ))
-
-    exec_batch(conn, stmts)
-
-
-def _td_insert_snapshot(
-    conn,
-    state: Dict[str, Any],
-    ts_ms: int,
-    label: str = "Tự động sao lưu",
-    device: str = "Trình duyệt",
-    saved_at: str = "",
-) -> Dict[str, Any]:
-    cutoff = ts_ms - TD_SEVEN_DAYS_MS
-    conn.execute("DELETE FROM recruitment_snapshots WHERE ts < ?", (cutoff,))
-    snap_id = f"snap_{ts_ms}"
-    saved_str = saved_at or datetime.fromtimestamp(ts_ms / 1000).strftime("%d/%m/%Y %H:%M")
-    data = state.get("data") or []
-    snap_payload = {
-        "id": snap_id,
-        "timestamp": ts_ms,
-        "savedAt": saved_str,
-        "device": device or "Trình duyệt",
-        "label": label or "Tự động sao lưu",
-        "count": len(data),
-        "data": data,
-        "customBank": state.get("customBank") or {},
-        "deletedIds": state.get("deletedIds") or {},
-    }
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO recruitment_snapshots (id, ts, label, device, count, payload_json)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (snap_id, ts_ms, snap_payload["label"], snap_payload["device"], len(data), json.dumps(snap_payload, ensure_ascii=False)),
-    )
-    conn.execute(
-        """
-        DELETE FROM recruitment_snapshots
-        WHERE id NOT IN (SELECT id FROM recruitment_snapshots ORDER BY ts DESC LIMIT 60)
-        """
-    )
-    return snap_payload
-
-
 @app.get("/api/tuyen-dung/workspace")
 def get_tuyen_dung_workspace():
     conn = get_conn()
     try:
-        now_ms = _td_now_ms()
-        ws = _td_read_workspace(conn, now_ms=now_ms)
+        now_ms = td_now_ms()
+        ws = td_read_workspace(conn, now_ms=now_ms)
         conn.commit()
         return {"ok": True, "timestamp": now_ms, **ws}
     finally:
@@ -2006,110 +1687,109 @@ def get_tuyen_dung_workspace():
 
 @app.post("/api/tuyen-dung/sync")
 def sync_tuyen_dung_workspace(payload: RecruitmentWorkspaceSyncIn):
-    conn = get_conn()
-    try:
-        now_ms = _td_now_ms()
-        if payload.forceRestore:
-            merged_deleted = _td_prune_deleted(payload.deletedIds, now_ms)
-            client_bank = payload.customBank or {}
-            client_ov = client_bank.get("overrides") or {}
-            merged_state = {
-                "data": payload.data or [],
-                "customBank": {
-                    "roles": client_bank.get("roles") or [],
-                    "questions": client_bank.get("questions") or [],
-                    "tests": client_bank.get("tests") or [],
-                    "overrides": {
-                        "roles": client_ov.get("roles") or [],
-                        "questions": client_ov.get("questions") or [],
-                        "tests": client_ov.get("tests") or [],
+    with _TD_SYNC_LOCK:
+        conn = get_conn()
+        try:
+            now_ms = td_now_ms()
+            if payload.forceRestore:
+                merged_deleted = td_prune_deleted(payload.deletedIds, now_ms)
+                client_bank = payload.customBank or {}
+                client_ov = client_bank.get("overrides") or {}
+                merged_state = {
+                    "data": payload.data or [],
+                    "customBank": {
+                        "roles": client_bank.get("roles") or [],
+                        "questions": client_bank.get("questions") or [],
+                        "tests": client_bank.get("tests") or [],
+                        "overrides": {
+                            "roles": client_ov.get("roles") or [],
+                            "questions": client_ov.get("questions") or [],
+                            "tests": client_ov.get("tests") or [],
+                        },
                     },
-                },
-                "deletedIds": merged_deleted,
-            }
-            conflicts = 0
-            conn.execute("DELETE FROM candidates WHERE source_system='he-thong-tuyen-dung' AND converted_employee_id IS NULL")
-        else:
-            server_ws = _td_read_workspace(conn, now_ms=now_ms)
-            merged_deleted = _td_prune_deleted(
-                {**(server_ws.get("deletedIds") or {}), **(payload.deletedIds or {})},
-                now_ms,
-            )
-            # Keep newest timestamp for overlapping deleted IDs
-            for k in list(merged_deleted.keys()):
-                s_del = int((server_ws.get("deletedIds") or {}).get(k, 0))
-                c_del = int((payload.deletedIds or {}).get(k, 0))
-                merged_deleted[k] = max(s_del, c_del)
+                    "deletedIds": merged_deleted,
+                }
+                conflicts = 0
+                conn.execute("DELETE FROM candidates WHERE source_system='he-thong-tuyen-dung' AND converted_employee_id IS NULL")
+            else:
+                server_ws = td_read_workspace(conn, now_ms=now_ms)
+                merged_deleted = td_prune_deleted(
+                    {**(server_ws.get("deletedIds") or {}), **(payload.deletedIds or {})},
+                    now_ms,
+                )
+                for k in list(merged_deleted.keys()):
+                    s_del = int((server_ws.get("deletedIds") or {}).get(k, 0))
+                    c_del = int((payload.deletedIds or {}).get(k, 0))
+                    merged_deleted[k] = max(s_del, c_del)
 
-            c_bank = payload.customBank or {}
-            s_bank = server_ws.get("customBank") or {}
-            c_ov = c_bank.get("overrides") or {}
-            s_ov = s_bank.get("overrides") or {}
+                c_bank = payload.customBank or {}
+                s_bank = server_ws.get("customBank") or {}
+                c_ov = c_bank.get("overrides") or {}
+                s_ov = s_bank.get("overrides") or {}
 
-            m_data = _td_merge_lists(server_ws.get("data") or [], payload.data or [], merged_deleted, payload.lastSyncTs)
-            m_roles = _td_merge_lists(s_bank.get("roles") or [], c_bank.get("roles") or [], merged_deleted, payload.lastSyncTs)
-            m_q = _td_merge_lists(s_bank.get("questions") or [], c_bank.get("questions") or [], merged_deleted, payload.lastSyncTs)
-            m_tests = _td_merge_lists(s_bank.get("tests") or [], c_bank.get("tests") or [], merged_deleted, payload.lastSyncTs)
-            m_ov_roles = _td_merge_lists(s_ov.get("roles") or [], c_ov.get("roles") or [], merged_deleted, payload.lastSyncTs)
-            m_ov_q = _td_merge_lists(s_ov.get("questions") or [], c_ov.get("questions") or [], merged_deleted, payload.lastSyncTs)
-            m_ov_t = _td_merge_lists(s_ov.get("tests") or [], c_ov.get("tests") or [], merged_deleted, payload.lastSyncTs)
+                m_data = td_merge_lists(server_ws.get("data") or [], payload.data or [], merged_deleted, payload.lastSyncTs)
+                m_roles = td_merge_lists(s_bank.get("roles") or [], c_bank.get("roles") or [], merged_deleted, payload.lastSyncTs)
+                m_q = td_merge_lists(s_bank.get("questions") or [], c_bank.get("questions") or [], merged_deleted, payload.lastSyncTs)
+                m_tests = td_merge_lists(s_bank.get("tests") or [], c_bank.get("tests") or [], merged_deleted, payload.lastSyncTs)
+                m_ov_roles = td_merge_lists(s_ov.get("roles") or [], c_ov.get("roles") or [], merged_deleted, payload.lastSyncTs)
+                m_ov_q = td_merge_lists(s_ov.get("questions") or [], c_ov.get("questions") or [], merged_deleted, payload.lastSyncTs)
+                m_ov_t = td_merge_lists(s_ov.get("tests") or [], c_ov.get("tests") or [], merged_deleted, payload.lastSyncTs)
 
-            merged_state = {
-                "data": m_data["items"],
-                "customBank": {
-                    "roles": m_roles["items"],
-                    "questions": m_q["items"],
-                    "tests": m_tests["items"],
-                    "overrides": {
-                        "roles": m_ov_roles["items"],
-                        "questions": m_ov_q["items"],
-                        "tests": m_ov_t["items"],
+                merged_state = {
+                    "data": m_data["items"],
+                    "customBank": {
+                        "roles": m_roles["items"],
+                        "questions": m_q["items"],
+                        "tests": m_tests["items"],
+                        "overrides": {
+                            "roles": m_ov_roles["items"],
+                            "questions": m_ov_q["items"],
+                            "tests": m_ov_t["items"],
+                        },
                     },
-                },
-                "deletedIds": merged_deleted,
+                    "deletedIds": merged_deleted,
+                }
+                conflicts = m_data["conflicts"]
+
+            td_save_workspace(conn, merged_state, now_ms)
+
+            del_stmts = [
+                ("DELETE FROM candidates WHERE external_id=? AND converted_employee_id IS NULL", (del_id,))
+                for del_id in merged_state["deletedIds"].keys()
+            ]
+            if del_stmts:
+                exec_batch(conn, del_stmts)
+
+            if payload.createSnapshot:
+                td_insert_snapshot(
+                    conn,
+                    merged_state,
+                    now_ms,
+                    label=payload.snapshotLabel or "Tự động sao lưu",
+                    device=payload.device or "Trình duyệt",
+                )
+
+            bridge_stats = upsert_external_candidates(conn, merged_state["data"], source_system="he-thong-tuyen-dung")
+            pin_row = conn.execute("SELECT value FROM recruitment_settings WHERE key='pin_hash'").fetchone()
+            pin_hash = pin_row["value"] if pin_row and pin_row["value"] else ""
+
+            return {
+                "ok": True,
+                "timestamp": now_ms,
+                "conflicts": conflicts,
+                "bridge": bridge_stats,
+                "pinHash": pin_hash,
+                **merged_state,
             }
-            conflicts = m_data["conflicts"]
-
-        _td_save_workspace(conn, merged_state, now_ms)
-
-        # Clean HR candidates deleted in recruitment (never delete converted employees)
-        del_stmts = [
-            ("DELETE FROM candidates WHERE external_id=? AND converted_employee_id IS NULL", (del_id,))
-            for del_id in merged_state["deletedIds"].keys()
-        ]
-        if del_stmts:
-            exec_batch(conn, del_stmts)
-
-        if payload.createSnapshot:
-            _td_insert_snapshot(
-                conn,
-                merged_state,
-                now_ms,
-                label=payload.snapshotLabel or "Tự động sao lưu",
-                device=payload.device or "Trình duyệt",
-            )
-
-        bridge_stats = _upsert_external_candidates(conn, merged_state["data"], source_system="he-thong-tuyen-dung")
-        pin_row = conn.execute("SELECT value FROM recruitment_settings WHERE key='pin_hash'").fetchone()
-        pin_hash = pin_row["value"] if pin_row and pin_row["value"] else ""
-
-        return {
-            "ok": True,
-            "timestamp": now_ms,
-            "conflicts": conflicts,
-            "bridge": bridge_stats,
-            "pinHash": pin_hash,
-            **merged_state,
-        }
-    finally:
-        conn.close()
+        finally:
+            conn.close()
 
 
 @app.get("/api/tuyen-dung/snapshots")
 def list_tuyen_dung_snapshots():
     conn = get_conn()
     try:
-        cutoff = _td_now_ms() - TD_SEVEN_DAYS_MS
+        cutoff = td_now_ms() - 7 * 24 * 60 * 60 * 1000
         conn.execute("DELETE FROM recruitment_snapshots WHERE ts < ?", (cutoff,))
         conn.commit()
         rows = conn.execute("SELECT payload_json FROM recruitment_snapshots ORDER BY ts DESC").fetchall()
@@ -2128,13 +1808,13 @@ def list_tuyen_dung_snapshots():
 def create_tuyen_dung_snapshot(payload: RecruitmentSnapshotIn):
     conn = get_conn()
     try:
-        ts_ms = int(payload.timestamp or _td_now_ms())
+        ts_ms = int(payload.timestamp or td_now_ms())
         state = {
             "data": payload.data or [],
             "customBank": payload.customBank or {},
             "deletedIds": payload.deletedIds or {},
         }
-        snap = _td_insert_snapshot(
+        snap = td_insert_snapshot(
             conn,
             state,
             ts_ms,
@@ -2164,10 +1844,6 @@ def update_tuyen_dung_pin(payload: RecruitmentPinIn):
         return {"ok": True, "hasPin": bool(pin_hash)}
     finally:
         conn.close()
-
-
-class ParseCvTextIn(BaseModel):
-    text: str
 
 
 @app.post("/api/tuyen-dung/parse-cv-text")
@@ -2240,7 +1916,7 @@ def list_candidates(status: str = ""):
             sql += " WHERE status = ?"
             params.append(status)
         sql += " ORDER BY CASE WHEN status IN ('Trúng tuyển', 'Đạt phỏng vấn') AND converted_employee_id IS NULL THEN 0 ELSE 1 END, id DESC"
-        return _rows_to_dicts(conn.execute(sql, params).fetchall())
+        return rows_to_dicts(conn.execute(sql, params).fetchall())
     finally:
         conn.close()
 
@@ -2309,8 +1985,8 @@ def hire_candidate(cand_id: int, payload: Optional[CandidateHireIn] = None):
         join_d = (payload.join_date if payload and payload.join_date else None) or date.today().isoformat()
         cccd = payload.cccd if payload else ""
 
-        nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM employees").fetchone()[0]
-        code = f"ADN-{nxt:03d}"
+        code = generate_unique_code(conn, "employees", "code", "ADN-", width=3)
+        cno = generate_unique_code(conn, "contracts", "contract_no", f"HĐLĐ-{date.today().year}/", width=3)
         emp_status = "Thử việc" if c_type == "Thử việc" else "Đang làm việc"
         cur = conn.execute(
             """
@@ -2325,16 +2001,21 @@ def hire_candidate(cand_id: int, payload: Optional[CandidateHireIn] = None):
         )
         new_emp_id = cur.lastrowid
 
-        c_nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM contracts").fetchone()[0]
         end_expr = "date(?, '+60 days')" if c_type == "Thử việc" else ("date(?, '+365 days')" if c_type == "XĐTH 1 năm" else "''")
-        conn.execute(
-            f"""
-            INSERT INTO contracts (contract_no, employee_id, contract_type, signed_date, start_date, end_date, salary, status, notes)
-            VALUES (?, ?, ?, ?, ?, {end_expr}, ?, 'Đang hiệu lực', 'Tạo tự động khi tiếp nhận từ Tuyển dụng')
-            """,
-            (f"HĐLĐ-{date.today().year}/{c_nxt:03d}", new_emp_id, c_type, join_d, join_d) + (() if end_expr == "''" else (join_d,)) + (base_sal,),
+        exec_batch(
+            conn,
+            [
+                (
+                    f"""
+                    INSERT INTO contracts (contract_no, employee_id, contract_type, signed_date, start_date, end_date, salary, status, notes)
+                    VALUES (?, ?, ?, ?, ?, {end_expr}, ?, 'Đang hiệu lực', 'Tạo tự động khi tiếp nhận từ Tuyển dụng')
+                    """,
+                    (cno, new_emp_id, c_type, join_d, join_d) + (() if end_expr == "''" else (join_d,)) + (base_sal,),
+                ),
+                ("UPDATE candidates SET status='Đã nhận việc', converted_employee_id=? WHERE id=?", (new_emp_id, cand_id)),
+            ],
         )
-        conn.execute("UPDATE candidates SET status='Đã nhận việc', converted_employee_id=? WHERE id=?", (new_emp_id, cand_id))
+        log_audit(conn, "admin", "hire", "candidate", cand_id, f"{cand['full_name']} -> {code}")
         conn.commit()
         return {"employee_id": new_emp_id, "code": code}
     finally:
@@ -2355,7 +2036,8 @@ def delete_candidate(cand_id: int):
 # ---------- Attendance ----------
 
 @app.get("/api/attendance")
-def list_attendance(month: str = "2026-12", department: str = ""):
+def list_attendance(month: Optional[str] = None, department: str = ""):
+    active_month = _default_month(month)
     conn = get_conn()
     try:
         sql = """
@@ -2363,12 +2045,12 @@ def list_attendance(month: str = "2026-12", department: str = ""):
             FROM attendance a JOIN employees e ON a.employee_id = e.id
             WHERE a.month = ?
         """
-        params: List[Any] = [month]
+        params: List[Any] = [active_month]
         if department:
             sql += " AND e.department = ?"
             params.append(department)
         sql += " ORDER BY e.department, e.id"
-        rows = _rows_to_dicts(conn.execute(sql, params).fetchall())
+        rows = rows_to_dicts(conn.execute(sql, params).fetchall())
         for r in rows:
             late_pen = max(0, r["late_count"] - 2) * 2
             r["kpi_late_score"] = max(0, 10 - late_pen)
@@ -2496,17 +2178,19 @@ def list_requests(request_type: str = "", status: str = "", employee_id: Optiona
             sql += " AND r.employee_id = ?"
             params.append(employee_id)
         sql += " ORDER BY r.id DESC"
-        return _rows_to_dicts(conn.execute(sql, params).fetchall())
+        return rows_to_dicts(conn.execute(sql, params).fetchall())
     finally:
         conn.close()
 
 
 @app.post("/api/requests")
 def create_request(payload: HrRequestIn):
+    end_date = (payload.end_date or "").strip() or payload.start_date.strip()
+    if payload.start_date.strip() and end_date and end_date < payload.start_date.strip():
+        raise HTTPException(status_code=400, detail="Ngày kết thúc không được nhỏ hơn ngày bắt đầu")
     conn = get_conn()
     try:
-        nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM hr_requests").fetchone()[0]
-        rcode = f"DN-{date.today().year}-{nxt:03d}"
+        rcode = generate_unique_code(conn, "hr_requests", "request_code", f"DN-{date.today().year}-", width=3)
         cur = conn.execute(
             """
             INSERT INTO hr_requests (
@@ -2517,12 +2201,13 @@ def create_request(payload: HrRequestIn):
             """,
             (
                 rcode, payload.employee_id, payload.request_type, payload.sub_type,
-                payload.start_date, payload.end_date or payload.start_date,
+                payload.start_date, end_date,
                 payload.duration_text, payload.days_or_hours, payload.location,
                 payload.attachment_note, payload.reason, payload.approver,
                 date.today().isoformat(),
             ),
         )
+        log_audit(conn, "admin", "create", "hr_request", cur.lastrowid, f"{rcode} ({payload.request_type})")
         conn.commit()
         return {"id": cur.lastrowid, "request_code": rcode}
     finally:
@@ -2538,41 +2223,22 @@ def review_request(req_id: int, payload: HrRequestReviewIn):
             raise HTTPException(status_code=404, detail="Không tìm thấy đơn từ")
         if payload.status not in ("Đã duyệt", "Từ chối"):
             raise HTTPException(status_code=400, detail="Trạng thái duyệt không hợp lệ")
+        if req["status"] == payload.status:
+            raise HTTPException(status_code=400, detail=f"Đơn này đã ở trạng thái '{payload.status}' trước đó")
 
-        conn.execute(
-            "UPDATE hr_requests SET status=?, reviewed_at=?, review_note=? WHERE id=?",
-            (payload.status, date.today().isoformat(), payload.review_note, req_id),
-        )
+        applied_json = req["applied_attendance_json"] if "applied_attendance_json" in req.keys() else ""
+        if req["status"] == "Đã duyệt" and payload.status == "Từ chối":
+            rollback_request_from_attendance(conn, req)
+            applied_json = ""
 
         if payload.status == "Đã duyệt":
-            month = (req["start_date"] or date.today().isoformat())[:7]
-            emp_id = req["employee_id"]
-            att = conn.execute("SELECT * FROM attendance WHERE employee_id=? AND month=?", (emp_id, month)).fetchone()
-            if not att:
-                conn.execute("INSERT INTO attendance (employee_id, month, standard_days, actual_days) VALUES (?, ?, 26, 26)", (emp_id, month))
-                att = conn.execute("SELECT * FROM attendance WHERE employee_id=? AND month=?", (emp_id, month)).fetchone()
+            applied_json = apply_approved_request_to_attendance(conn, req)
 
-            rtype = req["request_type"]
-            val = req["days_or_hours"] or 0
-            sub_low = (req["sub_type"] or "").lower()
-            if rtype == "Đơn xin nghỉ phép":
-                if "không lương" in sub_low:
-                    conn.execute("UPDATE attendance SET unpaid_leave_days = unpaid_leave_days + ?, actual_days = MAX(0, actual_days - ?) WHERE id=?", (val, val, att["id"]))
-                else:
-                    conn.execute("UPDATE attendance SET paid_leave_days = paid_leave_days + ? WHERE id=?", (val, att["id"]))
-            elif rtype == "Đơn xin nghỉ ốm":
-                conn.execute("UPDATE attendance SET paid_leave_days = paid_leave_days + ? WHERE id=?", (val, att["id"]))
-            elif rtype == "Đơn xin đi muộn/về sớm":
-                conn.execute("UPDATE attendance SET late_count = late_count + 1 WHERE id=?", (att["id"],))
-            elif rtype == "Đơn xin làm thêm giờ":
-                conn.execute("UPDATE attendance SET ot_hours = ot_hours + ? WHERE id=?", (val, att["id"]))
-            elif rtype == "Đơn giải trình chấm công":
-                conn.execute("UPDATE attendance SET actual_days = MIN(standard_days, actual_days + ?) WHERE id=?", (val or 1, att["id"]))
-            elif rtype == "Đơn xin nghỉ thai sản":
-                conn.execute("UPDATE employees SET status='Tạm nghỉ' WHERE id=?", (emp_id,))
-            elif rtype == "Đơn xin nghỉ việc":
-                conn.execute("UPDATE employees SET status='Đã nghỉ việc' WHERE id=?", (emp_id,))
-
+        conn.execute(
+            "UPDATE hr_requests SET status=?, reviewed_at=?, review_note=?, applied_attendance_json=? WHERE id=?",
+            (payload.status, date.today().isoformat(), payload.review_note, applied_json, req_id),
+        )
+        log_audit(conn, "admin", "review", "hr_request", req_id, f"{req['request_code']} -> {payload.status}")
         conn.commit()
         return {"ok": True}
     finally:
@@ -2583,7 +2249,12 @@ def review_request(req_id: int, payload: HrRequestReviewIn):
 def delete_request(req_id: int):
     conn = get_conn()
     try:
+        req = conn.execute("SELECT * FROM hr_requests WHERE id=?", (req_id,)).fetchone()
+        if req and req["status"] == "Đã duyệt":
+            rollback_request_from_attendance(conn, req)
         conn.execute("DELETE FROM hr_requests WHERE id=?", (req_id,))
+        if req:
+            log_audit(conn, "admin", "delete", "hr_request", req_id, req["request_code"])
         conn.commit()
         return {"ok": True}
     finally:
@@ -2603,7 +2274,8 @@ def list_kpi_months():
 
 
 @app.get("/api/kpi")
-def get_kpi_month(month: str = "2026-12", department: str = "", grade: str = ""):
+def get_kpi_month(month: Optional[str] = None, department: str = "", grade: str = ""):
+    active_month = _default_month(month)
     conn = get_conn()
     try:
         sql = """
@@ -2612,7 +2284,7 @@ def get_kpi_month(month: str = "2026-12", department: str = "", grade: str = "")
             JOIN employees e ON k.employee_id = e.id
             WHERE k.month = ?
         """
-        params: List[Any] = [month]
+        params: List[Any] = [active_month]
         if department:
             sql += " AND k.department = ?"
             params.append(department)
@@ -2631,7 +2303,7 @@ def get_kpi_month(month: str = "2026-12", department: str = "", grade: str = "")
                 END,
                 k.id ASC
         """
-        records = _rows_to_dicts(conn.execute(sql, params).fetchall())
+        records = rows_to_dicts(conn.execute(sql, params).fetchall())
 
         branches: Dict[str, Dict[str, Any]] = {}
         for r in records:
@@ -2641,7 +2313,7 @@ def get_kpi_month(month: str = "2026-12", department: str = "", grade: str = "")
             if not r["unranked"]:
                 slot["ranked"] += 1
                 slot["sum_score"] += r["total_score"]
-            if r["grade"] in ("A", "B", "C", "D"):
+            if r["grade"] in ("A", "B", "C", "D") and not r["unranked"]:
                 slot[r["grade"]] += 1
 
         branch_summary = []
@@ -2650,7 +2322,7 @@ def get_kpi_month(month: str = "2026-12", department: str = "", grade: str = "")
             branch_summary.append(b)
 
         return {
-            "month": month,
+            "month": active_month,
             "criteria": KPI_CRITERIA,
             "records": records,
             "branch_summary": branch_summary,
@@ -2742,6 +2414,7 @@ def init_kpi_month(month: str = Query(...)):
             ],
         )
         existing_ids = {r[0] for r in c_kpi.fetchall()}
+        # Initialize as unranked (0 pts) so ungraded staff do not skew monthly/branch averages
         stmts = [
             (
                 """
@@ -2752,7 +2425,7 @@ def init_kpi_month(month: str = Query(...)):
                     c8_late, c9_absence, c10_teamwork,
                     unranked, over_3_absences, business_score, mkt_score, discipline_score,
                     total_score, grade, comment
-                ) VALUES (?, ?, ?, ?, 0, 5, 10, 5, 10, 10, 10, 10, 5, 5, 0, 0, 20, 30, 20, 70, 'C', '')
+                ) VALUES (?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 10, 5, 5, 1, 0, 0, 0, 0, 0, 'D', '')
                 """,
                 (month, e["id"], e["full_name"], e["department"]),
             )
@@ -2777,18 +2450,51 @@ async def import_kpi_csv(file: UploadFile = File(...), default_month: Optional[s
 
     conn = get_conn()
     try:
-        existing_emps = conn.execute("SELECT id, code, full_name FROM employees").fetchall()
-        emp_id_by_name = {r["full_name"]: r["id"] for r in existing_emps}
-        used_codes = {str(r["code"]).strip().upper() for r in existing_emps if r["code"]}
-        next_num = max((int(r["id"]) for r in existing_emps), default=0) + 1
+        existing_emps = conn.execute("SELECT id, code, full_name, department FROM employees").fetchall()
+
+        def _index_emps(rows):
+            by_exact: Dict[str, int] = {}
+            by_norm_dept: Dict[tuple, int] = {}
+            by_norm_only: Dict[str, List[int]] = {}
+            used_c = set()
+            max_id = 0
+            for r in rows:
+                max_id = max(max_id, int(r["id"]))
+                if r["code"]:
+                    used_c.add(str(r["code"]).strip().upper())
+                fn = str(r["full_name"] or "").strip()
+                dept = str(r["department"] or "").strip()
+                by_exact[fn] = r["id"]
+                nk = strip_accents_key(fn)
+                dk = strip_accents_key(dept)
+                by_norm_dept[(nk, dk)] = r["id"]
+                by_norm_only.setdefault(nk, []).append(r["id"])
+            return by_exact, by_norm_dept, by_norm_only, used_c, max_id
+
+        by_exact, by_norm_dept, by_norm_only, used_codes, max_id = _index_emps(existing_emps)
+        next_num = max_id + 1
+
+        def _resolve_emp_id(raw_name: str, dept: str) -> Optional[int]:
+            canon = NAME_ALIASES.get(raw_name, raw_name)
+            if canon in by_exact:
+                return by_exact[canon]
+            nk = strip_accents_key(canon)
+            dk = strip_accents_key(dept)
+            if (nk, dk) in by_norm_dept:
+                return by_norm_dept[(nk, dk)]
+            cands = by_norm_only.get(nk) or []
+            if len(cands) == 1:
+                return cands[0]
+            return None
 
         new_emp_stmts: List[tuple] = []
-        pending_new_names: set = set()
+        pending_new_keys: set = set()
         for b in blocks:
             m = b["month"]
             for r in b["records"]:
                 canon = NAME_ALIASES.get(r["employee_name"], r["employee_name"])
-                if canon not in emp_id_by_name and canon not in pending_new_names:
+                nk_dept = (strip_accents_key(canon), strip_accents_key(r["department"]))
+                if _resolve_emp_id(r["employee_name"], r["department"]) is None and nk_dept not in pending_new_keys:
                     while f"ADN-{next_num:03d}".upper() in used_codes:
                         next_num += 1
                     new_code = f"ADN-{next_num:03d}"
@@ -2801,14 +2507,13 @@ async def import_kpi_csv(file: UploadFile = File(...), default_month: Optional[s
                         """,
                         (new_code, canon, r["department"], f"{m}-01"),
                     ))
-                    pending_new_names.add(canon)
+                    pending_new_keys.add(nk_dept)
 
         if new_emp_stmts:
             exec_batch(conn, new_emp_stmts)
-            emp_id_by_name = {
-                r["full_name"]: r["id"]
-                for r in conn.execute("SELECT id, full_name FROM employees").fetchall()
-            }
+            by_exact, by_norm_dept, by_norm_only, used_codes, _ = _index_emps(
+                conn.execute("SELECT id, code, full_name, department FROM employees").fetchall()
+            )
 
         kpi_upsert_sql = """
             INSERT INTO kpi_evaluations (
@@ -2847,8 +2552,9 @@ async def import_kpi_csv(file: UploadFile = File(...), default_month: Optional[s
             m = b["month"]
             months_imported.append(m)
             for r in b["records"]:
-                canon = NAME_ALIASES.get(r["employee_name"], r["employee_name"])
-                emp_id = emp_id_by_name[canon]
+                emp_id = _resolve_emp_id(r["employee_name"], r["department"])
+                if emp_id is None:
+                    continue
                 kpi_stmts.append((
                     kpi_upsert_sql,
                     (
@@ -2863,6 +2569,7 @@ async def import_kpi_csv(file: UploadFile = File(...), default_month: Optional[s
 
         if kpi_stmts:
             exec_batch(conn, kpi_stmts)
+        log_audit(conn, "admin", "import_csv", "kpi", ",".join(months_imported), f"imported={len(kpi_stmts)}")
         conn.commit()
         return {"imported": len(kpi_stmts), "months": months_imported}
     finally:
@@ -2870,32 +2577,34 @@ async def import_kpi_csv(file: UploadFile = File(...), default_month: Optional[s
 
 
 @app.get("/api/kpi/export-csv")
-def export_kpi_csv(month: str = "2026-12"):
+def export_kpi_csv(month: Optional[str] = None):
+    active_month = _default_month(month)
     conn = get_conn()
     try:
-        rows = _rows_to_dicts(conn.execute("SELECT * FROM kpi_evaluations WHERE month=? ORDER BY id ASC", (month,)).fetchall())
+        rows = rows_to_dicts(conn.execute("SELECT * FROM kpi_evaluations WHERE month=? ORDER BY id ASC", (active_month,)).fetchall())
         if not rows:
             raise HTTPException(status_code=404, detail="Không có dữ liệu KPI cho tháng này")
-        csv_text = export_kpi_csv_text(month, rows)
+        csv_text = export_kpi_csv_text(active_month, rows)
         return PlainTextResponse(
             content="\ufeff" + csv_text,
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="KPI_{month}_PKD_Auto_Dong_Nam.csv"'},
+            headers={"Content-Disposition": f'attachment; filename="KPI_{active_month}_PKD_Auto_Dong_Nam.csv"'},
         )
     finally:
         conn.close()
 
 
 @app.get("/api/kpi/template-csv")
-def export_kpi_template_csv(month: str = "2026-12"):
+def export_kpi_template_csv(month: Optional[str] = None):
+    active_month = _default_month(month)
     sample_cols = [
         {"employee_name": "Nhân viên 1", "department": "CN Mê Linh", "c1_sales": 0, "c2_care": 0, "c3_info": 0, "c4_hot": 0, "c5_mkt_daily": 0, "c6_mkt_system": 0, "c7_delivery": 0, "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5, "business_score": 0, "mkt_score": 0, "discipline_score": 20, "total_score": 20, "grade": "D", "unranked": 0, "comment": ""},
     ]
-    csv_text = export_kpi_csv_text(month, sample_cols)
+    csv_text = export_kpi_csv_text(active_month, sample_cols)
     return PlainTextResponse(
         content="\ufeff" + csv_text,
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="Mau_KPI_{month}_PKD_Auto_Dong_Nam.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="Mau_KPI_{active_month}_PKD_Auto_Dong_Nam.csv"'},
     )
 
 
@@ -2918,7 +2627,7 @@ def list_rewards(category: str = "", month: str = ""):
             sql += " AND r.month = ?"
             params.append(month)
         sql += " ORDER BY r.id DESC"
-        return _rows_to_dicts(conn.execute(sql, params).fetchall())
+        return rows_to_dicts(conn.execute(sql, params).fetchall())
     finally:
         conn.close()
 
@@ -2927,11 +2636,10 @@ def list_rewards(category: str = "", month: str = ""):
 def create_reward(payload: RewardDisciplineIn):
     conn = get_conn()
     try:
-        dno = payload.decision_no
+        dno = (payload.decision_no or "").strip()
         if not dno:
-            nxt = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM rewards_discipline").fetchone()[0]
             prefix = "KT" if payload.category == "Khen thưởng" else "KL"
-            dno = f"QĐ-{prefix}-{date.today().year}/{nxt:02d}"
+            dno = generate_unique_code(conn, "rewards_discipline", "decision_no", f"QĐ-{prefix}-{date.today().year}/", width=2)
         cur = conn.execute(
             """
             INSERT INTO rewards_discipline (decision_no, employee_id, category, action_type, month, decision_date, amount, reason, approver)
@@ -2939,6 +2647,7 @@ def create_reward(payload: RewardDisciplineIn):
             """,
             (dno, payload.employee_id, payload.category, payload.action_type, payload.month, payload.decision_date, payload.amount, payload.reason, payload.approver),
         )
+        log_audit(conn, "admin", "create", "reward_discipline", cur.lastrowid, f"{dno} ({payload.category}: {payload.amount})")
         conn.commit()
         return {"id": cur.lastrowid, "decision_no": dno}
     finally:
@@ -2950,6 +2659,7 @@ def delete_reward(rd_id: int):
     conn = get_conn()
     try:
         conn.execute("DELETE FROM rewards_discipline WHERE id=?", (rd_id,))
+        log_audit(conn, "admin", "delete", "reward_discipline", rd_id)
         conn.commit()
         return {"ok": True}
     finally:
@@ -2959,7 +2669,8 @@ def delete_reward(rd_id: int):
 # ---------- Payroll ----------
 
 @app.get("/api/payroll")
-def get_payroll(month: str = "2026-12", department: str = ""):
+def get_payroll(month: Optional[str] = None, department: str = ""):
+    active_month = _default_month(month)
     conn = get_conn()
     try:
         sql = """
@@ -2967,12 +2678,12 @@ def get_payroll(month: str = "2026-12", department: str = ""):
             FROM payroll p JOIN employees e ON p.employee_id = e.id
             WHERE p.month = ?
         """
-        params: List[Any] = [month]
+        params: List[Any] = [active_month]
         if department:
             sql += " AND e.department = ?"
             params.append(department)
         sql += " ORDER BY e.department, p.net_salary DESC"
-        rows = _rows_to_dicts(conn.execute(sql, params).fetchall())
+        rows = rows_to_dicts(conn.execute(sql, params).fetchall())
         totals = {
             "count": len(rows),
             "total_base": sum(r["base_salary"] for r in rows),
@@ -2983,7 +2694,7 @@ def get_payroll(month: str = "2026-12", department: str = ""):
             "total_bhxh": sum(r["bhxh_deduction"] for r in rows),
             "total_net": sum(r["net_salary"] for r in rows),
         }
-        return {"month": month, "rows": rows, "totals": totals}
+        return {"month": active_month, "rows": rows, "totals": totals}
     finally:
         conn.close()
 
@@ -2993,17 +2704,34 @@ def recalc_payroll(payload: PayrollCalcIn):
     conn = get_conn()
     try:
         bmap = {"A": payload.bonus_a, "B": payload.bonus_b, "C": payload.bonus_c, "D": payload.bonus_d}
-        cnt = calculate_payroll_for_month(conn, payload.month, bmap)
-        return {"calculated": cnt, "month": payload.month}
+        res = calculate_payroll_for_month(conn, payload.month, bmap, force=payload.force)
+        log_audit(
+            conn,
+            "admin",
+            "calculate_payroll",
+            "payroll",
+            payload.month,
+            f"calculated={res['calculated']}, skipped_locked={res['skipped_locked']}, force={payload.force}",
+        )
+        conn.commit()
+        return {
+            "calculated": res["calculated"],
+            "skipped_locked": res["skipped_locked"],
+            "missing_attendance": res["missing_attendance"],
+            "month": payload.month,
+        }
     finally:
         conn.close()
 
 
 @app.post("/api/payroll/status")
 def set_payroll_status(payload: PayrollStatusIn):
+    if payload.status not in ("Nháp", "Đã chốt", "Đã chi trả"):
+        raise HTTPException(status_code=400, detail="Trạng thái bảng lương không hợp lệ")
     conn = get_conn()
     try:
         conn.execute("UPDATE payroll SET status=? WHERE month=?", (payload.status, payload.month))
+        log_audit(conn, "admin", "status_payroll", "payroll", payload.month, payload.status)
         conn.commit()
         return {"ok": True}
     finally:
@@ -3011,10 +2739,11 @@ def set_payroll_status(payload: PayrollStatusIn):
 
 
 @app.get("/api/payroll/export-csv")
-def export_payroll_csv(month: str = "2026-12"):
+def export_payroll_csv(month: Optional[str] = None):
+    active_month = _default_month(month)
     conn = get_conn()
     try:
-        rows = _rows_to_dicts(conn.execute(
+        rows = rows_to_dicts(conn.execute(
             """
             SELECT e.code, e.full_name, e.department, e.position, p.base_salary, p.allowance,
                    p.standard_days, p.actual_days, p.ot_hours, p.ot_pay, p.kpi_grade, p.kpi_score,
@@ -3023,7 +2752,7 @@ def export_payroll_csv(month: str = "2026-12"):
             WHERE p.month = ?
             ORDER BY e.department, e.id
             """,
-            (month,),
+            (active_month,),
         ).fetchall())
         buf = io.StringIO()
         w = csv.writer(buf)
@@ -3033,13 +2762,52 @@ def export_payroll_csv(month: str = "2026-12"):
         return PlainTextResponse(
             content="\ufeff" + buf.getvalue(),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="Bang_Luong_{month}.csv"'},
+            headers={"Content-Disposition": f'attachment; filename="Bang_Luong_{active_month}.csv"'},
         )
     finally:
         conn.close()
 
 
-# ---------- Reports ----------
+# ---------- Reports, Audit Logs & System Backup ----------
+
+@app.get("/api/audit-logs")
+def list_audit_logs(limit: int = Query(default=100, ge=1, le=500)):
+    conn = get_conn()
+    try:
+        return rows_to_dicts(conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall())
+    finally:
+        conn.close()
+
+
+@app.get("/api/system/backup-json")
+def export_system_backup_json():
+    conn = get_conn()
+    try:
+        tables = (
+            "employees", "contracts", "social_insurance", "candidates",
+            "attendance", "hr_requests", "kpi_evaluations", "rewards_discipline", "payroll",
+        )
+        cursors = exec_batch(conn, [(f"SELECT * FROM {t}", ()) for t in tables])
+        payload: Dict[str, Any] = {
+            "exported_at": datetime.now().isoformat(timespec="seconds"),
+            "version": 1,
+            "tables": {},
+        }
+        for t, cur in zip(tables, cursors):
+            rows = rows_to_dicts(cur.fetchall())
+            if t == "employees":
+                for r in rows:
+                    r.pop("manager_pin_hash", None)
+            payload["tables"][t] = rows
+        fname = f"AutoDongNam_Backup_{date.today().isoformat()}.json"
+        return Response(
+            content=json.dumps(payload, ensure_ascii=False, indent=2),
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    finally:
+        conn.close()
+
 
 @app.get("/api/reports/overview")
 def get_reports_overview():
@@ -3098,10 +2866,10 @@ def get_reports_overview():
                     SELECT e.id, e.code, e.full_name, e.department, e.status,
                            COUNT(k.id) as months_evaluated,
                            ROUND(AVG(CASE WHEN k.unranked=0 THEN k.total_score END), 1) as avg_score,
-                           SUM(CASE WHEN k.grade='A' THEN 1 ELSE 0 END) as count_a,
-                           SUM(CASE WHEN k.grade='B' THEN 1 ELSE 0 END) as count_b,
-                           SUM(CASE WHEN k.grade='C' THEN 1 ELSE 0 END) as count_c,
-                           SUM(CASE WHEN k.grade='D' THEN 1 ELSE 0 END) as count_d
+                           SUM(CASE WHEN k.grade='A' AND k.unranked=0 THEN 1 ELSE 0 END) as count_a,
+                           SUM(CASE WHEN k.grade='B' AND k.unranked=0 THEN 1 ELSE 0 END) as count_b,
+                           SUM(CASE WHEN k.grade='C' AND k.unranked=0 THEN 1 ELSE 0 END) as count_c,
+                           SUM(CASE WHEN k.grade='D' AND k.unranked=0 THEN 1 ELSE 0 END) as count_d
                     FROM employees e
                     JOIN kpi_evaluations k ON e.id = k.employee_id
                     GROUP BY e.id
@@ -3119,10 +2887,10 @@ def get_reports_overview():
                 ),
             ],
         )
-        dept_hr = _rows_to_dicts(c_dept.fetchall())
-        payroll_by_month = _rows_to_dicts(c_pbm.fetchall())
-        payroll_by_dept = _rows_to_dicts(c_pbd.fetchall())
-        annual_kpi = _rows_to_dicts(c_akpi.fetchall())
+        dept_hr = rows_to_dicts(c_dept.fetchall())
+        payroll_by_month = rows_to_dicts(c_pbm.fetchall())
+        payroll_by_dept = rows_to_dicts(c_pbd.fetchall())
+        annual_kpi = rows_to_dicts(c_akpi.fetchall())
         for row in annual_kpi:
             avg = row["avg_score"] or 0
             if avg >= 85:
@@ -3133,7 +2901,7 @@ def get_reports_overview():
                 row["year_end_rank"] = "Trung bình (C)"
             else:
                 row["year_end_rank"] = "Yếu (D)"
-        bhxh_summary = _rows_to_dicts(c_bhxh.fetchall())
+        bhxh_summary = rows_to_dicts(c_bhxh.fetchall())
 
         return {
             "dept_hr": dept_hr,

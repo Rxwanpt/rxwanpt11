@@ -299,6 +299,28 @@
       startEl.value = today;
       endEl.value = today;
 
+      function esc(val) {
+        if (val === null || val === undefined) return "";
+        return String(val)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      async function fetchWithColdStartNotice(url, options, onSlow) {
+        const ctrl = new AbortController();
+        const slowTimer = setTimeout(() => { if (onSlow) onSlow(); }, 5000);
+        const timeoutTimer = setTimeout(() => ctrl.abort(), 55000);
+        try {
+          return await fetch(url, { ...options, signal: ctrl.signal });
+        } finally {
+          clearTimeout(slowTimer);
+          clearTimeout(timeoutTimer);
+        }
+      }
+
       function syncDays() {
         const t = typeEl.value;
         if (t.includes("làm thêm giờ") || t.includes("đi muộn")) {
@@ -331,6 +353,7 @@
         ev.preventDefault();
         const btn = document.getElementById("btn-submit");
         const fb = document.getElementById("submit-feedback");
+        if (btn.disabled) return;
         fb.classList.add("hidden");
         btn.disabled = true;
         btn.textContent = "Đang gửi đơn...";
@@ -339,26 +362,31 @@
         body.days_or_hours = Number(body.days_or_hours || 1);
 
         try {
-          const res = await fetch("/api/public/requests", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
+          const res = await fetchWithColdStartNotice(
+            "/api/public/requests",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            },
+            () => { btn.textContent = "Máy chủ đang khởi động, vui lòng đợi..."; }
+          );
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Không gửi được đơn");
 
           fb.innerHTML = `
             <div class="alert alert-success">
               <strong>Đã gửi đơn tới Quản lý trực tiếp!</strong><br/>
-              Mã đơn của bạn: <strong>#${data.request_id}</strong> (${data.request_code || ""}) • Nhân sự: <strong>${data.employee_name}</strong><br/>
-              Trạng thái: <strong>Chờ quản lý duyệt</strong>${data.manager_approver ? ` (chuyển tới <strong>${data.manager_approver}</strong>)` : ""}. Hãy lưu số <strong>#${data.request_id}</strong> để theo dõi bên dưới.
+              Mã đơn của bạn: <strong>#${esc(data.request_id)}</strong> (${esc(data.request_code || "")}) • Nhân sự: <strong>${esc(data.employee_name)}</strong><br/>
+              Trạng thái: <strong>Chờ quản lý duyệt</strong>${data.manager_approver ? ` (chuyển tới <strong>${esc(data.manager_approver)}</strong>)` : ""}. Hãy lưu số <strong>#${esc(data.request_id)}</strong> để theo dõi bên dưới.
             </div>`;
           fb.classList.remove("hidden");
           document.getElementById("lk-id").value = data.request_id;
           document.getElementById("lk-verify").value = body.phone || "";
           document.getElementById("inp-reason").value = "";
         } catch (err) {
-          fb.innerHTML = `<div class="alert alert-error">${err.message}</div>`;
+          const msg = err && err.name === "AbortError" ? "Kết nối quá hạn, vui lòng thử lại." : (err && err.message ? err.message : "Lỗi kết nối");
+          fb.innerHTML = `<div class="alert alert-error">${esc(msg)}</div>`;
           fb.classList.remove("hidden");
         } finally {
           btn.disabled = false;
@@ -369,16 +397,23 @@
       document.getElementById("lookup-form").addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const box = document.getElementById("lookup-result");
+        const btn = ev.target.querySelector('button[type="submit"]');
+        if (btn && btn.disabled) return;
+        if (btn) { btn.disabled = true; btn.textContent = "Đang tra cứu..."; }
         box.classList.add("hidden");
         const request_id = Number(document.getElementById("lk-id").value);
         const verify = document.getElementById("lk-verify").value.trim();
 
         try {
-          const res = await fetch("/api/public/request-status", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ request_id, verify }),
-          });
+          const res = await fetchWithColdStartNotice(
+            "/api/public/request-status",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ request_id, verify }),
+            },
+            () => { if (btn) btn.textContent = "Máy chủ đang khởi động, vui lòng đợi..."; }
+          );
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Không tìm thấy đơn");
           const pillCls = data.status === "Đã duyệt" ? "pill-ok"
@@ -388,20 +423,23 @@
           box.innerHTML = `
             <div class="alert" style="background:#f8fafc;border-color:rgba(15,23,42,0.1)">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                <strong>Đơn #${data.id} — ${data.request_type}</strong>
-                <span class="pill ${pillCls}">${stText}</span>
+                <strong>Đơn #${esc(data.id)} — ${esc(data.request_type)}</strong>
+                <span class="pill ${pillCls}">${esc(stText)}</span>
               </div>
               <div class="hint" style="margin-top:6px">
-                Thời gian: ${data.start_date}${data.end_date && data.end_date !== data.start_date ? " → " + data.end_date : ""} (${data.duration_text || ""})
-                ${data.manager_approver ? `<br/>Quản lý trực tiếp: <strong>${data.manager_approver}</strong>` : ""}
-                ${data.manager_note ? `<br/>Ý kiến Quản lý: <strong>${data.manager_note}</strong>` : ""}
-                ${data.review_note ? `<br/>Phản hồi HCNS: <strong>${data.review_note}</strong>` : ""}
+                Thời gian: ${esc(data.start_date)}${data.end_date && data.end_date !== data.start_date ? " → " + esc(data.end_date) : ""} (${esc(data.duration_text || "")})
+                ${data.manager_approver ? `<br/>Quản lý trực tiếp: <strong>${esc(data.manager_approver)}</strong>` : ""}
+                ${data.manager_note ? `<br/>Ý kiến Quản lý: <strong>${esc(data.manager_note)}</strong>` : ""}
+                ${data.review_note ? `<br/>Phản hồi HCNS: <strong>${esc(data.review_note)}</strong>` : ""}
               </div>
             </div>`;
           box.classList.remove("hidden");
         } catch (err) {
-          box.innerHTML = `<div class="alert alert-error">${err.message}</div>`;
+          const msg = err && err.name === "AbortError" ? "Kết nối quá hạn, vui lòng thử lại." : (err && err.message ? err.message : "Lỗi tra cứu");
+          box.innerHTML = `<div class="alert alert-error">${esc(msg)}</div>`;
           box.classList.remove("hidden");
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = "Kiểm tra kết quả duyệt"; }
         }
       });
     })();
