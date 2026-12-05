@@ -229,3 +229,86 @@ def get_allowed_cors_origins() -> list[str]:
     if raw:
         return [o.strip() for o in raw.split(",") if o.strip()]
     return ["http://127.0.0.1:8090", "http://localhost:8090"]
+
+
+_PIN_CACHE: Dict[str, Any] = {"ts": 0.0, "key": None, "admin_hash": "", "secret": ""}
+
+
+def invalidate_app_pin_cache() -> None:
+    with _RL_LOCK:
+        _PIN_CACHE["ts"] = 0.0
+        _PIN_CACHE["admin_hash"] = ""
+        _PIN_CACHE["secret"] = ""
+
+
+def get_cached_app_pin_state(conn_factory: Any) -> Dict[str, str]:
+    """Read admin_pin_hash & signing secret with a 5s cache keyed by active DB target."""
+    import app.db as _db_mod
+
+    db_key = (str(getattr(_db_mod, "DB_PATH", "")), str(getattr(_db_mod, "TURSO_DATABASE_URL", "")))
+    now = time.monotonic()
+    with _RL_LOCK:
+        if _PIN_CACHE["key"] == db_key and (now - float(_PIN_CACHE["ts"])) < 5.0 and _PIN_CACHE["secret"]:
+            return {"admin_hash": str(_PIN_CACHE["admin_hash"]), "secret": str(_PIN_CACHE["secret"])}
+
+    conn = conn_factory()
+    try:
+        rows = conn.execute("SELECT key, value FROM sync_meta WHERE key IN ('admin_pin_hash', 'public_token_secret')").fetchall()
+        meta = {str(r["key"]): str(r["value"] or "") for r in rows}
+        sec = meta.get("public_token_secret") or get_or_create_token_secret(conn)
+        admin_hash = meta.get("admin_pin_hash", "")
+    finally:
+        conn.close()
+
+    with _RL_LOCK:
+        _PIN_CACHE["ts"] = time.monotonic()
+        _PIN_CACHE["key"] = db_key
+        _PIN_CACHE["admin_hash"] = admin_hash
+        _PIN_CACHE["secret"] = sec
+    return {"admin_hash": admin_hash, "secret": sec}
+
+
+def get_app_pin_config(conn_factory: Any) -> Dict[str, Any]:
+    env_pin = os.environ.get("HR_ACCESS_PIN", "").strip()
+    if env_pin:
+        state = get_cached_app_pin_state(conn_factory)
+        return {"enabled": True, "source": "env", "secret": state["secret"], "hash": ""}
+    state = get_cached_app_pin_state(conn_factory)
+    if state["admin_hash"]:
+        return {"enabled": True, "source": "db", "secret": state["secret"], "hash": state["admin_hash"]}
+    return {"enabled": False, "source": "none", "secret": state["secret"], "hash": ""}
+
+
+def verify_app_pin_input(conn: Any, pin_input: str) -> bool:
+    pin = str(pin_input or "").strip()
+    if not pin:
+        return False
+    env_pin = os.environ.get("HR_ACCESS_PIN", "").strip()
+    if env_pin:
+        return hmac.compare_digest(pin, env_pin)
+    row = conn.execute("SELECT value FROM sync_meta WHERE key='admin_pin_hash'").fetchone()
+    if row and row["value"]:
+        return verify_pin_pbkdf2(pin, str(row["value"]))
+    return False
+
+
+def sign_app_pin_token(secret: str, ttl_seconds: int = 86400) -> str:
+    exp = int(time.time()) + ttl_seconds
+    msg = f"apppin:{exp}"
+    sig = hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{msg}:{sig}"
+
+
+def verify_app_pin_token(secret: str, token: str) -> bool:
+    parts = str(token or "").strip().split(":")
+    if len(parts) != 3 or parts[0] != "apppin" or not secret:
+        return False
+    _, exp_str, sig = parts
+    try:
+        exp = int(exp_str)
+    except ValueError:
+        return False
+    if exp < int(time.time()):
+        return False
+    expected = hmac.new(secret.encode("utf-8"), f"apppin:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected)

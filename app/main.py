@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -52,14 +52,19 @@ from app.normalizer import normalize_employee_fields, strip_accents_key
 from app.security import (
     check_rate_limit,
     get_allowed_cors_origins,
+    get_app_pin_config,
     get_client_ip,
     hash_pin_pbkdf2,
+    invalidate_app_pin_cache,
     is_manager_employee,
     is_subordinate_for_manager,
     resolve_manager_employee,
     resolve_manager_label,
+    sign_app_pin_token,
     sign_manager_magic_token,
     sign_manager_token,
+    verify_app_pin_input,
+    verify_app_pin_token,
     verify_manager_magic_token,
     verify_manager_token,
     verify_pin_pbkdf2,
@@ -131,6 +136,21 @@ async def security_and_auth_middleware(request: Request, call_next):
                 status_code=401,
                 headers={"WWW-Authenticate": 'Basic realm="Auto Dong Nam"'},
             )
+
+    is_pin_exempt = (
+        path == "/api/health"
+        or path.startswith("/api/public/")
+        or path.startswith("/api/auth/")
+    )
+    if path.startswith("/api/") and not is_pin_exempt and request.method != "OPTIONS":
+        pin_cfg = get_app_pin_config(get_conn)
+        if pin_cfg["enabled"]:
+            pin_tok = request.cookies.get("hr_pin_session", "") or request.headers.get("X-Pin-Token", "")
+            if not verify_app_pin_token(pin_cfg["secret"], pin_tok):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Vui lòng nhập mã PIN để mở khóa hệ thống", "pin_required": True},
+                )
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -150,7 +170,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_cors_origins(),
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Manager-Token"],
+    allow_headers=["Authorization", "Content-Type", "X-Manager-Token", "X-Pin-Token"],
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 if RECRUITMENT_DIR.exists():
@@ -160,6 +180,106 @@ if RECRUITMENT_DIR.exists():
 @app.get("/api/health")
 def health_check():
     return {"ok": True, "recruitment_mounted": RECRUITMENT_DIR.exists()}
+
+
+class PinUnlockIn(BaseModel):
+    pin: str
+
+
+class PinSetIn(BaseModel):
+    pin: str = ""
+    current_pin: str = ""
+
+
+def _set_pin_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key="hr_pin_session",
+        value=token,
+        max_age=86400,
+        path="/",
+        httponly=True,
+        samesite="lax",
+    )
+
+
+@app.get("/api/auth/status")
+def auth_pin_status(request: Request):
+    pin_cfg = get_app_pin_config(get_conn)
+    if not pin_cfg["enabled"]:
+        return {"pin_enabled": False, "unlocked": True, "source": "none"}
+    pin_tok = request.cookies.get("hr_pin_session", "") or request.headers.get("X-Pin-Token", "")
+    unlocked = verify_app_pin_token(pin_cfg["secret"], pin_tok)
+    return {"pin_enabled": True, "unlocked": unlocked, "source": pin_cfg["source"]}
+
+
+@app.post("/api/auth/unlock")
+def auth_pin_unlock(payload: PinUnlockIn, request: Request, response: Response):
+    check_rate_limit(f"app_pin_unlock:{get_client_ip(request)}", max_requests=15, window_seconds=300)
+    pin_cfg = get_app_pin_config(get_conn)
+    if not pin_cfg["enabled"]:
+        return {"ok": True, "pin_enabled": False}
+    conn = get_conn()
+    try:
+        if not verify_app_pin_input(conn, payload.pin):
+            log_audit(conn, get_client_ip(request), "pin_unlock_failed", "auth", "", "Sai mã PIN truy cập")
+            conn.commit()
+            raise HTTPException(status_code=401, detail="Mã PIN không chính xác")
+        tok = sign_app_pin_token(pin_cfg["secret"])
+        _set_pin_cookie(response, tok)
+        log_audit(conn, "admin", "pin_unlock", "auth", "", "Mở khóa hệ thống bằng mã PIN")
+        conn.commit()
+        return {"ok": True, "token": tok}
+    finally:
+        conn.close()
+
+
+@app.post("/api/auth/lock")
+def auth_pin_lock(response: Response):
+    response.delete_cookie(key="hr_pin_session", path="/")
+    return {"ok": True}
+
+
+@app.post("/api/auth/set-pin")
+def auth_pin_set(payload: PinSetIn, request: Request, response: Response):
+    pin_cfg = get_app_pin_config(get_conn)
+    if pin_cfg["source"] == "env":
+        raise HTTPException(
+            status_code=400,
+            detail="Mã PIN đang được cố định qua biến môi trường HR_ACCESS_PIN trên Render — hãy đổi trực tiếp trên Render Environment.",
+        )
+    conn = get_conn()
+    try:
+        if pin_cfg["enabled"]:
+            pin_tok = request.cookies.get("hr_pin_session", "") or request.headers.get("X-Pin-Token", "")
+            tok_ok = verify_app_pin_token(pin_cfg["secret"], pin_tok)
+            cur_ok = bool(payload.current_pin.strip()) and verify_app_pin_input(conn, payload.current_pin)
+            if not (tok_ok or cur_ok):
+                raise HTTPException(status_code=401, detail="Vui lòng mở khóa hoặc nhập mã PIN hiện tại trước khi thay đổi")
+
+        new_pin = (payload.pin or "").strip()
+        if not new_pin:
+            conn.execute("DELETE FROM sync_meta WHERE key='admin_pin_hash'")
+            invalidate_app_pin_cache()
+            response.delete_cookie(key="hr_pin_session", path="/")
+            log_audit(conn, "admin", "pin_disabled", "auth", "", "Đã tắt khóa mã PIN")
+            conn.commit()
+            return {"ok": True, "pin_enabled": False}
+
+        if len(new_pin) < 4:
+            raise HTTPException(status_code=400, detail="Mã PIN phải có ít nhất 4 ký tự")
+        hashed = hash_pin_pbkdf2(new_pin)
+        conn.execute(
+            "INSERT INTO sync_meta (key, value) VALUES ('admin_pin_hash', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (hashed,),
+        )
+        invalidate_app_pin_cache()
+        tok = sign_app_pin_token(pin_cfg["secret"])
+        _set_pin_cookie(response, tok)
+        log_audit(conn, "admin", "pin_updated", "auth", "", "Đã cập nhật mã PIN bảo vệ hệ thống")
+        conn.commit()
+        return {"ok": True, "pin_enabled": True, "token": tok}
+    finally:
+        conn.close()
 
 
 # ---------- Pydantic Models ----------
@@ -1548,9 +1668,10 @@ def reset_all_system_data():
                 ("DELETE FROM recruitment_deleted", ()),
                 ("DELETE FROM recruitment_snapshots", ()),
                 ("DELETE FROM recruitment_settings", ()),
-                ("DELETE FROM sync_meta WHERE key != 'public_token_secret'", ()),
+                ("DELETE FROM sync_meta WHERE key NOT IN ('public_token_secret', 'admin_pin_hash')", ()),
             ],
         )
+        invalidate_app_pin_cache()
         log_audit(conn, "admin", "system_reset", "system", "", "Xóa sạch toàn bộ dữ liệu hệ thống")
         conn.commit()
         return {"ok": True}

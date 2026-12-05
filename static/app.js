@@ -149,10 +149,15 @@ async function api(url, options = {}) {
   const res = await fetch(url, options);
   if (!res.ok) {
     let msg = `Lỗi (${res.status})`;
+    let pinReq = false;
     try {
       const data = await res.json();
       if (data.detail) msg = data.detail;
+      if (data.pin_required) pinReq = true;
     } catch (_) {}
+    if (res.status === 401 && pinReq) {
+      showHrLockScreen();
+    }
     throw new Error(msg);
   }
   const ct = res.headers.get("content-type") || "";
@@ -3878,6 +3883,117 @@ function setReportTab(t) {
 
 // ---------- Boot ----------
 
+function showHrLockScreen() {
+  const scr = document.getElementById("hr-lock-screen");
+  const inp = document.getElementById("hr-unlock-pin");
+  const err = document.getElementById("hr-unlock-error");
+  if (err) { err.textContent = ""; err.classList.add("hidden"); }
+  if (inp) inp.value = "";
+  if (scr) scr.classList.remove("hidden");
+  setTimeout(() => { if (inp) inp.focus(); }, 60);
+}
+
+function hideHrLockScreen() {
+  const scr = document.getElementById("hr-lock-screen");
+  if (scr) scr.classList.add("hidden");
+}
+
+async function refreshHrPinUi() {
+  try {
+    const st = await api("/api/auth/status");
+    const cfgBtn = document.getElementById("btn-hr-pin-cfg");
+    const lockBtn = document.getElementById("btn-hr-lock-now");
+    if (cfgBtn) cfgBtn.textContent = st.pin_enabled ? "Khóa PIN (Bật)" : "Khóa PIN";
+    if (lockBtn) lockBtn.classList.toggle("hidden", !st.pin_enabled);
+    return st;
+  } catch (_) {
+    return { pin_enabled: false, unlocked: true, source: "none" };
+  }
+}
+
+async function lockHrAppNow() {
+  try { await api("/api/auth/lock", { method: "POST" }); } catch (_) {}
+  showHrLockScreen();
+}
+
+async function openHrPinModal() {
+  const st = await refreshHrPinUi();
+  const isEnv = st.source === "env";
+  openModal("Khóa mã PIN (dùng chung Web Nhân sự & Tuyển dụng)", `
+    <p style="font-size:13px;color:var(--text-secondary);margin-top:0">
+      Khi bật mã PIN, cả <strong>Web Nhân sự</strong> lẫn <strong>Web Tuyển dụng</strong> sẽ yêu cầu nhập mã PIN trước khi xem hoặc sửa dữ liệu.
+      <br/><em>(Cổng nộp đơn <code>/nop-don/</code> và link duyệt 1 chạm của Quản lý vẫn hoạt động bình thường.)</em>
+    </p>
+    ${isEnv ? `
+      <div class="alert alert-info" style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:13px;color:#3730a3">
+        Mã PIN hiện đang được khóa cố định qua biến môi trường <strong>HR_ACCESS_PIN</strong> trên Render. Để đổi mã PIN, bạn sửa giá trị biến <code>HR_ACCESS_PIN</code> trong mục Environment của Render.
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+        <button type="button" class="btn btn-primary" onclick="closeModal();lockHrAppNow()">Khóa màn hình ngay</button>
+      </div>
+    ` : `
+      <form id="hr-pin-cfg-form" style="display:flex;flex-direction:column;gap:12px">
+        ${st.pin_enabled ? `<div class="form-field"><label>Mã PIN hiện tại (nếu đổi/tắt)</label><input type="password" inputmode="numeric" name="current_pin" class="text-input" placeholder="Nhập PIN cũ hoặc để trống nếu đang mở"/></div>` : ""}
+        <div class="form-field"><label>Mã PIN mới (tối thiểu 4 ký tự)</label><input type="password" inputmode="numeric" name="pin" class="text-input" placeholder="VD: 2468" minlength="4" required/></div>
+        <div class="form-field"><label>Nhập lại mã PIN mới</label><input type="password" inputmode="numeric" name="pin_confirm" class="text-input" placeholder="Nhập lại để xác nhận" minlength="4" required/></div>
+        <div class="form-actions">
+          ${st.pin_enabled ? `<button type="button" class="btn btn-danger" id="btn-hr-disable-pin">Tắt khóa PIN</button>` : ""}
+          <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu mã PIN</button>
+        </div>
+      </form>
+    `}
+  `, 480);
+
+  const form = document.getElementById("hr-pin-cfg-form");
+  if (!form) return;
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(form);
+    const p1 = String(fd.get("pin") || "").trim();
+    const p2 = String(fd.get("pin_confirm") || "").trim();
+    const cur = String(fd.get("current_pin") || "").trim();
+    if (p1.length < 4) { toast("Mã PIN cần ít nhất 4 ký tự", "error"); return; }
+    if (p1 !== p2) { toast("Hai lần nhập mã PIN không khớp", "error"); return; }
+    try {
+      await api("/api/auth/set-pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: p1, current_pin: cur }),
+      });
+      await refreshHrPinUi();
+      closeModal();
+      toast("Đã bật khóa mã PIN cho cả Web Nhân sự & Tuyển dụng", "success");
+    } catch (err) {
+      toast(err.message || "Không lưu được mã PIN", "error");
+    }
+  };
+  const disBtn = document.getElementById("btn-hr-disable-pin");
+  if (disBtn) {
+    disBtn.onclick = async () => {
+      try {
+        await api("/api/auth/set-pin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin: "", current_pin: form.querySelector('input[name="current_pin"]')?.value || "" }),
+        });
+        await refreshHrPinUi();
+        closeModal();
+        toast("Đã tắt khóa mã PIN", "success");
+      } catch (err) {
+        toast(err.message || "Không tắt được mã PIN", "error");
+      }
+    };
+  }
+}
+
+async function loadHrInitialData() {
+  state.initialDash = await refreshGlobalState();
+  switchTab(state.tab || "dashboard");
+  setTimeout(() => { ensureXlsxLoaded(); }, 1800);
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   document.querySelectorAll("[data-icon]").forEach((el) => {
     el.innerHTML = icon(el.dataset.icon);
@@ -3903,7 +4019,41 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btn-quick-request").addEventListener("click", () => openRequestModal());
 
-  state.initialDash = await refreshGlobalState();
-  switchTab("dashboard");
-  setTimeout(() => { ensureXlsxLoaded(); }, 1800);
+  const unlockForm = document.getElementById("hr-unlock-form");
+  if (unlockForm) {
+    unlockForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const pin = document.getElementById("hr-unlock-pin").value.trim();
+      const errEl = document.getElementById("hr-unlock-error");
+      const btn = document.getElementById("btn-hr-unlock");
+      if (btn) { btn.disabled = true; btn.textContent = "Đang kiểm tra..."; }
+      try {
+        await api("/api/auth/unlock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin }),
+        });
+        hideHrLockScreen();
+        await refreshHrPinUi();
+        if (!state.initialDash) {
+          await loadHrInitialData();
+        }
+        toast("Đã mở khóa hệ thống", "success");
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || "Mã PIN không chính xác";
+          errEl.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Mở khóa hệ thống"; }
+      }
+    });
+  }
+
+  const pinSt = await refreshHrPinUi();
+  if (pinSt.pin_enabled && !pinSt.unlocked) {
+    showHrLockScreen();
+  } else {
+    await loadHrInitialData();
+  }
 });

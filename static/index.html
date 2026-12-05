@@ -13,9 +13,29 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261205_6" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261205_7" />
 </head>
 <body>
+  <div id="hr-lock-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="hr-lock-title">
+    <div class="lock-card">
+      <div style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:#f1f5f9;color:#0f172a;font-size:11.5px;font-weight:600;margin-bottom:10px;">
+        Bảo mật hệ thống
+      </div>
+      <h2 id="hr-lock-title" style="margin:0 0 6px;font-size:20px;font-weight:700;color:#0f172a;">Nhập mã PIN để tiếp tục</h2>
+      <p style="margin:0 0 16px;font-size:13px;color:#64748b;line-height:1.5;">
+        Dữ liệu Nhân sự, Lương, KPI &amp; Tuyển dụng đang được khóa bảo vệ. Nhập mã PIN dùng chung để mở khóa.
+      </p>
+      <form id="hr-unlock-form" style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <label for="hr-unlock-pin" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Mã PIN</label>
+          <input type="password" id="hr-unlock-pin" inputmode="numeric" autocomplete="current-password" required placeholder="Nhập mã PIN..." class="text-input" style="width:100%;height:40px;font-size:16px;letter-spacing:0.15em;" />
+        </div>
+        <div id="hr-unlock-error" class="hidden" style="font-size:12.5px;color:#b91c1c;font-weight:600;"></div>
+        <button type="submit" id="btn-hr-unlock" class="btn btn-primary" style="width:100%;height:40px;">Mở khóa hệ thống</button>
+      </form>
+    </div>
+  </div>
+
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <nav class="nav-menu" id="nav-menu" style="padding-top:14px">
@@ -93,6 +113,8 @@
             <span>Web Tuyển dụng</span>
             <span class="btn-icon" data-icon="external"></span>
           </a>
+          <button class="btn btn-sm" id="btn-hr-pin-cfg" onclick="openHrPinModal()">Khóa PIN</button>
+          <button class="btn btn-sm hidden" id="btn-hr-lock-now" onclick="lockHrAppNow()">Khóa ngay</button>
           <div class="month-picker-wrap">
             <label for="global-month">Kỳ</label>
             <select id="global-month" class="select-input"></select>
@@ -122,6 +144,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/static/app.js?v=20261205_6"></script>
+  <script src="/static/app.js?v=20261205_7"></script>
 </body>
 </html>
