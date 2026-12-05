@@ -91,6 +91,27 @@ def _infer_position_from_text(text: str) -> str:
     return ""
 
 
+def _extract_cv_section(lines: List[str], header_re: re.Pattern, stop_re: re.Pattern, max_lines: int = 5) -> str:
+    """Capture lines belonging to a CV section heading (or inline labeled line) until the next section."""
+    collected: List[str] = []
+    capturing = False
+    for ln in lines:
+        if capturing:
+            if stop_re.match(ln):
+                break
+            collected.append(ln)
+            if len(collected) >= max_lines:
+                break
+            continue
+        m = header_re.match(ln)
+        if m:
+            capturing = True
+            rest = ln[m.end():].strip(" :-•|")
+            if rest:
+                collected.append(rest)
+    return " | ".join(collected)
+
+
 def parse_cv_text_heuristics(text: str) -> Dict[str, Any]:
     """Extract structured candidate fields from raw CV or OCR text."""
     cleaned = _clean_text(text or "")
@@ -179,19 +200,48 @@ def parse_cv_text_heuristics(text: str) -> Dict[str, Any]:
             channel = ch
             break
 
-    # 8. Concise Note summary
+    # 8. Education (Học vấn)
+    all_section_re = re.compile(
+        r"^(?:học\s*vấn|trình\s*độ(?:\s*học\s*vấn)?|bằng\s*cấp|education|academic|kinh\s*nghiệm(?:\s*làm\s*việc)?|quá\s*trình\s*công\s*tác|work\s*experience|experience|kỹ\s*năng|skills|mục\s*tiêu|objective|chứng\s*chỉ|certificates?|sở\s*thích|người\s*tham\s*chiếu|hoạt\s*động|thông\s*tin\s*(?:cá\s*nhân|liên\s*hệ))\b",
+        re.IGNORECASE,
+    )
+    edu_head_re = re.compile(r"^(?:học\s*vấn|trình\s*độ(?:\s*học\s*vấn)?|bằng\s*cấp|education|academic)\b", re.IGNORECASE)
+    education = _extract_cv_section(lines, edu_head_re, all_section_re, max_lines=4)
+    if not education:
+        edu_hits = re.findall(
+            r"(?:đại\s*học|cao\s*đẳng|trung\s*cấp|thạc\s*sĩ|cử\s*nhân|kỹ\s*sư|tốt\s*nghiệp|chuyên\s*ngành)[^\n]{0,100}",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        edu_unique: List[str] = []
+        for h in edu_hits:
+            hc = re.sub(r"\s+", " ", h).strip(" :-.")
+            if hc and hc not in edu_unique:
+                edu_unique.append(hc)
+        education = " | ".join(edu_unique[:2])
+
+    # 9. Work Experience (Kinh nghiệm làm việc)
+    exp_head_re = re.compile(r"^(?:kinh\s*nghiệm(?:\s*làm\s*việc)?|quá\s*trình\s*công\s*tác|lịch\s*sử\s*làm\s*việc|work\s*experience|experience)\b", re.IGNORECASE)
+    experience = _extract_cv_section(lines, exp_head_re, all_section_re, max_lines=6)
+    if not experience:
+        exp_hits = re.findall(
+            r"(?:kinh\s*nghiệm|từng\s*làm|công\s*ty|nhân\s*viên\s+[^\n]{3,40}|tháng\s*\d{1,2}/\d{4}|\b\d{4}\s*[-–→]\s*(?:\d{4}|nay|hiện\s*tại))[^\n]{0,110}",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        exp_unique: List[str] = []
+        for ex in exp_hits:
+            ec = re.sub(r"\s+", " ", ex).strip(" :-.")
+            if ec and ec not in exp_unique and ec != position and ec != address:
+                exp_unique.append(ec)
+        experience = " | ".join(exp_unique[:3])
+
+    # 10. Concise Note (other extra info only — email/education/experience kept in their own fields)
     note_bits: List[str] = []
-    if email:
-        note_bits.append(f"Email: {email}")
-    exp_matches = re.findall(r"(?:kinh\s*nghiệm|từng\s*làm|công\s*ty|đại\s*học|cao\s*đẳng|bằng\s*cấp)[^\n]{0,90}", cleaned, flags=re.IGNORECASE)
-    for ex in exp_matches[:2]:
-        ex_clean = re.sub(r"\s+", " ", ex).strip(" :-.")
-        if ex_clean and ex_clean not in note_bits:
-            note_bits.append(ex_clean)
-    if not note_bits and lines:
-        preview = " | ".join([ln for ln in lines[:4] if ln != name])[:240]
-        if preview:
-            note_bits.append(preview)
+    skill_re = re.compile(r"^(?:kỹ\s*năng|chứng\s*chỉ|skills|mục\s*tiêu)\b", re.IGNORECASE)
+    extra_skill = _extract_cv_section(lines, skill_re, all_section_re, max_lines=2)
+    if extra_skill:
+        note_bits.append(extra_skill)
 
     return {
         "name": name,
@@ -201,7 +251,9 @@ def parse_cv_text_heuristics(text: str) -> Dict[str, Any]:
         "email": email,
         "position": position,
         "channel": channel,
-        "note": " • ".join(note_bits)[:360],
+        "education": education[:300],
+        "experience": experience[:500],
+        "note": " • ".join(note_bits)[:300],
     }
 
 
@@ -211,9 +263,11 @@ def extract_cv_with_gemini(raw: bytes, mime_type: str, api_key: str) -> Optional
         return None
     prompt = (
         "Trích xuất thông tin ứng viên từ ảnh/CV này và trả về đúng 1 JSON object hợp lệ "
-        "với các khóa: name, dob, address, phone, email, position, channel, note. "
-        "Số điện thoại chuẩn 10 số Việt Nam nếu có; note tóm tắt ngắn kinh nghiệm/học vấn (tối đa 250 ký tự). "
-        "Khóa nào không có thì để chuỗi rỗng."
+        "với các khóa: name, dob, address, phone, email, position, channel, education, experience, note. "
+        "Trong đó tách riêng rõ ràng: email (địa chỉ email), education (trường học/bằng cấp/chuyên ngành), "
+        "experience (tóm tắt kinh nghiệm làm việc/các công ty từng làm & thời gian), "
+        "note (ghi chú thêm nếu có, không lặp lại email/học vấn/kinh nghiệm). "
+        "Số điện thoại chuẩn 10 số Việt Nam nếu có. Khóa nào không có thì để chuỗi rỗng."
     )
     payload = {
         "contents": [
@@ -252,7 +306,9 @@ def extract_cv_with_gemini(raw: bytes, mime_type: str, api_key: str) -> Optional
                 "email": str(parsed.get("email") or "").strip(),
                 "position": str(parsed.get("position") or "").strip(),
                 "channel": str(parsed.get("channel") or "Tải từ CV / Ảnh").strip(),
-                "note": str(parsed.get("note") or "").strip()[:360],
+                "education": str(parsed.get("education") or "").strip()[:300],
+                "experience": str(parsed.get("experience") or "").strip()[:500],
+                "note": str(parsed.get("note") or "").strip()[:300],
             }
     except (urllib.error.URLError, KeyError, IndexError, ValueError):
         return None

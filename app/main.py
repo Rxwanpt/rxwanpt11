@@ -233,6 +233,8 @@ class CandidateIn(BaseModel):
     address: str = ""
     phone: str = ""
     email: str = ""
+    education: str = ""
+    experience: str = ""
     position: str
     department: str = "CN Mê Linh"
     source: str = "TopCV"
@@ -2155,11 +2157,12 @@ def create_candidate(payload: CandidateIn, background_tasks: BackgroundTasks):
     try:
         cur = conn.execute(
             """
-            INSERT INTO candidates (full_name, dob, address, phone, email, position, department, source, interview_date, interviewer, status, rating, expected_salary, notes, source_system, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?)
+            INSERT INTO candidates (full_name, dob, address, phone, email, education, experience, position, department, source, interview_date, interviewer, status, rating, expected_salary, notes, source_system, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?)
             """,
             (
                 payload.full_name, payload.dob, payload.address, payload.phone, payload.email,
+                payload.education, payload.experience,
                 payload.position, payload.department, payload.source, payload.interview_date,
                 payload.interviewer, payload.status, payload.rating, payload.expected_salary,
                 payload.notes, datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -2187,12 +2190,13 @@ def update_candidate(cand_id: int, payload: CandidateIn, background_tasks: Backg
         conn.execute(
             """
             UPDATE candidates SET
-                full_name=?, dob=?, address=?, phone=?, email=?, position=?, department=?, source=?,
+                full_name=?, dob=?, address=?, phone=?, email=?, education=?, experience=?, position=?, department=?, source=?,
                 interview_date=?, interviewer=?, status=?, rating=?, expected_salary=?, notes=?, updated_at=?
             WHERE id=?
             """,
             (
                 payload.full_name, payload.dob, payload.address, payload.phone, payload.email,
+                payload.education, payload.experience,
                 payload.position, payload.department, payload.source, payload.interview_date,
                 payload.interviewer, payload.status, payload.rating, payload.expected_salary,
                 payload.notes, datetime.now().strftime("%Y-%m-%d %H:%M"), cand_id,

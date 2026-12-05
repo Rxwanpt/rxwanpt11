@@ -116,6 +116,8 @@ def init_schema(conn: Any) -> None:
             rating INTEGER DEFAULT 0,
             score_summary TEXT DEFAULT '',
             expected_salary INTEGER DEFAULT 9000000,
+            education TEXT DEFAULT '',
+            experience TEXT DEFAULT '',
             notes TEXT DEFAULT '',
             source_system TEXT DEFAULT 'manual',
             updated_at TEXT DEFAULT '',
@@ -289,6 +291,10 @@ def init_schema(conn: Any) -> None:
     for col_name in ("manager_approver", "manager_reviewed_at", "manager_note", "applied_attendance_json"):
         if col_name not in req_cols:
             conn.execute(f"ALTER TABLE hr_requests ADD COLUMN {col_name} TEXT DEFAULT ''")
+    cand_cols = {r[1] for r in conn.execute("PRAGMA table_info(candidates)").fetchall()}
+    for col_name in ("education", "experience"):
+        if col_name not in cand_cols:
+            conn.execute(f"ALTER TABLE candidates ADD COLUMN {col_name} TEXT DEFAULT ''")
     conn.commit()
 
 

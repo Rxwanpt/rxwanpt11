@@ -9,12 +9,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="styles.css?v=20261202_14">
+    <link rel="stylesheet" href="styles.css?v=20261205_2">
     <script src="vendor/xlsx.full.min.js" defer></script>
     <script src="config.js?v=20261202_8" defer></script>
     <script src="data.js?v=20261202_8" defer></script>
     <script src="sync_pin.js?v=20261202_8" defer></script>
-    <script src="app.js?v=20261202_8" defer></script>
+    <script src="app.js?v=20261205_2" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
@@ -303,18 +303,21 @@
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 lg-grid-cols-12 grid-gap-lg" style="align-items:start;">
-                <div class="lg-col-span-4 card stack-sm">
+            <div class="stack-lg">
+                <div class="card stack-sm">
                     <div class="flex-between">
-                        <h3 class="h3-title">Thêm ứng viên thủ công</h3>
+                        <div>
+                            <h3 class="h3-title">Thêm ứng viên thủ công</h3>
+                            <p class="text-xs text-muted">Nhập từng trường riêng hoặc bấm Quét CV / Ảnh để tự tách Họ tên, SĐT, Email, Học vấn và Kinh nghiệm.</p>
+                        </div>
                         <button type="button" id="btn-fill-from-cv" class="btn btn-subtle btn-sm">Quét CV / Ảnh</button>
                     </div>
                     <form id="candidate-form" class="stack-sm">
-                        <div>
-                            <label for="inp-cand-name" class="field-label">Họ tên ứng viên *</label>
-                            <input type="text" id="inp-cand-name" required placeholder="Ví dụ: Nguyễn Thị Hồng Thắm" class="input">
-                        </div>
-                        <div class="grid grid-cols-2">
+                        <div class="grid grid-cols-1 sm-grid-cols-2 lg-grid-cols-3">
+                            <div>
+                                <label for="inp-cand-name" class="field-label">Họ tên ứng viên *</label>
+                                <input type="text" id="inp-cand-name" required placeholder="Ví dụ: Nguyễn Thị Hồng Thắm" class="input">
+                            </div>
                             <div>
                                 <label for="inp-cand-dob" class="field-label">Năm sinh / Ngày sinh</label>
                                 <input type="text" id="inp-cand-dob" placeholder="06/02/1997" class="input">
@@ -323,8 +326,6 @@
                                 <label for="inp-cand-phone" class="field-label">Số điện thoại *</label>
                                 <input type="text" id="inp-cand-phone" required placeholder="0346643125" class="input">
                             </div>
-                        </div>
-                        <div class="grid grid-cols-2">
                             <div>
                                 <label for="inp-cand-email" class="field-label">Email ứng viên</label>
                                 <input type="email" id="inp-cand-email" placeholder="ungvien@gmail.com" class="input">
@@ -333,8 +334,6 @@
                                 <label for="inp-cand-address" class="field-label">Địa chỉ</label>
                                 <input type="text" id="inp-cand-address" placeholder="Ví dụ: Sóc Sơn, Hà Nội" class="input">
                             </div>
-                        </div>
-                        <div class="grid grid-cols-2">
                             <div>
                                 <label for="inp-cand-position" class="field-label">Vị trí ứng tuyển *</label>
                                 <input type="text" id="inp-cand-position" list="position-suggestions" required placeholder="HCNS, Content MKT..." class="input">
@@ -351,32 +350,40 @@
                                     <option value="Không đến phỏng vấn">Không đến phỏng vấn</option>
                                 </select>
                             </div>
-                        </div>
-                        <div class="grid grid-cols-2">
                             <div>
                                 <label for="inp-cand-interviewer" class="field-label">Người phỏng vấn</label>
                                 <input type="text" id="inp-cand-interviewer" placeholder="Ví dụ: Sơn, Xuyến" class="input">
                             </div>
                             <div>
                                 <label for="inp-cand-channel" class="field-label">Kênh tuyển dụng</label>
-                                <input type="text" id="inp-cand-channel" placeholder="Facebook cá nhân..." class="input">
+                                <input type="text" id="inp-cand-channel" placeholder="Facebook cá nhân, TopCV..." class="input">
+                            </div>
+                            <div>
+                                <label for="inp-cand-edu" class="field-label">Học vấn</label>
+                                <input type="text" id="inp-cand-edu" placeholder="ĐH Kinh tế Quốc dân — Kế toán..." class="input">
+                            </div>
+                            <div>
+                                <label for="inp-cand-exp" class="field-label">Kinh nghiệm làm việc</label>
+                                <input type="text" id="inp-cand-exp" placeholder="2 năm kinh doanh ô tô / 1 năm HCNS..." class="input">
+                            </div>
+                            <div>
+                                <label for="inp-cand-note" class="field-label">Ghi chú khác</label>
+                                <input type="text" id="inp-cand-note" placeholder="Ghi chú hồ sơ ban đầu..." class="input">
                             </div>
                         </div>
-                        <div>
-                            <label for="inp-cand-note" class="field-label">Ghi chú</label>
-                            <input type="text" id="inp-cand-note" placeholder="Ghi chú hồ sơ ban đầu..." class="input">
+                        <div style="display:flex;justify-content:flex-end;">
+                            <button type="submit" class="btn btn-primary">Thêm vào danh sách</button>
                         </div>
-                        <button type="submit" class="btn btn-primary btn-lg btn-full">Thêm vào danh sách</button>
                     </form>
                 </div>
 
-                <div class="lg-col-span-8 card stack-md">
+                <div class="card stack-md">
                     <div class="flex-between">
                         <div>
                             <h3 class="h3-title">Danh sách ứng viên phỏng vấn</h3>
                         </div>
                         <div class="flex-row-wrap">
-                            <input type="text" id="cand-filter-text" placeholder="Tìm tên, SĐT, vị trí..." class="input" style="width:170px;">
+                            <input type="text" id="cand-filter-text" placeholder="Tìm tên, SĐT, email, vị trí..." class="input" style="width:200px;">
                             <select id="cand-filter-stage" class="select" style="width:auto;">
                                 <option value="ALL">Tất cả giai đoạn</option>
                                 <option value="Đang đánh giá">Đang đánh giá</option>
@@ -733,7 +740,7 @@
     <!-- MODAL 2: CHỈNH SỬA HỒ SƠ ỨNG VIÊN                                   -->
     <!-- =================================================================== -->
     <div id="edit-candidate-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="edit-cand-modal-title">
-        <div class="modal-box">
+        <div class="modal-box modal-box-lg">
             <div class="modal-header">
                 <h3 id="edit-cand-modal-title" class="h4-title">Chỉnh sửa thông tin ứng viên</h3>
                 <button type="button" data-close-modal="edit-candidate-modal" class="btn btn-subtle btn-sm">Đóng</button>
@@ -797,7 +804,15 @@
                         </div>
                     </div>
                     <div>
-                        <label for="edit-cand-note" class="field-label">Ghi chú hồ sơ</label>
+                        <label for="edit-cand-edu" class="field-label">Học vấn</label>
+                        <input type="text" id="edit-cand-edu" class="input" placeholder="Trường học, bằng cấp, chuyên ngành...">
+                    </div>
+                    <div>
+                        <label for="edit-cand-exp" class="field-label">Kinh nghiệm làm việc</label>
+                        <textarea id="edit-cand-exp" rows="2" class="textarea" placeholder="Quá trình công tác, vị trí & số năm kinh nghiệm..."></textarea>
+                    </div>
+                    <div>
+                        <label for="edit-cand-note" class="field-label">Ghi chú khác</label>
                         <input type="text" id="edit-cand-note" class="input">
                     </div>
                     <div class="flex-row-wrap" style="justify-content:flex-end;">
@@ -903,27 +918,23 @@
     <!-- MODAL 6: QUÉT CV / CHỤP ẢNH ỨNG VIÊN TỰ ĐỘNG ĐIỀN                   -->
     <!-- =================================================================== -->
     <div id="cv-scan-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="cv-scan-title">
-        <div class="modal-box">
+        <div class="modal-box modal-box-lg">
             <div class="modal-header">
                 <h3 id="cv-scan-title" class="h4-title">Quét CV / Ảnh chụp ứng viên</h3>
                 <button type="button" data-close-modal="cv-scan-modal" class="btn btn-subtle btn-sm">Đóng</button>
             </div>
             <div class="modal-body stack-md">
-                <div class="grid grid-cols-1 sm-grid-cols-12" style="align-items:stretch;">
-                    <div class="sm-col-span-8">
-                        <label id="cv-dropzone" class="upload-dropzone" style="height:100%;">
-                            <input type="file" id="cv-file-input" accept="image/*,.pdf,.docx,.txt" class="hidden">
-                            <div class="font-bold text-sm" id="cv-dropzone-title">Chọn file CV (.pdf, .docx) hoặc ảnh chụp hồ sơ</div>
-                            <div class="text-xs text-muted" id="cv-dropzone-sub">Kéo thả vào đây hoặc nhấn để chọn từ máy tính / điện thoại</div>
-                        </label>
-                    </div>
-                    <div class="sm-col-span-4" style="display:flex;">
-                        <label class="btn btn-white btn-full" style="height:auto;min-height:92px;flex-direction:column;gap:4px;cursor:pointer;white-space:normal;text-align:center;padding:0.85rem 1rem;">
-                            <span class="font-bold">Chụp ảnh trực tiếp</span>
-                            <span class="text-xxs text-muted">Mở camera điện thoại</span>
-                            <input type="file" id="cv-camera-input" accept="image/*" capture="environment" class="hidden">
-                        </label>
-                    </div>
+                <div class="cv-upload-grid">
+                    <label id="cv-dropzone" class="upload-dropzone">
+                        <input type="file" id="cv-file-input" accept="image/*,.pdf,.docx,.txt" class="hidden">
+                        <div class="font-bold text-sm" id="cv-dropzone-title">Chọn file CV (.pdf, .docx) hoặc ảnh chụp hồ sơ</div>
+                        <div class="text-xs text-muted" id="cv-dropzone-sub">Kéo thả vào đây hoặc nhấn để chọn từ máy tính / điện thoại</div>
+                    </label>
+                    <label class="btn-camera-card">
+                        <span class="font-bold text-sm">Chụp ảnh trực tiếp</span>
+                        <span class="text-xxs text-muted">Mở camera điện thoại</span>
+                        <input type="file" id="cv-camera-input" accept="image/*" capture="environment" class="hidden">
+                    </label>
                 </div>
 
                 <details class="subcard">
@@ -949,6 +960,10 @@
                             <input type="text" id="cv-res-phone" required class="input" placeholder="09xxxxxxxx">
                         </div>
                         <div>
+                            <label for="cv-res-email" class="field-label">Email ứng viên</label>
+                            <input type="email" id="cv-res-email" class="input" placeholder="ungvien@gmail.com">
+                        </div>
+                        <div>
                             <label for="cv-res-dob" class="field-label">Năm sinh / Ngày sinh</label>
                             <input type="text" id="cv-res-dob" class="input" placeholder="1997 hoặc 12/05/1997">
                         </div>
@@ -964,10 +979,18 @@
                             <label for="cv-res-channel" class="field-label">Kênh tuyển dụng</label>
                             <input type="text" id="cv-res-channel" class="input" value="Tải từ CV / Ảnh">
                         </div>
+                        <div>
+                            <label for="cv-res-edu" class="field-label">Học vấn</label>
+                            <input type="text" id="cv-res-edu" class="input" placeholder="Trường học, bằng cấp, chuyên ngành...">
+                        </div>
                     </div>
                     <div>
-                        <label for="cv-res-note" class="field-label">Tóm tắt / Ghi chú tự động trích xuất</label>
-                        <textarea id="cv-res-note" rows="2" class="textarea" placeholder="Email, kinh nghiệm, học vấn nổi bật..."></textarea>
+                        <label for="cv-res-exp" class="field-label">Kinh nghiệm làm việc</label>
+                        <textarea id="cv-res-exp" rows="2" class="textarea" placeholder="Quá trình công tác, vị trí và số năm kinh nghiệm..."></textarea>
+                    </div>
+                    <div>
+                        <label for="cv-res-note" class="field-label">Ghi chú bổ sung (kỹ năng / nhận xét thêm)</label>
+                        <textarea id="cv-res-note" rows="2" class="textarea" placeholder="Kỹ năng, chứng chỉ hoặc lưu ý thêm..."></textarea>
                     </div>
                     <details id="cv-raw-preview-wrap" class="hidden subcard">
                         <summary class="text-xxs text-muted" style="cursor:pointer;">Xem văn bản gốc đã đọc được</summary>

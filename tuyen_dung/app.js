@@ -1491,6 +1491,9 @@ function renderCandidatesList() {
         const matchKw = !kw
             || (c.name || "").toLowerCase().includes(kw)
             || (c.phone || "").toLowerCase().includes(kw)
+            || (c.email || "").toLowerCase().includes(kw)
+            || (c.education || "").toLowerCase().includes(kw)
+            || (c.experience || "").toLowerCase().includes(kw)
             || (c.position || "").toLowerCase().includes(kw)
             || (c.address || "").toLowerCase().includes(kw);
         return matchStage && matchKw;
@@ -1527,16 +1530,18 @@ function renderCandidatesList() {
     const sortIcon = col => tableState.sortBy === col ? (tableState.sortDir === "asc" ? " ▲" : " ▼") : "";
 
     wrapper.innerHTML = `
-        <table class="data-table" style="min-width:780px;">
+        <table class="data-table" style="min-width:1040px;">
             <thead>
                 <tr>
                     <th style="width:45px;">STT</th>
                     <th class="sortable" data-sort="name">Họ tên${sortIcon("name")}</th>
                     <th>Năm sinh</th>
-                    <th>Số điện thoại</th>
+                    <th>SĐT</th>
+                    <th>Email</th>
+                    <th>Học vấn</th>
+                    <th>Kinh nghiệm</th>
                     <th class="sortable" data-sort="position">Vị trí${sortIcon("position")}</th>
                     <th class="sortable" data-sort="stage">Giai đoạn${sortIcon("stage")}</th>
-                    <th>Người PV</th>
                     <th class="sortable" data-sort="totalScore">Điểm${sortIcon("totalScore")}</th>
                     <th style="text-align:right;">Thao tác</th>
                 </tr>
@@ -1545,14 +1550,17 @@ function renderCandidatesList() {
                 ${pageItems.map((c, idx) => `
                     <tr>
                         <td class="text-muted font-semibold">${startIdx + idx + 1}</td>
-                        <td style="min-width:170px;">
+                        <td style="min-width:165px;">
                             <button type="button" data-action="open-eval" data-id="${escapeHtml(c.id)}" class="font-bold text-navy" style="background:none;border:none;padding:0;text-align:left;font-size:0.85rem;">
                                 ${escapeHtml(c.name)}
                             </button>
-                            <div class="text-xxs text-muted">${escapeHtml(c.address || "Chưa có địa chỉ")}${c.note ? " • " + escapeHtml(c.note) : ""}</div>
+                            <div class="text-xxs text-muted">${escapeHtml(c.address || "Chưa có địa chỉ")}</div>
                         </td>
                         <td style="white-space:nowrap;">${escapeHtml(c.dob || "—")}</td>
                         <td style="white-space:nowrap;">${escapeHtml(c.phone || "—")}</td>
+                        <td style="white-space:nowrap;font-size:12.5px;">${c.email ? `<a href="mailto:${escapeHtml(c.email)}" style="color:var(--accent);text-decoration:none;">${escapeHtml(c.email)}</a>` : `<span class="text-muted">—</span>`}</td>
+                        <td><div class="cell-clamp text-xs" title="${escapeHtml(c.education || "")}">${escapeHtml(c.education || "—")}</div></td>
+                        <td><div class="cell-clamp text-xs" title="${escapeHtml(c.experience || "")}">${escapeHtml(c.experience || "—")}</div></td>
                         <td style="white-space:nowrap;">
                             <span class="font-semibold">${escapeHtml(c.position)}</span>
                             ${c.roleKey === "UNMAPPED" ? `<div class="text-xxs" style="color:#B45309;">Chưa khớp bộ đề</div>` : ""}
@@ -1564,7 +1572,6 @@ function renderCandidatesList() {
                                 ).join("")}
                             </select>
                         </td>
-                        <td class="text-muted" style="white-space:nowrap;">${escapeHtml(c.interviewer || "—")}</td>
                         <td class="font-bold text-navy" style="white-space:nowrap;">${c.totalScore !== "" ? escapeHtml(c.totalScore) : "—"}</td>
                         <td style="text-align:right;white-space:nowrap;">
                             <div class="flex-row-wrap" style="justify-content:flex-end;">
@@ -1605,7 +1612,7 @@ function findDuplicateCandidate(name, phone, excludeId = null) {
     });
 }
 
-function createCandidateRecord({ name, dob, address, phone, email, stage, position, interviewer, channel, note }) {
+function createCandidateRecord({ name, dob, address, phone, email, education, experience, stage, position, interviewer, channel, note }) {
     const nowTs = Date.now();
     const mapping = resolvePositionMapping(position);
     return {
@@ -1615,6 +1622,8 @@ function createCandidateRecord({ name, dob, address, phone, email, stage, positi
         address: (address || "").trim(),
         phone: (phone || "").trim(),
         email: (email || "").trim(),
+        education: (education || "").trim(),
+        experience: (experience || "").trim(),
         stage: normalizeStageValue(stage),
         position: (position || "").trim() || "Chưa phân vị trí",
         interviewer: (interviewer || "").trim(),
@@ -1636,12 +1645,16 @@ function createCandidateRecord({ name, dob, address, phone, email, stage, positi
 function handleCreateCandidate(e) {
     e.preventDefault();
     const emailEl = document.getElementById("inp-cand-email");
+    const eduEl = document.getElementById("inp-cand-edu");
+    const expEl = document.getElementById("inp-cand-exp");
     const payload = {
         name: document.getElementById("inp-cand-name").value,
         dob: document.getElementById("inp-cand-dob").value,
         address: document.getElementById("inp-cand-address").value,
         phone: document.getElementById("inp-cand-phone").value,
         email: emailEl ? emailEl.value : "",
+        education: eduEl ? eduEl.value : "",
+        experience: expEl ? expEl.value : "",
         stage: document.getElementById("inp-cand-stage").value,
         position: document.getElementById("inp-cand-position").value,
         interviewer: document.getElementById("inp-cand-interviewer").value,
@@ -1686,6 +1699,26 @@ function ensureTesseractLoaded() {
     return _tesseractPromise;
 }
 
+function _extractCvSectionLocal(lines, headRe, stopRe, maxLines = 4) {
+    const out = [];
+    let on = false;
+    for (const ln of lines) {
+        if (on) {
+            if (stopRe.test(ln)) break;
+            out.push(ln);
+            if (out.length >= maxLines) break;
+            continue;
+        }
+        const m = ln.match(headRe);
+        if (m) {
+            on = true;
+            const rest = ln.slice(m[0].length).replace(/^[\s:\-•|]+/, "").trim();
+            if (rest) out.push(rest);
+        }
+    }
+    return out.join(" | ");
+}
+
 function parseCvTextLocalFallback(text) {
     const cleaned = String(text || "").replace(/\r\n/g, "\n").trim();
     const lines = cleaned.split("\n").map(x => x.trim()).filter(Boolean);
@@ -1697,15 +1730,29 @@ function parseCvTextLocalFallback(text) {
     const nameMatch = cleaned.match(/(?:họ\s*(?:và\s*)?tên|ứng\s*viên)\s*[:\-]\s*([^\n,|]{2,60})/i);
     const name = nameMatch ? nameMatch[1].trim() : (lines.find(ln => ln.split(/\s+/).length >= 2 && ln.split(/\s+/).length <= 5 && !ln.includes("@") && !/\d{4,}/.test(ln)) || "");
     const posMatch = cleaned.match(/(?:vị\s*trí(?:\s*ứng\s*tuyển)?|chức\s*danh)\s*[:\-]\s*([^\n,|]{2,60})/i);
+    const addrMatch = cleaned.match(/(?:địa\s*chỉ|chỗ\s*ở|nơi\s*ở|address)\s*[:\-]\s*([^\n]{4,90})/i);
+    const stopRe = /^(?:học\s*vấn|trình\s*độ|bằng\s*cấp|education|kinh\s*nghiệm|quá\s*trình\s*công\s*tác|experience|kỹ\s*năng|skills|mục\s*tiêu|chứng\s*chỉ|sở\s*thích)\b/i;
+    let education = _extractCvSectionLocal(lines, /^(?:học\s*vấn|trình\s*độ(?:\s*học\s*vấn)?|bằng\s*cấp|education)\b/i, stopRe, 4);
+    if (!education) {
+        const eduM = cleaned.match(/(?:đại\s*học|cao\s*đẳng|trung\s*cấp|cử\s*nhân|tốt\s*nghiệp)[^\n]{0,90}/i);
+        if (eduM) education = eduM[0].trim();
+    }
+    let experience = _extractCvSectionLocal(lines, /^(?:kinh\s*nghiệm(?:\s*làm\s*việc)?|quá\s*trình\s*công\s*tác|work\s*experience|experience)\b/i, stopRe, 5);
+    if (!experience) {
+        const expHits = cleaned.match(/(?:kinh\s*nghiệm|từng\s*làm|công\s*ty|\b\d{4}\s*[-–]\s*(?:\d{4}|nay))[^\n]{0,90}/gi);
+        if (expHits) experience = expHits.slice(0, 3).map(s => s.trim()).join(" | ");
+    }
     return {
         name,
         dob: dobMatch ? dobMatch[1] : "",
-        address: "",
+        address: addrMatch ? addrMatch[1].trim() : "",
         phone,
         email: emailMatch ? emailMatch[0] : "",
         position: posMatch ? posMatch[1].trim() : "",
         channel: "Tải từ CV / Ảnh",
-        note: [emailMatch ? `Email: ${emailMatch[0]}` : "", lines.slice(0, 3).join(" | ")].filter(Boolean).join(" • ").slice(0, 300)
+        education: education.slice(0, 300),
+        experience: experience.slice(0, 500),
+        note: ""
     };
 }
 
@@ -1726,10 +1773,16 @@ function populateCvExtractedFields(fields, rawText = "") {
     if (!fields) return;
     document.getElementById("cv-res-name").value = fields.name || "";
     document.getElementById("cv-res-phone").value = fields.phone || "";
+    const emailEl = document.getElementById("cv-res-email");
+    if (emailEl) emailEl.value = fields.email || "";
     document.getElementById("cv-res-dob").value = fields.dob || "";
     document.getElementById("cv-res-position").value = fields.position || "";
     document.getElementById("cv-res-address").value = fields.address || "";
     document.getElementById("cv-res-channel").value = fields.channel || "Tải từ CV / Ảnh";
+    const eduEl = document.getElementById("cv-res-edu");
+    if (eduEl) eduEl.value = fields.education || "";
+    const expEl = document.getElementById("cv-res-exp");
+    if (expEl) expEl.value = fields.experience || "";
     document.getElementById("cv-res-note").value = fields.note || "";
     if (rawText) {
         document.getElementById("cv-raw-preview").textContent = rawText;
@@ -1843,11 +1896,17 @@ async function handleCvFileSelected(file) {
 
 function handleCvResultSave(e) {
     e.preventDefault();
+    const emailEl = document.getElementById("cv-res-email");
+    const eduEl = document.getElementById("cv-res-edu");
+    const expEl = document.getElementById("cv-res-exp");
     const payload = {
         name: document.getElementById("cv-res-name").value,
         dob: document.getElementById("cv-res-dob").value,
         address: document.getElementById("cv-res-address").value,
         phone: document.getElementById("cv-res-phone").value,
+        email: emailEl ? emailEl.value : "",
+        education: eduEl ? eduEl.value : "",
+        experience: expEl ? expEl.value : "",
         stage: "Đang đánh giá",
         position: document.getElementById("cv-res-position").value,
         interviewer: "",
@@ -1886,6 +1945,10 @@ function openEditCandidateModal(candId) {
     document.getElementById("edit-cand-phone").value = c.phone || "";
     const editEmailEl = document.getElementById("edit-cand-email");
     if (editEmailEl) editEmailEl.value = c.email || "";
+    const editEduEl = document.getElementById("edit-cand-edu");
+    if (editEduEl) editEduEl.value = c.education || "";
+    const editExpEl = document.getElementById("edit-cand-exp");
+    if (editExpEl) editExpEl.value = c.experience || "";
     document.getElementById("edit-cand-dob").value = c.dob || "";
     document.getElementById("edit-cand-address").value = c.address || "";
     document.getElementById("edit-cand-position").value = c.position || "";
@@ -1908,6 +1971,10 @@ function handleEditCandidateSubmit(e) {
     cand.phone = document.getElementById("edit-cand-phone").value.trim();
     const editEmailEl = document.getElementById("edit-cand-email");
     if (editEmailEl) cand.email = editEmailEl.value.trim();
+    const editEduEl = document.getElementById("edit-cand-edu");
+    if (editEduEl) cand.education = editEduEl.value.trim();
+    const editExpEl = document.getElementById("edit-cand-exp");
+    if (editExpEl) cand.experience = editExpEl.value.trim();
     cand.dob = document.getElementById("edit-cand-dob").value.trim();
     cand.address = document.getElementById("edit-cand-address").value.trim();
     cand.position = document.getElementById("edit-cand-position").value.trim();
@@ -1979,6 +2046,9 @@ function handleExcelImport(event) {
                 const dobIdx = findIdx(c => c.includes("năm sinh") || c.includes("ngày sinh"));
                 const addrIdx = findIdx(c => c.includes("địa chỉ"));
                 const phoneIdx = findIdx(c => c.includes("điện thoại") || c.includes("sđt"));
+                const emailIdx = findIdx(c => c.includes("email"));
+                const eduIdx = findIdx(c => c.includes("học vấn") || c.includes("trình độ"));
+                const expIdx = findIdx(c => c.includes("kinh nghiệm"));
                 const stageIdx = findIdx(c => c.includes("giai đoạn") || c.includes("trạng thái"));
                 const posIdx = findIdx(c => c.includes("vị trí") || c.includes("chức danh"));
                 const intIdx = findIdx(c => c.includes("người phỏng vấn"));
@@ -1988,6 +2058,9 @@ function handleExcelImport(event) {
                 if (dobIdx !== -1) colMap.dob = dobIdx;
                 if (addrIdx !== -1) colMap.address = addrIdx;
                 if (phoneIdx !== -1) colMap.phone = phoneIdx;
+                if (emailIdx !== -1) colMap.email = emailIdx;
+                if (eduIdx !== -1) colMap.education = eduIdx;
+                if (expIdx !== -1) colMap.experience = expIdx;
                 if (stageIdx !== -1) colMap.stage = stageIdx;
                 if (posIdx !== -1) colMap.position = posIdx;
                 if (intIdx !== -1) colMap.interviewer = intIdx;
@@ -2018,6 +2091,9 @@ function handleExcelImport(event) {
                 dob: row[colMap.dob],
                 address: row[colMap.address],
                 phone: phoneVal,
+                email: colMap.email !== undefined ? row[colMap.email] : "",
+                education: colMap.education !== undefined ? row[colMap.education] : "",
+                experience: colMap.experience !== undefined ? row[colMap.experience] : "",
                 stage: row[colMap.stage],
                 position: row[colMap.position],
                 interviewer: row[colMap.interviewer],
@@ -2099,8 +2175,8 @@ function exportCandidatesExcel() {
     const allTests = getAllPracticalTests();
 
     const summaryRows = [[
-        "STT", "Họ tên", "Năm sinh", "Địa chỉ", "Số điện thoại", "Giai đoạn",
-        "Vị trí ứng tuyển", "Bộ đề ghép", "Người phỏng vấn", "Kênh tuyển dụng", "Ghi chú hồ sơ",
+        "STT", "Họ tên", "Năm sinh", "Địa chỉ", "Số điện thoại", "Email", "Học vấn", "Kinh nghiệm làm việc",
+        "Giai đoạn", "Vị trí ứng tuyển", "Bộ đề ghép", "Người phỏng vấn", "Kênh tuyển dụng", "Ghi chú hồ sơ",
         "Thái độ (30đ)", "Chuyên môn (40đ)", "Phối hợp (20đ)", "Định hướng (10đ)", "Tổng điểm (100đ)",
         "Trao đổi thực tế (RJP)", "Thẩm định tham chiếu", "Lý do đánh giá", "Cập nhật lần cuối"
     ]];
@@ -2113,8 +2189,8 @@ function exportCandidatesExcel() {
         const p = allProfiles.find(r => r.key === c.roleKey);
         const sc = c.scores || {};
         summaryRows.push([
-            idx + 1, c.name, c.dob, c.address, c.phone, c.stage,
-            c.position, p ? p.label : "Chưa khớp bộ đề", c.interviewer, c.channel, c.note,
+            idx + 1, c.name, c.dob, c.address, c.phone, c.email || "", c.education || "", c.experience || "",
+            c.stage, c.position, p ? p.label : "Chưa khớp bộ đề", c.interviewer, c.channel, c.note,
             sc.attitude ?? "", sc.test ?? "", sc.exp ?? "", sc.fit ?? "", c.totalScore ?? "",
             c.rjpDone ? "Đã trao đổi" : "Chưa", c.refSummary || "", c.reason || "", c.updatedAt || ""
         ]);
@@ -2712,19 +2788,19 @@ function bindEvents() {
     document.getElementById("btn-cv-fill-form").addEventListener("click", () => {
         document.getElementById("inp-cand-name").value = document.getElementById("cv-res-name").value;
         document.getElementById("inp-cand-phone").value = document.getElementById("cv-res-phone").value;
+        const emailVal = document.getElementById("cv-res-email") ? document.getElementById("cv-res-email").value : "";
+        const eduVal = document.getElementById("cv-res-edu") ? document.getElementById("cv-res-edu").value : "";
+        const expVal = document.getElementById("cv-res-exp") ? document.getElementById("cv-res-exp").value : "";
+        if (document.getElementById("inp-cand-email")) document.getElementById("inp-cand-email").value = emailVal;
+        if (document.getElementById("inp-cand-edu")) document.getElementById("inp-cand-edu").value = eduVal;
+        if (document.getElementById("inp-cand-exp")) document.getElementById("inp-cand-exp").value = expVal;
         document.getElementById("inp-cand-dob").value = document.getElementById("cv-res-dob").value;
         document.getElementById("inp-cand-address").value = document.getElementById("cv-res-address").value;
         document.getElementById("inp-cand-position").value = document.getElementById("cv-res-position").value;
         document.getElementById("inp-cand-channel").value = document.getElementById("cv-res-channel").value;
-        const noteVal = document.getElementById("cv-res-note").value;
-        document.getElementById("inp-cand-note").value = noteVal;
-        const emailInp = document.getElementById("inp-cand-email");
-        if (emailInp) {
-            const em = noteVal.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/);
-            if (em) emailInp.value = em[0];
-        }
+        document.getElementById("inp-cand-note").value = document.getElementById("cv-res-note").value;
         closeModal("cv-scan-modal");
-        notify("Đã điền thông tin sang form — hãy kiểm tra và bấm Thêm vào danh sách.");
+        notify("Đã điền đầy đủ thông tin sang form — hãy kiểm tra và bấm Thêm vào danh sách.");
     });
     document.getElementById("cv-result-form").addEventListener("submit", handleCvResultSave);
     document.getElementById("btn-download-sample").addEventListener("click", downloadSampleExcel);

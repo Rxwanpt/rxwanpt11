@@ -256,6 +256,8 @@ def upsert_external_candidates(
         interviewer = str(item.get("interviewer") or "").strip()
         channel = str(item.get("channel") or item.get("source") or "Web Tuyển dụng").strip()
         stage = map_external_stage(str(item.get("stage") or item.get("status") or ""))
+        education = str(item.get("education") or "").strip()
+        experience = str(item.get("experience") or "").strip()
         note_parts = [str(item.get("note") or "").strip(), str(item.get("reason") or "").strip()]
         notes = " | ".join([p for p in note_parts if p])
         email = str(item.get("email") or "").strip()
@@ -302,12 +304,15 @@ def upsert_external_candidates(
                         external_id=COALESCE(external_id, ?),
                         full_name=?, dob=?, address=?, phone=?,
                         email=CASE WHEN ? != '' THEN ? ELSE email END,
+                        education=CASE WHEN ? != '' THEN ? ELSE education END,
+                        experience=CASE WHEN ? != '' THEN ? ELSE experience END,
                         position=?, source=?, interviewer=?, status=?, rating=?, score_summary=?,
                         notes=?, source_system=?, updated_at=?
                     WHERE id=?
                     """,
                     (
-                        ext_id or None, name, dob, address, phone, email, email, position,
+                        ext_id or None, name, dob, address, phone, email, email,
+                        education, education, experience, experience, position,
                         channel, interviewer, stage, rating_val, total_score,
                         notes, source_system, updated_at, existing["id"],
                     ),
@@ -326,13 +331,13 @@ def upsert_external_candidates(
             stmts.append((
                 """
                 INSERT INTO candidates (
-                    external_id, full_name, dob, address, phone, email, position,
+                    external_id, full_name, dob, address, phone, email, education, experience, position,
                     department, source, interview_date, interviewer, status,
                     rating, score_summary, expected_salary, notes, source_system, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 9000000, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 9000000, ?, ?, ?)
                 """,
                 (
-                    ext_id or None, name, dob, address, phone, email, position,
+                    ext_id or None, name, dob, address, phone, email, education, experience, position,
                     dept, channel, interviewer, stage, rating_val, total_score,
                     notes, source_system, updated_at,
                 ),
