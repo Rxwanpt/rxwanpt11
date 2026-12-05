@@ -3263,15 +3263,18 @@ function openKpiEditModal(r) {
         </label>
       </div>
       <div class="form-grid">
-        ${kpiFields.map(([k, lbl, max]) => `
+        ${kpiFields.map(([k, lbl, max]) => {
+          const val = Number(r[k] || 0);
+          const pct = Math.round((Math.min(max, Math.max(0, val)) / max) * 100);
+          return `
           <div class="form-field">
             <label>${esc(lbl)}</label>
             <div class="score-control">
-              <input type="range" min="0" max="${max}" step="0.5" value="${Number(r[k] || 0)}" data-kpi-range="${k}" class="score-range"/>
+              <input type="range" min="0" max="${max}" step="0.5" value="${val}" data-kpi-range="${k}" class="score-range" style="--pct:${pct}%"/>
               <input type="number" step="0.5" min="0" max="${max}" class="text-input score-num-input" name="${k}" value="${r[k]}"/>
             </div>
-          </div>
-        `).join("")}
+          </div>`;
+        }).join("")}
 
         <div class="form-field full"><label>Nhận xét</label><input class="text-input" name="comment" value="${esc(r.comment || "")}"/></div>
       </div>
@@ -3303,7 +3306,13 @@ function openKpiEditModal(r) {
   }
   form.addEventListener("input", (ev) => {
     const tgt = ev.target;
+    const setPct = (el) => {
+      const m = parseFloat(el.max || "100") || 100;
+      const v = Math.min(m, Math.max(0, parseFloat(el.value) || 0));
+      el.style.setProperty("--pct", `${Math.round((v / m) * 100)}%`);
+    };
     if (tgt.dataset && tgt.dataset.kpiRange) {
+      setPct(tgt);
       const numInp = form.querySelector(`input[name="${tgt.dataset.kpiRange}"]`);
       if (numInp) numInp.value = tgt.value;
     } else if (tgt.name && tgt.name.startsWith("c")) {
@@ -3312,6 +3321,7 @@ function openKpiEditModal(r) {
         const v = parseFloat(tgt.value);
         const maxV = parseFloat(rangeInp.max || "100");
         rangeInp.value = Number.isNaN(v) ? 0 : Math.min(maxV, Math.max(0, v));
+        setPct(rangeInp);
       }
     }
     updatePreview();

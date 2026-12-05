@@ -1530,10 +1530,10 @@ function renderCandidatesList() {
     const sortIcon = col => tableState.sortBy === col ? (tableState.sortDir === "asc" ? " ▲" : " ▼") : "";
 
     wrapper.innerHTML = `
-        <table class="data-table" style="min-width:980px;">
+        <table class="data-table" style="min-width:1020px;">
             <thead>
                 <tr>
-                    <th style="width:45px;">STT</th>
+                    <th style="width:44px;">STT</th>
                     <th class="sortable" data-sort="name">Họ tên${sortIcon("name")}</th>
                     <th>Năm sinh</th>
                     <th>Địa chỉ</th>
@@ -1542,23 +1542,23 @@ function renderCandidatesList() {
                     <th class="sortable" data-sort="position">Vị trí${sortIcon("position")}</th>
                     <th class="sortable" data-sort="stage">Giai đoạn${sortIcon("stage")}</th>
                     <th class="sortable" data-sort="totalScore">Điểm${sortIcon("totalScore")}</th>
-                    <th style="text-align:right;">Thao tác</th>
+                    <th style="text-align:right;width:170px;">Thao tác</th>
                 </tr>
             </thead>
             <tbody>
                 ${pageItems.map((c, idx) => `
                     <tr>
                         <td class="text-muted font-semibold">${startIdx + idx + 1}</td>
-                        <td style="min-width:155px;">
-                            <button type="button" data-action="open-eval" data-id="${escapeHtml(c.id)}" class="font-bold text-navy" style="background:none;border:none;padding:0;text-align:left;font-size:0.85rem;">
+                        <td style="min-width:150px;">
+                            <button type="button" data-action="open-eval" data-id="${escapeHtml(c.id)}" class="cand-name-btn">
                                 ${escapeHtml(c.name)}
                             </button>
                             ${c.note ? `<div class="text-xxs text-muted">${escapeHtml(c.note)}</div>` : ""}
                         </td>
                         <td style="white-space:nowrap;">${escapeHtml(c.dob || "—")}</td>
-                        <td style="min-width:130px;font-size:12.5px;">${escapeHtml(c.address || "—")}</td>
-                        <td style="white-space:nowrap;">${escapeHtml(c.phone || "—")}</td>
-                        <td style="white-space:nowrap;font-size:12.5px;">${c.email ? `<a href="mailto:${escapeHtml(c.email)}" style="color:var(--accent);text-decoration:none;">${escapeHtml(c.email)}</a>` : `<span class="text-muted">—</span>`}</td>
+                        <td style="min-width:165px;font-size:13px;color:var(--text-secondary);">${escapeHtml(c.address || "—")}</td>
+                        <td style="white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtml(c.phone || "—")}</td>
+                        <td style="white-space:nowrap;font-size:13px;">${c.email ? `<a href="mailto:${escapeHtml(c.email)}" style="color:var(--text-secondary);text-decoration:none;">${escapeHtml(c.email)}</a>` : `<span class="text-muted">—</span>`}</td>
                         <td style="white-space:nowrap;">
                             <span class="font-semibold">${escapeHtml(c.position)}</span>
                             ${c.roleKey === "UNMAPPED" ? `<div class="text-xxs" style="color:#B45309;">Chưa khớp bộ đề</div>` : ""}
@@ -1570,12 +1570,12 @@ function renderCandidatesList() {
                                 ).join("")}
                             </select>
                         </td>
-                        <td class="font-bold text-navy" style="white-space:nowrap;">${c.totalScore !== "" ? escapeHtml(c.totalScore) : "—"}</td>
+                        <td class="font-bold" style="white-space:nowrap;font-variant-numeric:tabular-nums;color:#0f172a;">${c.totalScore !== "" ? escapeHtml(c.totalScore) : "—"}</td>
                         <td style="text-align:right;white-space:nowrap;">
-                            <div class="flex-row-wrap" style="justify-content:flex-end;">
-                                <button type="button" data-action="open-eval" data-id="${escapeHtml(c.id)}" class="btn btn-primary btn-sm">Chấm</button>
-                                <button type="button" data-action="edit-cand" data-id="${escapeHtml(c.id)}" class="btn btn-subtle btn-sm">Sửa</button>
-                                <button type="button" data-action="delete-cand" data-id="${escapeHtml(c.id)}" class="btn btn-danger btn-sm">Xóa</button>
+                            <div class="table-actions">
+                                <button type="button" data-action="open-eval" data-id="${escapeHtml(c.id)}" class="btn btn-primary btn-xs">Chấm</button>
+                                <button type="button" data-action="edit-cand" data-id="${escapeHtml(c.id)}" class="btn btn-subtle btn-xs">Sửa</button>
+                                <button type="button" data-action="delete-cand" data-id="${escapeHtml(c.id)}" class="btn btn-danger btn-xs">Xóa</button>
                             </div>
                         </td>
                     </tr>
@@ -2489,6 +2489,7 @@ function selectCandidateForEvaluation(candId) {
     }
 
     updateLiveEvaluationFeedback(cand);
+    document.querySelectorAll("#print-sheet-area input.score-range").forEach(paintScoreRange);
 }
 
 function collectCurrentFormIntoCandidate(cand) {
@@ -2534,6 +2535,13 @@ function collectCurrentFormIntoCandidate(cand) {
     });
 }
 
+function paintScoreRange(rangeEl) {
+    if (!rangeEl) return;
+    const maxV = parseFloat(rangeEl.max || "100") || 100;
+    const val = Math.min(maxV, Math.max(0, parseFloat(rangeEl.value) || 0));
+    rangeEl.style.setProperty("--pct", `${Math.round((val / maxV) * 100)}%`);
+}
+
 function syncRangeFromNumEl(numEl) {
     if (!numEl || !numEl.dataset.syncRange) return;
     const rangeEl = document.getElementById(numEl.dataset.syncRange);
@@ -2541,6 +2549,7 @@ function syncRangeFromNumEl(numEl) {
     const v = parseFloat(numEl.value);
     const maxV = parseFloat(rangeEl.max || "100");
     rangeEl.value = Number.isNaN(v) ? 0 : Math.min(maxV, Math.max(0, v));
+    paintScoreRange(rangeEl);
 }
 
 function syncAllEvalRanges() {
@@ -3083,12 +3092,14 @@ function bindEvents() {
     });
     ["eval-range-attitude", "eval-range-test", "eval-range-exp", "eval-range-fit"].forEach(id => {
         document.getElementById(id).addEventListener("input", e => {
+            paintScoreRange(e.target);
             const numEl = document.getElementById(e.target.dataset.syncNum);
             if (numEl) numEl.value = e.target.value;
             handleFourScoreChange();
         });
     });
     document.getElementById("eval-range-total").addEventListener("input", e => {
+        paintScoreRange(e.target);
         const numEl = document.getElementById(e.target.dataset.syncNum);
         if (numEl) numEl.value = e.target.value;
         autoSaveDraft();
@@ -3105,6 +3116,7 @@ function bindEvents() {
     });
     document.getElementById("print-sheet-area").addEventListener("input", e => {
         if (e.target.dataset.syncNum) {
+            paintScoreRange(e.target);
             const numEl = document.getElementById(e.target.dataset.syncNum);
             if (numEl) numEl.value = e.target.value;
         } else if (e.target.dataset.syncRange) {

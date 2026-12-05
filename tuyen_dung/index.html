@@ -9,12 +9,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="styles.css?v=20261205_5">
+    <link rel="stylesheet" href="styles.css?v=20261205_6">
     <script src="vendor/xlsx.full.min.js" defer></script>
     <script src="config.js?v=20261202_8" defer></script>
     <script src="data.js?v=20261202_8" defer></script>
     <script src="sync_pin.js?v=20261202_8" defer></script>
-    <script src="app.js?v=20261205_5" defer></script>
+    <script src="app.js?v=20261205_6" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
@@ -375,8 +375,8 @@
                             <h3 class="h3-title">Danh sách ứng viên phỏng vấn</h3>
                         </div>
                         <div class="flex-row-wrap">
-                            <input type="text" id="cand-filter-text" placeholder="Tìm tên, SĐT, email, vị trí..." class="input" style="width:200px;">
-                            <select id="cand-filter-stage" class="select" style="width:auto;">
+                            <input type="text" id="cand-filter-text" placeholder="Tìm tên, SĐT, email, vị trí..." class="input" style="width:205px;height:34px;">
+                            <select id="cand-filter-stage" class="select" style="width:auto;height:34px;">
                                 <option value="ALL">Tất cả giai đoạn</option>
                                 <option value="Đang đánh giá">Đang đánh giá</option>
                                 <option value="Trúng tuyển">Trúng tuyển</option>
@@ -385,13 +385,13 @@
                                 <option value="Từ chối nhận việc">Từ chối nhận việc</option>
                                 <option value="Không đến phỏng vấn">Không đến phỏng vấn</option>
                             </select>
-                            <select id="cand-page-size" class="select" style="width:auto;" aria-label="Số dòng mỗi trang">
+                            <select id="cand-page-size" class="select" style="width:auto;height:34px;" aria-label="Số dòng mỗi trang">
                                 <option value="15">15 / trang</option>
                                 <option value="30">30 / trang</option>
                                 <option value="50">50 / trang</option>
                                 <option value="ALL">Tất cả</option>
                             </select>
-                            <button type="button" id="btn-clear-all" class="btn btn-danger hidden">Xóa danh sách</button>
+                            <button type="button" id="btn-clear-all" class="btn btn-danger btn-sm hidden">Xóa danh sách</button>
                         </div>
                     </div>
 
