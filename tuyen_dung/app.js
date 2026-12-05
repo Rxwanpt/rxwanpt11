@@ -1605,7 +1605,7 @@ function findDuplicateCandidate(name, phone, excludeId = null) {
     });
 }
 
-function createCandidateRecord({ name, dob, address, phone, stage, position, interviewer, channel, note }) {
+function createCandidateRecord({ name, dob, address, phone, email, stage, position, interviewer, channel, note }) {
     const nowTs = Date.now();
     const mapping = resolvePositionMapping(position);
     return {
@@ -1614,6 +1614,7 @@ function createCandidateRecord({ name, dob, address, phone, stage, position, int
         dob: (dob || "").trim(),
         address: (address || "").trim(),
         phone: (phone || "").trim(),
+        email: (email || "").trim(),
         stage: normalizeStageValue(stage),
         position: (position || "").trim() || "Chưa phân vị trí",
         interviewer: (interviewer || "").trim(),
@@ -1634,11 +1635,13 @@ function createCandidateRecord({ name, dob, address, phone, stage, position, int
 
 function handleCreateCandidate(e) {
     e.preventDefault();
+    const emailEl = document.getElementById("inp-cand-email");
     const payload = {
         name: document.getElementById("inp-cand-name").value,
         dob: document.getElementById("inp-cand-dob").value,
         address: document.getElementById("inp-cand-address").value,
         phone: document.getElementById("inp-cand-phone").value,
+        email: emailEl ? emailEl.value : "",
         stage: document.getElementById("inp-cand-stage").value,
         position: document.getElementById("inp-cand-position").value,
         interviewer: document.getElementById("inp-cand-interviewer").value,
@@ -1881,6 +1884,8 @@ function openEditCandidateModal(candId) {
     document.getElementById("edit-cand-id").value = c.id;
     document.getElementById("edit-cand-name").value = c.name || "";
     document.getElementById("edit-cand-phone").value = c.phone || "";
+    const editEmailEl = document.getElementById("edit-cand-email");
+    if (editEmailEl) editEmailEl.value = c.email || "";
     document.getElementById("edit-cand-dob").value = c.dob || "";
     document.getElementById("edit-cand-address").value = c.address || "";
     document.getElementById("edit-cand-position").value = c.position || "";
@@ -1901,6 +1906,8 @@ function handleEditCandidateSubmit(e) {
     const nowTs = Date.now();
     cand.name = document.getElementById("edit-cand-name").value.trim();
     cand.phone = document.getElementById("edit-cand-phone").value.trim();
+    const editEmailEl = document.getElementById("edit-cand-email");
+    if (editEmailEl) cand.email = editEmailEl.value.trim();
     cand.dob = document.getElementById("edit-cand-dob").value.trim();
     cand.address = document.getElementById("edit-cand-address").value.trim();
     cand.position = document.getElementById("edit-cand-position").value.trim();
@@ -2709,7 +2716,13 @@ function bindEvents() {
         document.getElementById("inp-cand-address").value = document.getElementById("cv-res-address").value;
         document.getElementById("inp-cand-position").value = document.getElementById("cv-res-position").value;
         document.getElementById("inp-cand-channel").value = document.getElementById("cv-res-channel").value;
-        document.getElementById("inp-cand-note").value = document.getElementById("cv-res-note").value;
+        const noteVal = document.getElementById("cv-res-note").value;
+        document.getElementById("inp-cand-note").value = noteVal;
+        const emailInp = document.getElementById("inp-cand-email");
+        if (emailInp) {
+            const em = noteVal.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/);
+            if (em) emailInp.value = em[0];
+        }
         closeModal("cv-scan-modal");
         notify("Đã điền thông tin sang form — hãy kiểm tra và bấm Thêm vào danh sách.");
     });

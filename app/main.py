@@ -39,8 +39,11 @@ from app.db import (
 from app.dong_nam_master import import_dong_nam_master
 from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text
 from app.mailer import (
+    CANDIDATE_NOTIFY_STATUSES,
+    build_candidate_status_email,
     build_employee_status_email,
     build_manager_approval_email,
+    build_resignation_decision_email,
     get_email_settings,
     save_email_settings,
     send_email_message,
@@ -379,6 +382,14 @@ class EmailTestIn(BaseModel):
     to_email: str
 
 
+class ResignationDecisionEmailIn(BaseModel):
+    doc_no: str = ""
+    sign_date: str = ""
+    effective_date: str = ""
+    reason: str = ""
+    to_email: str = ""
+
+
 class ManagerSetPinIn(BaseModel):
     pin: str
 
@@ -468,7 +479,15 @@ def _mask_email(email: str) -> str:
     return f"{local[:2]}***@{domain}"
 
 
-def _send_email_and_audit(settings: Dict[str, Any], to_email: str, subject: str, html_body: str, text_body: str, req_id: Any) -> None:
+def _send_email_and_audit(
+    settings: Dict[str, Any],
+    to_email: str,
+    subject: str,
+    html_body: str,
+    text_body: str,
+    entity_id: Any,
+    entity_type: str = "hr_request",
+) -> None:
     ok, detail = send_email_message(settings, to_email, subject, html_body, text_body)
     conn = get_conn()
     try:
@@ -476,13 +495,38 @@ def _send_email_and_audit(settings: Dict[str, Any], to_email: str, subject: str,
             conn,
             "mailer",
             "email_sent" if ok else "email_failed",
-            "hr_request",
-            req_id,
+            entity_type,
+            entity_id,
             f"to={to_email}; {detail}",
         )
         conn.commit()
     finally:
         conn.close()
+
+
+def _queue_candidate_status_email(
+    conn: Any,
+    background_tasks: BackgroundTasks,
+    cand_data: Dict[str, Any],
+    new_status: str,
+    old_status: str = "",
+    join_date: str = "",
+) -> bool:
+    st_clean = str(new_status or "").strip()
+    if st_clean not in CANDIDATE_NOTIFY_STATUSES or st_clean == str(old_status or "").strip():
+        return False
+    cand_email = str(cand_data.get("email") or "").strip()
+    if not cand_email or "@" not in cand_email:
+        return False
+    cfg = get_email_settings(conn, include_secrets=True)
+    if not cfg.get("enabled"):
+        return False
+    subj, html_body, text_body = build_candidate_status_email(cand_data, st_clean, join_date=join_date)
+    cand_ref = cand_data.get("id") or cand_data.get("candidate_id") or cand_data.get("full_name") or ""
+    background_tasks.add_task(
+        _send_email_and_audit, cfg, cand_email, subj, html_body, text_body, cand_ref, "candidate"
+    )
+    return True
 
 
 @app.post("/api/public/requests")
@@ -1526,6 +1570,43 @@ def delete_employee(emp_id: int):
         conn.close()
 
 
+@app.post("/api/employees/{emp_id}/send-resignation-decision")
+def send_resignation_decision_email(emp_id: int, payload: ResignationDecisionEmailIn):
+    conn = get_conn()
+    try:
+        emp = conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone()
+        if not emp:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
+        emp_d = dict(emp)
+        to_email = (payload.to_email or emp_d.get("email") or "").strip()
+        if not to_email or "@" not in to_email:
+            raise HTTPException(status_code=400, detail="Nhân viên chưa có địa chỉ Email hợp lệ")
+
+        today_iso = date.today().isoformat()
+        eff_iso = (payload.effective_date or today_iso).strip()
+        sign_iso = (payload.sign_date or today_iso).strip()
+        doc_no = (payload.doc_no or "").strip() or f"{eff_iso[8:10]}{eff_iso[5:7]}{eff_iso[2:4]}/QĐTV"
+        reason = (payload.reason or "").strip() or "Chấm dứt hợp đồng lao động"
+
+        cfg = get_email_settings(conn, include_secrets=True)
+        subj, html_body, text_body = build_resignation_decision_email(emp_d, doc_no, sign_iso, eff_iso, reason)
+        ok, detail = send_email_message(cfg, to_email, subj, html_body, text_body)
+        log_audit(
+            conn,
+            "admin",
+            "email_sent" if ok else "email_failed",
+            "employee",
+            emp_id,
+            f"qdtv={doc_no}; to={to_email}; {detail}",
+        )
+        conn.commit()
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        return {"ok": True, "detail": detail, "to_email": to_email, "doc_no": doc_no}
+    finally:
+        conn.close()
+
+
 # ---------- Contracts ----------
 
 @app.get("/api/contracts")
@@ -1742,10 +1823,14 @@ def get_recruitment_sync_info():
 
 
 @app.post("/api/recruitment/bridge-sync")
-def bridge_sync_candidates(payload: BridgeSyncIn):
+def bridge_sync_candidates(payload: BridgeSyncIn, background_tasks: BackgroundTasks):
     conn = get_conn()
     try:
-        return upsert_external_candidates(conn, payload.candidates, source_system=payload.source)
+        email_events: List[Dict[str, Any]] = []
+        res = upsert_external_candidates(conn, payload.candidates, source_system=payload.source, email_events_out=email_events)
+        for ev in email_events:
+            _queue_candidate_status_email(conn, background_tasks, ev, ev["status"])
+        return res
     finally:
         conn.close()
 
@@ -1824,7 +1909,7 @@ def get_tuyen_dung_workspace():
 
 
 @app.post("/api/tuyen-dung/sync")
-def sync_tuyen_dung_workspace(payload: RecruitmentWorkspaceSyncIn):
+def sync_tuyen_dung_workspace(payload: RecruitmentWorkspaceSyncIn, background_tasks: BackgroundTasks):
     with _TD_SYNC_LOCK:
         conn = get_conn()
         try:
@@ -1907,7 +1992,12 @@ def sync_tuyen_dung_workspace(payload: RecruitmentWorkspaceSyncIn):
                     device=payload.device or "Trình duyệt",
                 )
 
-            bridge_stats = upsert_external_candidates(conn, merged_state["data"], source_system="he-thong-tuyen-dung")
+            email_events: List[Dict[str, Any]] = []
+            bridge_stats = upsert_external_candidates(
+                conn, merged_state["data"], source_system="he-thong-tuyen-dung", email_events_out=email_events
+            )
+            for ev in email_events:
+                _queue_candidate_status_email(conn, background_tasks, ev, ev["status"])
             pin_row = conn.execute("SELECT value FROM recruitment_settings WHERE key='pin_hash'").fetchone()
             pin_hash = pin_row["value"] if pin_row and pin_row["value"] else ""
 
@@ -2060,7 +2150,7 @@ def list_candidates(status: str = ""):
 
 
 @app.post("/api/candidates")
-def create_candidate(payload: CandidateIn):
+def create_candidate(payload: CandidateIn, background_tasks: BackgroundTasks):
     conn = get_conn()
     try:
         cur = conn.execute(
@@ -2075,16 +2165,25 @@ def create_candidate(payload: CandidateIn):
                 payload.notes, datetime.now().strftime("%Y-%m-%d %H:%M"),
             ),
         )
+        new_id = cur.lastrowid
+        emailed = _queue_candidate_status_email(
+            conn,
+            background_tasks,
+            {"id": new_id, "full_name": payload.full_name, "email": payload.email, "position": payload.position, "department": payload.department},
+            payload.status,
+        )
         conn.commit()
-        return {"id": cur.lastrowid}
+        return {"id": new_id, "email_queued": emailed}
     finally:
         conn.close()
 
 
 @app.put("/api/candidates/{cand_id}")
-def update_candidate(cand_id: int, payload: CandidateIn):
+def update_candidate(cand_id: int, payload: CandidateIn, background_tasks: BackgroundTasks):
     conn = get_conn()
     try:
+        prev = conn.execute("SELECT status FROM candidates WHERE id=?", (cand_id,)).fetchone()
+        old_status = str(prev["status"] or "") if prev else ""
         conn.execute(
             """
             UPDATE candidates SET
@@ -2099,14 +2198,21 @@ def update_candidate(cand_id: int, payload: CandidateIn):
                 payload.notes, datetime.now().strftime("%Y-%m-%d %H:%M"), cand_id,
             ),
         )
+        emailed = _queue_candidate_status_email(
+            conn,
+            background_tasks,
+            {"id": cand_id, "full_name": payload.full_name, "email": payload.email, "position": payload.position, "department": payload.department},
+            payload.status,
+            old_status=old_status,
+        )
         conn.commit()
-        return {"ok": True}
+        return {"ok": True, "email_queued": emailed}
     finally:
         conn.close()
 
 
 @app.post("/api/candidates/{cand_id}/hire")
-def hire_candidate(cand_id: int, payload: Optional[CandidateHireIn] = None):
+def hire_candidate(cand_id: int, background_tasks: BackgroundTasks, payload: Optional[CandidateHireIn] = None):
     conn = get_conn()
     try:
         cand = conn.execute("SELECT * FROM candidates WHERE id=?", (cand_id,)).fetchone()
@@ -2154,8 +2260,16 @@ def hire_candidate(cand_id: int, payload: Optional[CandidateHireIn] = None):
             ],
         )
         log_audit(conn, "admin", "hire", "candidate", cand_id, f"{cand['full_name']} -> {code}")
+        emailed = _queue_candidate_status_email(
+            conn,
+            background_tasks,
+            {"id": cand_id, "full_name": cand["full_name"], "email": cand["email"], "position": pos, "department": dept},
+            "Đã nhận việc",
+            old_status=str(cand["status"] or ""),
+            join_date=join_d,
+        )
         conn.commit()
-        return {"employee_id": new_emp_id, "code": code}
+        return {"employee_id": new_emp_id, "code": code, "email_queued": emailed}
     finally:
         conn.close()
 
@@ -2939,7 +3053,7 @@ def get_system_email_settings():
     try:
         cfg = get_email_settings(conn, include_secrets=False)
         last_log = conn.execute(
-            "SELECT created_at, action, detail FROM audit_logs WHERE entity_type='hr_request' AND action IN ('email_sent', 'email_failed') ORDER BY id DESC LIMIT 1"
+            "SELECT created_at, action, detail FROM audit_logs WHERE action IN ('email_sent', 'email_failed') ORDER BY id DESC LIMIT 1"
         ).fetchone()
         cfg["last_email_log"] = dict(last_log) if last_log else None
         return cfg

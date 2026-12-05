@@ -223,10 +223,18 @@ def map_external_stage(stage: str) -> str:
     return "Đang đánh giá"
 
 
-def upsert_external_candidates(conn: Any, items: List[Dict[str, Any]], source_system: str = "he-thong-tuyen-dung") -> Dict[str, int]:
+_NOTIFY_EXTERNAL_STAGES = ("Trúng tuyển", "Đạt phỏng vấn", "Không đạt", "Từ chối", "Không đến phỏng vấn")
+
+
+def upsert_external_candidates(
+    conn: Any,
+    items: List[Dict[str, Any]],
+    source_system: str = "he-thong-tuyen-dung",
+    email_events_out: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     created = 0
     updated = 0
-    cand_rows = conn.execute("SELECT id, external_id, phone, full_name, converted_employee_id FROM candidates").fetchall()
+    cand_rows = conn.execute("SELECT id, external_id, phone, full_name, email, status, converted_employee_id FROM candidates").fetchall()
     by_ext_id: Dict[str, Any] = {}
     by_phone_name: Dict[tuple, Any] = {}
     for cr in cand_rows:
@@ -250,6 +258,11 @@ def upsert_external_candidates(conn: Any, items: List[Dict[str, Any]], source_sy
         stage = map_external_stage(str(item.get("stage") or item.get("status") or ""))
         note_parts = [str(item.get("note") or "").strip(), str(item.get("reason") or "").strip()]
         notes = " | ".join([p for p in note_parts if p])
+        email = str(item.get("email") or "").strip()
+        if not email and notes:
+            m_mail = re.search(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", notes)
+            if m_mail:
+                email = m_mail.group(0).strip()
         total_score = str(item.get("totalScore") or "").strip()
         rating_val = 0
         try:
@@ -265,36 +278,49 @@ def upsert_external_candidates(conn: Any, items: List[Dict[str, Any]], source_sy
             existing = by_phone_name.get((phone, name.lower()))
 
         if existing:
+            resolved_email = email or str(existing["email"] or "").strip()
             if existing["converted_employee_id"]:
                 # Never overwrite status or local notes of already-hired employees
                 stmts.append((
                     """
                     UPDATE candidates SET
                         external_id=COALESCE(external_id, ?),
+                        email=CASE WHEN ? != '' THEN ? ELSE email END,
                         status='Đã nhận việc',
                         score_summary=CASE WHEN ? != '' THEN ? ELSE score_summary END,
                         rating=CASE WHEN ? > 0 THEN ? ELSE rating END,
                         updated_at=?
                     WHERE id=?
                     """,
-                    (ext_id or None, total_score, total_score, rating_val, rating_val, updated_at, existing["id"]),
+                    (ext_id or None, email, email, total_score, total_score, rating_val, rating_val, updated_at, existing["id"]),
                 ))
             else:
+                old_stage = str(existing["status"] or "").strip()
                 stmts.append((
                     """
                     UPDATE candidates SET
                         external_id=COALESCE(external_id, ?),
-                        full_name=?, dob=?, address=?, phone=?, position=?,
-                        source=?, interviewer=?, status=?, rating=?, score_summary=?,
+                        full_name=?, dob=?, address=?, phone=?,
+                        email=CASE WHEN ? != '' THEN ? ELSE email END,
+                        position=?, source=?, interviewer=?, status=?, rating=?, score_summary=?,
                         notes=?, source_system=?, updated_at=?
                     WHERE id=?
                     """,
                     (
-                        ext_id or None, name, dob, address, phone, position,
+                        ext_id or None, name, dob, address, phone, email, email, position,
                         channel, interviewer, stage, rating_val, total_score,
                         notes, source_system, updated_at, existing["id"],
                     ),
                 ))
+                if email_events_out is not None and stage != old_stage and stage in _NOTIFY_EXTERNAL_STAGES and "@" in resolved_email:
+                    email_events_out.append({
+                        "candidate_id": existing["id"],
+                        "full_name": name,
+                        "email": resolved_email,
+                        "position": position,
+                        "department": dept,
+                        "status": stage,
+                    })
             updated += 1
         else:
             stmts.append((
@@ -303,14 +329,23 @@ def upsert_external_candidates(conn: Any, items: List[Dict[str, Any]], source_sy
                     external_id, full_name, dob, address, phone, email, position,
                     department, source, interview_date, interviewer, status,
                     rating, score_summary, expected_salary, notes, source_system, updated_at
-                ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', ?, ?, ?, ?, 9000000, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 9000000, ?, ?, ?)
                 """,
                 (
-                    ext_id or None, name, dob, address, phone, position,
+                    ext_id or None, name, dob, address, phone, email, position,
                     dept, channel, interviewer, stage, rating_val, total_score,
                     notes, source_system, updated_at,
                 ),
             ))
+            if email_events_out is not None and stage in _NOTIFY_EXTERNAL_STAGES and "@" in email:
+                email_events_out.append({
+                    "candidate_id": ext_id or name,
+                    "full_name": name,
+                    "email": email,
+                    "position": position,
+                    "department": dept,
+                    "status": stage,
+                })
             created += 1
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

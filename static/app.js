@@ -18,6 +18,7 @@ const ICONS = {
   printer: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>`,
   book: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
   external: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+  send: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
   trash: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`,
 };
 
@@ -1119,7 +1120,7 @@ async function openEmployeeProfile(empId) {
       <div class="form-actions" style="margin-top:16px">
         <button type="button" class="btn btn-sm" onclick="openPrintResignationByEmpId(${e.id})">
           <span class="btn-icon">${icon("printer")}</span>
-          <span>In Quyết định nghỉ việc (QĐTV)</span>
+          <span>Quyết định nghỉ việc (In / Gửi mail)</span>
         </button>
         <button type="button" class="btn btn-primary btn-sm" onclick="closeModal()">Đóng</button>
       </div>
@@ -1681,7 +1682,7 @@ async function renderRecruitment() {
           <h3 class="card-title">Danh sách Ứng viên (${rows.length})</h3>
           <select class="select-input" id="cand-status-filter">
             <option value="">Tất cả giai đoạn</option>
-            ${["Trúng tuyển", "Đang đánh giá", "Cân nhắc thêm", "Đã nhận việc", "Không đạt", "Từ chối nhận việc"].map((s) => `<option ${state.candidateStatusFilter === s ? "selected" : ""}>${s}</option>`).join("")}
+            ${["Trúng tuyển", "Đang đánh giá", "Cân nhắc thêm", "Đã nhận việc", "Không đạt", "Từ chối", "Không đến phỏng vấn", "Từ chối nhận việc"].map((s) => `<option ${state.candidateStatusFilter === s ? "selected" : ""}>${s}</option>`).join("")}
           </select>
         </div>
         <button class="btn btn-sm" onclick="openCandidateForm()">
@@ -1862,7 +1863,7 @@ async function openCandidateForm(candId = null) {
         <div class="form-field"><label>Kênh / Nguồn</label><input class="text-input" name="source" value="${esc(c.source)}"/></div>
         <div class="form-field"><label>Người phỏng vấn</label><input class="text-input" name="interviewer" value="${esc(c.interviewer)}"/></div>
         <div class="form-field"><label>Giai đoạn / Trạng thái</label>
-          <select class="select-input" name="status">${["Đang đánh giá", "Cân nhắc thêm", "Trúng tuyển", "Đã nhận việc", "Không đạt", "Từ chối nhận việc"].map((s) => `<option ${c.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+          <select class="select-input" name="status">${["Đang đánh giá", "Cân nhắc thêm", "Trúng tuyển", "Đã nhận việc", "Không đạt", "Từ chối", "Không đến phỏng vấn", "Từ chối nhận việc"].map((s) => `<option ${c.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>
         </div>
         <div class="form-field"><label>Lương kỳ vọng</label><input type="number" class="text-input" name="expected_salary" value="${c.expected_salary}"/></div>
         <div class="form-field full"><label>Địa chỉ</label><input class="text-input" name="address" value="${esc(c.address || "")}"/></div>
@@ -1878,12 +1879,13 @@ async function openCandidateForm(candId = null) {
     ev.preventDefault();
     const body = Object.fromEntries(new FormData(ev.target).entries());
     body.expected_salary = Number(body.expected_salary || 0);
+    let res;
     if (candId) {
-      await api(`/api/candidates/${candId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      res = await api(`/api/candidates/${candId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     } else {
-      await api("/api/candidates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      res = await api("/api/candidates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     }
-    toast("Đã lưu thông tin ứng viên", "success");
+    toast(res && res.email_queued ? "Đã lưu & tự động gửi email thông báo cho ứng viên" : "Đã lưu thông tin ứng viên", "success");
     closeModal();
     await refreshGlobalState();
     renderRecruitment();
@@ -2311,10 +2313,15 @@ function openPrintResignationModal(emp, opts = {}) {
         <div class="form-field"><label>Ngày ký</label><input id="qdtv-sign" type="date" class="text-input" value="${esc(todayIso)}"/></div>
         <div class="form-field"><label>Nghỉ việc từ ngày</label><input id="qdtv-eff" type="date" class="text-input" value="${esc(effIso)}"/></div>
         <div class="form-field"><label>Lý do nghỉ việc</label><input id="qdtv-reason" class="text-input" value="${esc(defaultReason)}"/></div>
+        <div class="form-field full"><label>Email nhân viên nhận quyết định</label><input id="qdtv-email" type="email" class="text-input" placeholder="Nhập email nhân viên..." value="${esc(emp.email || "")}"/></div>
       </div>
       <div id="qdtv-preview">${renderDecHtml(defaultNo, todayIso, effIso, defaultReason)}</div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+        <button type="button" class="btn" id="btn-send-qdtv-email">
+          <span class="btn-icon">${icon("send")}</span>
+          <span>Gửi thẳng Email cho NV</span>
+        </button>
         <button type="button" class="btn btn-primary" onclick="printPayslip()">
           <span class="btn-icon">${icon("printer")}</span>
           <span>In / Lưu PDF</span>
@@ -2334,6 +2341,36 @@ function openPrintResignationModal(emp, opts = {}) {
       );
     });
   });
+
+  document.getElementById("btn-send-qdtv-email").onclick = async () => {
+    const toEmail = document.getElementById("qdtv-email").value.trim();
+    if (!toEmail || !toEmail.includes("@")) {
+      toast("Vui lòng nhập email hợp lệ của nhân viên", "error");
+      return;
+    }
+    const btn = document.getElementById("btn-send-qdtv-email");
+    btn.disabled = true;
+    btn.textContent = "Đang gửi mail...";
+    try {
+      const res = await api(`/api/employees/${emp.id}/send-resignation-decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          doc_no: document.getElementById("qdtv-no").value.trim(),
+          sign_date: document.getElementById("qdtv-sign").value.trim(),
+          effective_date: document.getElementById("qdtv-eff").value.trim(),
+          reason: document.getElementById("qdtv-reason").value.trim(),
+          to_email: toEmail,
+        }),
+      });
+      toast(res.detail || `Đã gửi Quyết định nghỉ việc tới ${toEmail}`, "success");
+    } catch (err) {
+      toast(err.message || "Không gửi được email quyết định nghỉ việc", "error");
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = `<span class="btn-icon">${icon("send")}</span><span>Gửi thẳng Email cho NV</span>`;
+    }
+  };
 }
 
 // ---------- 5. BHXH ----------

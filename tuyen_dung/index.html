@@ -324,9 +324,15 @@
                                 <input type="text" id="inp-cand-phone" required placeholder="0346643125" class="input">
                             </div>
                         </div>
-                        <div>
-                            <label for="inp-cand-address" class="field-label">Địa chỉ</label>
-                            <input type="text" id="inp-cand-address" placeholder="Ví dụ: Sóc Sơn, Hà Nội" class="input">
+                        <div class="grid grid-cols-2">
+                            <div>
+                                <label for="inp-cand-email" class="field-label">Email ứng viên</label>
+                                <input type="email" id="inp-cand-email" placeholder="ungvien@gmail.com" class="input">
+                            </div>
+                            <div>
+                                <label for="inp-cand-address" class="field-label">Địa chỉ</label>
+                                <input type="text" id="inp-cand-address" placeholder="Ví dụ: Sóc Sơn, Hà Nội" class="input">
+                            </div>
                         </div>
                         <div class="grid grid-cols-2">
                             <div>
@@ -745,7 +751,11 @@
                             <input type="text" id="edit-cand-phone" required class="input">
                         </div>
                     </div>
-                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                    <div class="grid grid-cols-1 sm-grid-cols-3">
+                        <div>
+                            <label for="edit-cand-email" class="field-label">Email ứng viên</label>
+                            <input type="email" id="edit-cand-email" class="input" placeholder="ungvien@gmail.com">
+                        </div>
                         <div>
                             <label for="edit-cand-dob" class="field-label">Năm sinh / Ngày sinh</label>
                             <input type="text" id="edit-cand-dob" class="input">
