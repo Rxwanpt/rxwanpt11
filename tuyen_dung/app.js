@@ -2393,6 +2393,7 @@ function selectCandidateForEvaluation(candId) {
     document.getElementById("eval-score-exp").value = cand.scores.exp ?? "";
     document.getElementById("eval-score-fit").value = cand.scores.fit ?? "";
     document.getElementById("eval-total-score").value = cand.totalScore ?? "";
+    syncAllEvalRanges();
 
     document.getElementById("eval-rjp-done").checked = Boolean(cand.rjpDone);
     document.getElementById("eval-ref-summary").value = cand.refSummary || "";
@@ -2419,8 +2420,11 @@ function selectCandidateForEvaluation(candId) {
                             <h4 class="h4-title">${escapeHtml(t.title)}</h4>
                         </div>
                         <div class="flex-row-wrap">
-                            <label for="test-score-${escapeHtml(t.id)}" class="font-semibold">Điểm (0–10):</label>
-                            <input type="number" id="test-score-${escapeHtml(t.id)}" min="0" max="10" step="0.5" value="${escapeHtml(tEval.score)}" placeholder="0–10" class="input input-white font-bold eval-live-input" style="width:84px;">
+                            <span class="font-semibold">Điểm (0–10):</span>
+                            <div class="score-control" style="min-width:210px;">
+                                <input type="range" id="test-range-${escapeHtml(t.id)}" data-sync-num="test-score-${escapeHtml(t.id)}" min="0" max="10" step="0.5" value="${escapeHtml(tEval.score !== "" && tEval.score !== undefined ? tEval.score : 0)}" class="score-range eval-live-input no-print" aria-label="Kéo điểm bài test">
+                                <input type="number" id="test-score-${escapeHtml(t.id)}" data-sync-range="test-range-${escapeHtml(t.id)}" min="0" max="10" step="0.5" value="${escapeHtml(tEval.score)}" placeholder="0–10" class="input input-white score-num-input eval-live-input">
+                            </div>
                             <button type="button" data-action="edit-test" data-id="${escapeHtml(t.id)}" class="btn btn-white btn-sm no-print">Sửa đề</button>
                         </div>
                     </div>
@@ -2464,8 +2468,11 @@ function selectCandidateForEvaluation(candId) {
                             <span class="font-bold">Câu ${idx + 1}: ${escapeHtml(q.title)}</span>
                         </div>
                         <div class="flex-row-wrap">
-                            <label for="q-score-${escapeHtml(q.id)}" class="text-xs font-semibold">Điểm (0–10):</label>
-                            <input type="number" id="q-score-${escapeHtml(q.id)}" min="0" max="10" step="0.5" value="${escapeHtml(qEntry.score)}" placeholder="0–10" class="input input-white font-bold eval-live-input" style="width:80px;">
+                            <span class="text-xs font-semibold">Điểm (0–10):</span>
+                            <div class="score-control" style="min-width:210px;">
+                                <input type="range" id="q-range-${escapeHtml(q.id)}" data-sync-num="q-score-${escapeHtml(q.id)}" min="0" max="10" step="0.5" value="${escapeHtml(qEntry.score !== "" && qEntry.score !== undefined ? qEntry.score : 0)}" class="score-range eval-live-input no-print" aria-label="Kéo điểm câu hỏi">
+                                <input type="number" id="q-score-${escapeHtml(q.id)}" data-sync-range="q-range-${escapeHtml(q.id)}" min="0" max="10" step="0.5" value="${escapeHtml(qEntry.score)}" placeholder="0–10" class="input input-white score-num-input eval-live-input">
+                            </div>
                             <button type="button" data-action="edit-q" data-id="${escapeHtml(q.id)}" class="btn btn-white btn-sm no-print">Sửa câu hỏi</button>
                         </div>
                     </div>
@@ -2527,6 +2534,21 @@ function collectCurrentFormIntoCandidate(cand) {
     });
 }
 
+function syncRangeFromNumEl(numEl) {
+    if (!numEl || !numEl.dataset.syncRange) return;
+    const rangeEl = document.getElementById(numEl.dataset.syncRange);
+    if (!rangeEl) return;
+    const v = parseFloat(numEl.value);
+    const maxV = parseFloat(rangeEl.max || "100");
+    rangeEl.value = Number.isNaN(v) ? 0 : Math.min(maxV, Math.max(0, v));
+}
+
+function syncAllEvalRanges() {
+    ["eval-score-attitude", "eval-score-test", "eval-score-exp", "eval-score-fit", "eval-total-score"].forEach(id => {
+        syncRangeFromNumEl(document.getElementById(id));
+    });
+}
+
 function handleFourScoreChange() {
     const aRaw = document.getElementById("eval-score-attitude").value;
     const tRaw = document.getElementById("eval-score-test").value;
@@ -2535,6 +2557,7 @@ function handleFourScoreChange() {
     const hasAny = aRaw !== "" || tRaw !== "" || eRaw !== "" || fRaw !== "";
     const sum = Math.round(((parseFloat(aRaw) || 0) + (parseFloat(tRaw) || 0) + (parseFloat(eRaw) || 0) + (parseFloat(fRaw) || 0)) * 10) / 10;
     document.getElementById("eval-total-score").value = hasAny ? sum : "";
+    syncAllEvalRanges();
     autoSaveDraft();
 }
 
@@ -3053,15 +3076,40 @@ function bindEvents() {
     });
 
     ["eval-score-attitude", "eval-score-test", "eval-score-exp", "eval-score-fit"].forEach(id => {
-        document.getElementById(id).addEventListener("input", handleFourScoreChange);
+        document.getElementById(id).addEventListener("input", () => {
+            syncRangeFromNumEl(document.getElementById(id));
+            handleFourScoreChange();
+        });
     });
-    ["eval-total-score", "eval-ref-summary", "eval-reason", "eval-reviewer"].forEach(id => {
+    ["eval-range-attitude", "eval-range-test", "eval-range-exp", "eval-range-fit"].forEach(id => {
+        document.getElementById(id).addEventListener("input", e => {
+            const numEl = document.getElementById(e.target.dataset.syncNum);
+            if (numEl) numEl.value = e.target.value;
+            handleFourScoreChange();
+        });
+    });
+    document.getElementById("eval-range-total").addEventListener("input", e => {
+        const numEl = document.getElementById(e.target.dataset.syncNum);
+        if (numEl) numEl.value = e.target.value;
+        autoSaveDraft();
+    });
+    document.getElementById("eval-total-score").addEventListener("input", e => {
+        syncRangeFromNumEl(e.target);
+        autoSaveDraft();
+    });
+    ["eval-ref-summary", "eval-reason", "eval-reviewer"].forEach(id => {
         document.getElementById(id).addEventListener("input", autoSaveDraft);
     });
     ["eval-rjp-done", "eval-stage"].forEach(id => {
         document.getElementById(id).addEventListener("change", autoSaveDraft);
     });
     document.getElementById("print-sheet-area").addEventListener("input", e => {
+        if (e.target.dataset.syncNum) {
+            const numEl = document.getElementById(e.target.dataset.syncNum);
+            if (numEl) numEl.value = e.target.value;
+        } else if (e.target.dataset.syncRange) {
+            syncRangeFromNumEl(e.target);
+        }
         if (e.target.classList.contains("eval-live-input")) autoSaveDraft();
     });
 

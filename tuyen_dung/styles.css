@@ -322,6 +322,29 @@ button { cursor: pointer; }
     transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 .btn:hover { background: var(--bg-subtle); border-color: #b4becd; }
+.score-control {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+.score-range {
+    flex: 1 1 auto;
+    min-width: 110px;
+    accent-color: var(--accent);
+    cursor: pointer;
+    height: 6px;
+}
+.score-num-input {
+    width: 70px !important;
+    text-align: center;
+    font-weight: 700;
+    -moz-appearance: textfield;
+}
+.score-num-input::-webkit-outer-spin-button,
+.score-num-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
 .btn:active { opacity: 0.92; }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
 .btn-sm { height: 33px; padding: 0 0.78rem; border-radius: 8px; font-size: 13px; }

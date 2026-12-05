@@ -3240,6 +3240,18 @@ function openKpiEditById(kpiId) {
 }
 
 function openKpiEditModal(r) {
+  const kpiFields = [
+    ["c1_sales", "1. Doanh số HĐ mới >=10tr (Tối đa 30)", 30],
+    ["c2_care", "2. Chăm sóc KH định kỳ (Tối đa 5)", 5],
+    ["c3_info", "3. Khai thác thông tin KH (Tối đa 10)", 10],
+    ["c4_hot", "4. Báo cáo KH ấm hot (Tối đa 5)", 5],
+    ["c5_mkt_daily", "5. Báo cáo MKT hàng ngày (Tối đa 10)", 10],
+    ["c6_mkt_system", "6. Hoạt động MKT FB/Zalo/YT (Tối đa 10)", 10],
+    ["c7_delivery", "7. Hoạt động giao xe (Tối đa 10)", 10],
+    ["c8_late", "8. Đi muộn quá 5 phút (Tối đa 10)", 10],
+    ["c9_absence", "9. Nghỉ quá quy định (Tối đa 5)", 5],
+    ["c10_teamwork", "10. Công việc tập thể (Tối đa 5)", 5],
+  ];
   openModal(`Chấm điểm KPI — ${r.employee_name} (${fmtMonthLabel(r.month)})`, `
     <form id="kpi-edit-form">
       <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;background:#fafafa;border:1px solid var(--border);border-radius:8px;font-size:12.5px">
@@ -3251,18 +3263,15 @@ function openKpiEditModal(r) {
         </label>
       </div>
       <div class="form-grid">
-        <div class="form-field"><label>1. Doanh số HĐ mới >=10tr (Tối đa 30)</label><input type="number" step="0.5" min="0" max="30" class="text-input" name="c1_sales" value="${r.c1_sales}"/></div>
-        <div class="form-field"><label>2. Chăm sóc KH định kỳ (Tối đa 5)</label><input type="number" step="0.5" min="0" max="5" class="text-input" name="c2_care" value="${r.c2_care}"/></div>
-        <div class="form-field"><label>3. Khai thác thông tin KH (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c3_info" value="${r.c3_info}"/></div>
-        <div class="form-field"><label>4. Báo cáo KH ấm hot (Tối đa 5)</label><input type="number" step="0.5" min="0" max="5" class="text-input" name="c4_hot" value="${r.c4_hot}"/></div>
-
-        <div class="form-field"><label>5. Báo cáo MKT hàng ngày (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c5_mkt_daily" value="${r.c5_mkt_daily}"/></div>
-        <div class="form-field"><label>6. Hoạt động MKT FB/Zalo/YT (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c6_mkt_system" value="${r.c6_mkt_system}"/></div>
-        <div class="form-field"><label>7. Hoạt động giao xe (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c7_delivery" value="${r.c7_delivery}"/></div>
-
-        <div class="form-field"><label>8. Đi muộn quá 5 phút (Tối đa 10)</label><input type="number" step="0.5" min="0" max="10" class="text-input" name="c8_late" value="${r.c8_late}"/></div>
-        <div class="form-field"><label>9. Nghỉ quá quy định (Tối đa 5)</label><input type="number" step="0.5" min="0" max="5" class="text-input" name="c9_absence" value="${r.c9_absence}"/></div>
-        <div class="form-field"><label>10. Công việc tập thể (Tối đa 5)</label><input type="number" step="0.5" min="0" max="5" class="text-input" name="c10_teamwork" value="${r.c10_teamwork}"/></div>
+        ${kpiFields.map(([k, lbl, max]) => `
+          <div class="form-field">
+            <label>${esc(lbl)}</label>
+            <div class="score-control">
+              <input type="range" min="0" max="${max}" step="0.5" value="${Number(r[k] || 0)}" data-kpi-range="${k}" class="score-range"/>
+              <input type="number" step="0.5" min="0" max="${max}" class="text-input score-num-input" name="${k}" value="${r[k]}"/>
+            </div>
+          </div>
+        `).join("")}
 
         <div class="form-field full"><label>Nhận xét</label><input class="text-input" name="comment" value="${esc(r.comment || "")}"/></div>
       </div>
@@ -3292,7 +3301,21 @@ function openKpiEditModal(r) {
     document.getElementById("kpi-preview-total").textContent = fmtScore(sum);
     document.getElementById("kpi-preview-grade").textContent = g;
   }
-  form.addEventListener("input", updatePreview);
+  form.addEventListener("input", (ev) => {
+    const tgt = ev.target;
+    if (tgt.dataset && tgt.dataset.kpiRange) {
+      const numInp = form.querySelector(`input[name="${tgt.dataset.kpiRange}"]`);
+      if (numInp) numInp.value = tgt.value;
+    } else if (tgt.name && tgt.name.startsWith("c")) {
+      const rangeInp = form.querySelector(`input[data-kpi-range="${tgt.name}"]`);
+      if (rangeInp) {
+        const v = parseFloat(tgt.value);
+        const maxV = parseFloat(rangeInp.max || "100");
+        rangeInp.value = Number.isNaN(v) ? 0 : Math.min(maxV, Math.max(0, v));
+      }
+    }
+    updatePreview();
+  });
 
   form.onsubmit = async (ev) => {
     ev.preventDefault();
