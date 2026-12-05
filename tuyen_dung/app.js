@@ -1699,24 +1699,32 @@ function ensureTesseractLoaded() {
     return _tesseractPromise;
 }
 
-function _extractCvSectionLocal(lines, headRe, stopRe, maxLines = 4) {
+function _clipCleanLocal(txt, limit) {
+    const clean = String(txt || "").replace(/\s+/g, " ").replace(/^[\s:\-•|;,.]+|[\s:\-•|;,.]+$/g, "");
+    if (clean.length <= limit) return clean;
+    const cut = clean.slice(0, limit).replace(/\s+\S*$/, "").replace(/[\s:\-•|;,.]+$/, "");
+    return (cut || clean.slice(0, limit)).trim() + "…";
+}
+
+function _extractCvSectionLinesLocal(lines, headRe, stopRe, maxLines = 12) {
     const out = [];
     let on = false;
     for (const ln of lines) {
         if (on) {
             if (stopRe.test(ln)) break;
-            out.push(ln);
+            const clean = ln.replace(/^[\-\*•\+►▪]+\s*/, "").trim();
+            if (clean) out.push(clean);
             if (out.length >= maxLines) break;
             continue;
         }
         const m = ln.match(headRe);
         if (m) {
             on = true;
-            const rest = ln.slice(m[0].length).replace(/^[\s:\-•|]+/, "").trim();
+            const rest = ln.slice(m[0].length).replace(/^[\-\*•\+►▪:\-\s|]+/, "").trim();
             if (rest) out.push(rest);
         }
     }
-    return out.join(" | ");
+    return out;
 }
 
 function parseCvTextLocalFallback(text) {
@@ -1732,27 +1740,48 @@ function parseCvTextLocalFallback(text) {
     const posMatch = cleaned.match(/(?:vị\s*trí(?:\s*ứng\s*tuyển)?|chức\s*danh)\s*[:\-]\s*([^\n,|]{2,60})/i);
     const addrMatch = cleaned.match(/(?:địa\s*chỉ|chỗ\s*ở|nơi\s*ở|address)\s*[:\-]\s*([^\n]{4,90})/i);
     const stopRe = /^(?:học\s*vấn|trình\s*độ|bằng\s*cấp|education|kinh\s*nghiệm|quá\s*trình\s*công\s*tác|experience|kỹ\s*năng|skills|mục\s*tiêu|chứng\s*chỉ|sở\s*thích)\b/i;
-    let education = _extractCvSectionLocal(lines, /^(?:học\s*vấn|trình\s*độ(?:\s*học\s*vấn)?|bằng\s*cấp|education)\b/i, stopRe, 4);
-    if (!education) {
-        const eduM = cleaned.match(/(?:đại\s*học|cao\s*đẳng|trung\s*cấp|cử\s*nhân|tốt\s*nghiệp)[^\n]{0,90}/i);
-        if (eduM) education = eduM[0].trim();
+
+    const eduNoiseRe = /^(?:gpa|điểm\s*trung\s*bình|xếp\s*loại|thành\s*tích|học\s*bổng|hoạt\s*động|môn\s*học)/i;
+    const eduSchoolRe = /(?:đại\s*học|cao\s*đẳng|trung\s*cấp|học\s*viện|thạc\s*sĩ|cử\s*nhân|kỹ\s*sư|chuyên\s*ngành|tốt\s*nghiệp|bằng|thpt)/i;
+    const eduSec = _extractCvSectionLinesLocal(lines, /^(?:học\s*vấn|trình\s*độ(?:\s*học\s*vấn)?|bằng\s*cấp|education)\b/i, stopRe, 8);
+    const eduKept = [];
+    for (const ln of eduSec) {
+        if (eduNoiseRe.test(ln) || ln.length < 4) continue;
+        if (eduSchoolRe.test(ln) || eduKept.length === 0) eduKept.push(_clipCleanLocal(ln, 75));
+        if (eduKept.length >= 2) break;
     }
-    let experience = _extractCvSectionLocal(lines, /^(?:kinh\s*nghiệm(?:\s*làm\s*việc)?|quá\s*trình\s*công\s*tác|work\s*experience|experience)\b/i, stopRe, 5);
-    if (!experience) {
-        const expHits = cleaned.match(/(?:kinh\s*nghiệm|từng\s*làm|công\s*ty|\b\d{4}\s*[-–]\s*(?:\d{4}|nay))[^\n]{0,90}/gi);
-        if (expHits) experience = expHits.slice(0, 3).map(s => s.trim()).join(" | ");
+    if (!eduKept.length) {
+        const eduM = cleaned.match(/(?:đại\s*học|cao\s*đẳng|trung\s*cấp|cử\s*nhân|kỹ\s*sư)[^\n]{0,75}/i);
+        if (eduM) eduKept.push(_clipCleanLocal(eduM[0], 75));
     }
+
+    const dutyVerbRe = /^(?:thực\s*hiện|phụ\s*trách|hỗ\s*trợ|tìm\s*kiếm|tư\s*vấn|gọi\s*điện|chăm\s*sóc|lập\s*báo\s*cáo|theo\s*dõi|kiểm\s*tra|tham\s*gia|đảm\s*bảo|phối\s*hợp|xây\s*dựng|quản\s*lý\s+danh|tiếp\s*nhận|xử\s*lý|soạn\s*thảo|đạt\s*kpi)/i;
+    const expAnchorRe = /(?:công\s*ty|ctcp|tnhh|tập\s*đoàn|showroom|\b\d{4}\b|\d+\s*(?:năm|tháng)|nhân\s*viên|chuyên\s*viên|kế\s*toán|quản\s*lý|sales|hcns)/i;
+    const expSec = _extractCvSectionLinesLocal(lines, /^(?:kinh\s*nghiệm(?:\s*làm\s*việc)?|quá\s*trình\s*công\s*tác|work\s*experience|experience)\b/i, stopRe, 14);
+    const expKept = [];
+    for (const ln of expSec) {
+        if (ln.length < 5) continue;
+        if (dutyVerbRe.test(ln) && !/(?:công\s*ty|ctcp|tnhh|\b\d{4}\b)/i.test(ln)) continue;
+        if (expAnchorRe.test(ln) || (expKept.length === 0 && ln.length <= 65)) expKept.push(_clipCleanLocal(ln, 75));
+        if (expKept.length >= 2) break;
+    }
+    if (!expKept.length) {
+        const expHits = cleaned.match(/(?:\b\d+\s*năm\s+kinh\s*nghiệm[^\n]{0,60}|(?:công\s*ty|ctcp|tnhh)[^\n]{0,65}|\b\d{4}\s*[-–→]\s*(?:\d{4}|nay)[^\n]{0,60})/gi);
+        if (expHits) expHits.slice(0, 2).forEach(s => expKept.push(_clipCleanLocal(s, 75)));
+    }
+
+    const certMatch = cleaned.match(/(?:bằng\s*lái(?:\s*xe)?\s*(?:hạng\s*)?[b-f]\d?|ielts\s*\d(?:\.\d)?|toeic\s*\d{3})/i);
     return {
-        name,
+        name: _clipCleanLocal(name, 55),
         dob: dobMatch ? dobMatch[1] : "",
-        address: addrMatch ? addrMatch[1].trim() : "",
+        address: addrMatch ? _clipCleanLocal(addrMatch[1], 70) : "",
         phone,
         email: emailMatch ? emailMatch[0] : "",
-        position: posMatch ? posMatch[1].trim() : "",
+        position: posMatch ? _clipCleanLocal(posMatch[1], 55) : "",
         channel: "Tải từ CV / Ảnh",
-        education: education.slice(0, 300),
-        experience: experience.slice(0, 500),
-        note: ""
+        education: _clipCleanLocal(eduKept.join(" | "), 120),
+        experience: _clipCleanLocal(expKept.join("; "), 150),
+        note: certMatch ? certMatch[0].trim() : ""
     };
 }
 

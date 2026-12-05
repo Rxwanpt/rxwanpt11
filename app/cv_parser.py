@@ -91,25 +91,96 @@ def _infer_position_from_text(text: str) -> str:
     return ""
 
 
-def _extract_cv_section(lines: List[str], header_re: re.Pattern, stop_re: re.Pattern, max_lines: int = 5) -> str:
-    """Capture lines belonging to a CV section heading (or inline labeled line) until the next section."""
+def _clip_clean(text: str, limit: int) -> str:
+    txt = re.sub(r"\s+", " ", (text or "")).strip(" :-•|;,.")
+    if len(txt) <= limit:
+        return txt
+    cut = txt[:limit].rsplit(" ", 1)[0].strip(" :-•|;,.")
+    return (cut or txt[:limit]).strip() + "…"
+
+
+def _extract_cv_section_lines(lines: List[str], header_re: re.Pattern, stop_re: re.Pattern, max_lines: int = 12) -> List[str]:
+    """Capture non-empty lines belonging to a CV section heading until the next section."""
     collected: List[str] = []
     capturing = False
     for ln in lines:
         if capturing:
             if stop_re.match(ln):
                 break
-            collected.append(ln)
+            clean_ln = re.sub(r"^[\-\*•\+►▪]+\s*", "", ln).strip()
+            if clean_ln:
+                collected.append(clean_ln)
             if len(collected) >= max_lines:
                 break
             continue
         m = header_re.match(ln)
         if m:
             capturing = True
-            rest = ln[m.end():].strip(" :-•|")
+            rest = re.sub(r"^[\-\*•\+►▪:\-\s|]+", "", ln[m.end():]).strip()
             if rest:
                 collected.append(rest)
-    return " | ".join(collected)
+    return collected
+
+
+def _summarize_education(sec_lines: List[str], cleaned: str) -> str:
+    """Keep only school + degree/major (1-2 concise items, skip GPA/activity fluff)."""
+    noise_re = re.compile(r"^(?:gpa|điểm\s*trung\s*bình|xếp\s*loại|thành\s*tích|học\s*bổng|hoạt\s*động|môn\s*học)", re.IGNORECASE)
+    school_re = re.compile(r"(?:đại\s*học|cao\s*đẳng|trung\s*cấp|học\s*viện|thạc\s*sĩ|cử\s*nhân|kỹ\s*sư|chuyên\s*ngành|tốt\s*nghiệp|bằng|ptth|thpt)", re.IGNORECASE)
+    kept: List[str] = []
+    for ln in sec_lines:
+        if noise_re.match(ln) or len(ln) < 4:
+            continue
+        if school_re.search(ln) or len(kept) == 0:
+            short_ln = _clip_clean(ln, 75)
+            if short_ln and short_ln not in kept:
+                kept.append(short_ln)
+        if len(kept) >= 2:
+            break
+    if not kept:
+        for h in re.findall(r"(?:đại\s*học|cao\s*đẳng|trung\s*cấp|học\s*viện|cử\s*nhân|kỹ\s*sư)[^\n]{0,75}", cleaned, flags=re.IGNORECASE):
+            hc = _clip_clean(h, 75)
+            if hc and hc not in kept:
+                kept.append(hc)
+            if len(kept) >= 2:
+                break
+    return _clip_clean(" | ".join(kept), 120)
+
+
+def _summarize_experience(sec_lines: List[str], cleaned: str, position: str, address: str) -> str:
+    """Keep only company/role/duration headlines, stripping verbose bullet-point job duties."""
+    duty_verb_re = re.compile(
+        r"^(?:thực\s*hiện|phụ\s*trách|hỗ\s*trợ|tìm\s*kiếm|tư\s*vấn|gọi\s*điện|chăm\s*sóc|lập\s*báo\s*cáo|theo\s*dõi|kiểm\s*tra|tham\s*gia|đảm\s*bảo|phối\s*hợp|xây\s*dựng|quản\s*lý\s+danh|tiếp\s*nhận|xử\s*lý|soạn\s*thảo|đạt\s*kpi|giao\s*tiếp|làm\s*việc)",
+        re.IGNORECASE,
+    )
+    anchor_re = re.compile(
+        r"(?:công\s*ty|ctcp|tnhh|tập\s*đoàn|showroom|chi\s*nhánh|\b\d{4}\b|\d+\s*(?:năm|tháng)|trưởng\s*phòng|nhân\s*viên|chuyên\s*viên|kế\s*toán|quản\s*lý|sales|hcns)",
+        re.IGNORECASE,
+    )
+    kept: List[str] = []
+    for ln in sec_lines:
+        if ln == position or ln == address or len(ln) < 5:
+            continue
+        has_anchor = bool(anchor_re.search(ln))
+        if duty_verb_re.match(ln) and not re.search(r"(?:công\s*ty|ctcp|tnhh|\b\d{4}\b)", ln, flags=re.IGNORECASE):
+            continue
+        if has_anchor or (len(kept) == 0 and len(ln) <= 65):
+            short_ln = _clip_clean(ln, 75)
+            if short_ln and short_ln not in kept:
+                kept.append(short_ln)
+        if len(kept) >= 2:
+            break
+    if not kept:
+        for ex in re.findall(
+            r"(?:\b\d+\s*năm\s+kinh\s*nghiệm[^\n]{0,60}|(?:công\s*ty|ctcp|tnhh)[^\n]{0,65}|\b\d{4}\s*[-–→]\s*(?:\d{4}|nay|hiện\s*tại)[^\n]{0,60})",
+            cleaned,
+            flags=re.IGNORECASE,
+        ):
+            ec = _clip_clean(ex, 75)
+            if ec and ec not in kept and ec != position and ec != address:
+                kept.append(ec)
+            if len(kept) >= 2:
+                break
+    return _clip_clean("; ".join(kept), 150)
 
 
 def parse_cv_text_heuristics(text: str) -> Dict[str, Any]:
@@ -200,60 +271,37 @@ def parse_cv_text_heuristics(text: str) -> Dict[str, Any]:
             channel = ch
             break
 
-    # 8. Education (Học vấn)
+    # 8. Education (Học vấn — tóm gọn trường/ngành)
     all_section_re = re.compile(
         r"^(?:học\s*vấn|trình\s*độ(?:\s*học\s*vấn)?|bằng\s*cấp|education|academic|kinh\s*nghiệm(?:\s*làm\s*việc)?|quá\s*trình\s*công\s*tác|work\s*experience|experience|kỹ\s*năng|skills|mục\s*tiêu|objective|chứng\s*chỉ|certificates?|sở\s*thích|người\s*tham\s*chiếu|hoạt\s*động|thông\s*tin\s*(?:cá\s*nhân|liên\s*hệ))\b",
         re.IGNORECASE,
     )
     edu_head_re = re.compile(r"^(?:học\s*vấn|trình\s*độ(?:\s*học\s*vấn)?|bằng\s*cấp|education|academic)\b", re.IGNORECASE)
-    education = _extract_cv_section(lines, edu_head_re, all_section_re, max_lines=4)
-    if not education:
-        edu_hits = re.findall(
-            r"(?:đại\s*học|cao\s*đẳng|trung\s*cấp|thạc\s*sĩ|cử\s*nhân|kỹ\s*sư|tốt\s*nghiệp|chuyên\s*ngành)[^\n]{0,100}",
-            cleaned,
-            flags=re.IGNORECASE,
-        )
-        edu_unique: List[str] = []
-        for h in edu_hits:
-            hc = re.sub(r"\s+", " ", h).strip(" :-.")
-            if hc and hc not in edu_unique:
-                edu_unique.append(hc)
-        education = " | ".join(edu_unique[:2])
+    edu_lines = _extract_cv_section_lines(lines, edu_head_re, all_section_re, max_lines=8)
+    education = _summarize_education(edu_lines, cleaned)
 
-    # 9. Work Experience (Kinh nghiệm làm việc)
+    # 9. Work Experience (Kinh nghiệm — tóm gọn 1-2 mốc công ty/vị trí/thời gian, bỏ mô tả chi tiết)
     exp_head_re = re.compile(r"^(?:kinh\s*nghiệm(?:\s*làm\s*việc)?|quá\s*trình\s*công\s*tác|lịch\s*sử\s*làm\s*việc|work\s*experience|experience)\b", re.IGNORECASE)
-    experience = _extract_cv_section(lines, exp_head_re, all_section_re, max_lines=6)
-    if not experience:
-        exp_hits = re.findall(
-            r"(?:kinh\s*nghiệm|từng\s*làm|công\s*ty|nhân\s*viên\s+[^\n]{3,40}|tháng\s*\d{1,2}/\d{4}|\b\d{4}\s*[-–→]\s*(?:\d{4}|nay|hiện\s*tại))[^\n]{0,110}",
-            cleaned,
-            flags=re.IGNORECASE,
-        )
-        exp_unique: List[str] = []
-        for ex in exp_hits:
-            ec = re.sub(r"\s+", " ", ex).strip(" :-.")
-            if ec and ec not in exp_unique and ec != position and ec != address:
-                exp_unique.append(ec)
-        experience = " | ".join(exp_unique[:3])
+    exp_lines = _extract_cv_section_lines(lines, exp_head_re, all_section_re, max_lines=14)
+    experience = _summarize_experience(exp_lines, cleaned, position, address)
 
-    # 10. Concise Note (other extra info only — email/education/experience kept in their own fields)
-    note_bits: List[str] = []
-    skill_re = re.compile(r"^(?:kỹ\s*năng|chứng\s*chỉ|skills|mục\s*tiêu)\b", re.IGNORECASE)
-    extra_skill = _extract_cv_section(lines, skill_re, all_section_re, max_lines=2)
-    if extra_skill:
-        note_bits.append(extra_skill)
+    # 10. Note: keep empty unless a concise special credential (driver license / cert) exists
+    note = ""
+    cert_m = re.search(r"(?:bằng\s*lái(?:\s*xe)?\s*(?:hạng\s*)?[b-f]\d?|ielts\s*\d(?:\.\d)?|toeic\s*\d{3})", cleaned, flags=re.IGNORECASE)
+    if cert_m:
+        note = cert_m.group(0).strip()
 
     return {
-        "name": name,
-        "dob": dob,
-        "address": address,
+        "name": _clip_clean(name, 55),
+        "dob": dob.strip(),
+        "address": _clip_clean(address, 70),
         "phone": phone,
         "email": email,
-        "position": position,
+        "position": _clip_clean(position, 55),
         "channel": channel,
-        "education": education[:300],
-        "experience": experience[:500],
-        "note": " • ".join(note_bits)[:300],
+        "education": education,
+        "experience": experience,
+        "note": note,
     }
 
 
@@ -262,12 +310,14 @@ def extract_cv_with_gemini(raw: bytes, mime_type: str, api_key: str) -> Optional
     if not api_key:
         return None
     prompt = (
-        "Trích xuất thông tin ứng viên từ ảnh/CV này và trả về đúng 1 JSON object hợp lệ "
+        "Trích xuất thông tin CỐT LÕI từ ảnh/CV này và trả về đúng 1 JSON object hợp lệ "
         "với các khóa: name, dob, address, phone, email, position, channel, education, experience, note. "
-        "Trong đó tách riêng rõ ràng: email (địa chỉ email), education (trường học/bằng cấp/chuyên ngành), "
-        "experience (tóm tắt kinh nghiệm làm việc/các công ty từng làm & thời gian), "
-        "note (ghi chú thêm nếu có, không lặp lại email/học vấn/kinh nghiệm). "
-        "Số điện thoại chuẩn 10 số Việt Nam nếu có. Khóa nào không có thì để chuỗi rỗng."
+        "YÊU CẦU TÓM TẮT CỰC NGẮN GỌN ĐÚNG CÁI CẦN, TUYỆT ĐỐI KHÔNG chép nguyên văn đoạn dài hay liệt kê gạch đầu dòng mô tả công việc: "
+        "- address: chỉ Quận/Huyện, Tỉnh/TP (tối đa 50 ký tự). "
+        "- education: chỉ ghi Tên trường + Bằng cấp/Ngành (VD: 'ĐH Kinh tế Quốc dân - QTKD', tối đa 90 ký tự). "
+        "- experience: chỉ tóm tắt tối đa 2 mốc Công ty/Vị trí + Thời gian (VD: '2 năm NV Kinh doanh - Công ty A; 1 năm CSKH', tối đa 140 ký tự). "
+        "- note: để chuỗi rỗng '' (chỉ ghi nếu có điểm đặc biệt ngắn như 'Bằng lái B2'). "
+        "- phone: chuẩn 10 số Việt Nam. Khóa nào không có thì để ''."
     )
     payload = {
         "contents": [
@@ -299,16 +349,16 @@ def extract_cv_with_gemini(raw: bytes, mime_type: str, api_key: str) -> Optional
         parsed = json.loads(text_out)
         if isinstance(parsed, dict):
             return {
-                "name": str(parsed.get("name") or "").strip(),
+                "name": _clip_clean(str(parsed.get("name") or ""), 55),
                 "dob": str(parsed.get("dob") or "").strip(),
-                "address": str(parsed.get("address") or "").strip(),
+                "address": _clip_clean(str(parsed.get("address") or ""), 70),
                 "phone": _normalize_vn_phone(str(parsed.get("phone") or "")),
                 "email": str(parsed.get("email") or "").strip(),
-                "position": str(parsed.get("position") or "").strip(),
+                "position": _clip_clean(str(parsed.get("position") or ""), 55),
                 "channel": str(parsed.get("channel") or "Tải từ CV / Ảnh").strip(),
-                "education": str(parsed.get("education") or "").strip()[:300],
-                "experience": str(parsed.get("experience") or "").strip()[:500],
-                "note": str(parsed.get("note") or "").strip()[:300],
+                "education": _clip_clean(str(parsed.get("education") or ""), 120),
+                "experience": _clip_clean(str(parsed.get("experience") or ""), 150),
+                "note": _clip_clean(str(parsed.get("note") or ""), 100),
             }
     except (urllib.error.URLError, KeyError, IndexError, ValueError):
         return None
