@@ -1530,16 +1530,15 @@ function renderCandidatesList() {
     const sortIcon = col => tableState.sortBy === col ? (tableState.sortDir === "asc" ? " ▲" : " ▼") : "";
 
     wrapper.innerHTML = `
-        <table class="data-table" style="min-width:1040px;">
+        <table class="data-table" style="min-width:980px;">
             <thead>
                 <tr>
                     <th style="width:45px;">STT</th>
                     <th class="sortable" data-sort="name">Họ tên${sortIcon("name")}</th>
                     <th>Năm sinh</th>
+                    <th>Địa chỉ</th>
                     <th>SĐT</th>
                     <th>Email</th>
-                    <th>Học vấn</th>
-                    <th>Kinh nghiệm</th>
                     <th class="sortable" data-sort="position">Vị trí${sortIcon("position")}</th>
                     <th class="sortable" data-sort="stage">Giai đoạn${sortIcon("stage")}</th>
                     <th class="sortable" data-sort="totalScore">Điểm${sortIcon("totalScore")}</th>
@@ -1550,17 +1549,16 @@ function renderCandidatesList() {
                 ${pageItems.map((c, idx) => `
                     <tr>
                         <td class="text-muted font-semibold">${startIdx + idx + 1}</td>
-                        <td style="min-width:165px;">
+                        <td style="min-width:155px;">
                             <button type="button" data-action="open-eval" data-id="${escapeHtml(c.id)}" class="font-bold text-navy" style="background:none;border:none;padding:0;text-align:left;font-size:0.85rem;">
                                 ${escapeHtml(c.name)}
                             </button>
-                            <div class="text-xxs text-muted">${escapeHtml(c.address || "Chưa có địa chỉ")}</div>
+                            ${c.note ? `<div class="text-xxs text-muted">${escapeHtml(c.note)}</div>` : ""}
                         </td>
                         <td style="white-space:nowrap;">${escapeHtml(c.dob || "—")}</td>
+                        <td style="min-width:130px;font-size:12.5px;">${escapeHtml(c.address || "—")}</td>
                         <td style="white-space:nowrap;">${escapeHtml(c.phone || "—")}</td>
                         <td style="white-space:nowrap;font-size:12.5px;">${c.email ? `<a href="mailto:${escapeHtml(c.email)}" style="color:var(--accent);text-decoration:none;">${escapeHtml(c.email)}</a>` : `<span class="text-muted">—</span>`}</td>
-                        <td><div class="cell-clamp text-xs" title="${escapeHtml(c.education || "")}">${escapeHtml(c.education || "—")}</div></td>
-                        <td><div class="cell-clamp text-xs" title="${escapeHtml(c.experience || "")}">${escapeHtml(c.experience || "—")}</div></td>
                         <td style="white-space:nowrap;">
                             <span class="font-semibold">${escapeHtml(c.position)}</span>
                             ${c.roleKey === "UNMAPPED" ? `<div class="text-xxs" style="color:#B45309;">Chưa khớp bộ đề</div>` : ""}
@@ -1706,27 +1704,6 @@ function _clipCleanLocal(txt, limit) {
     return (cut || clean.slice(0, limit)).trim() + "…";
 }
 
-function _extractCvSectionLinesLocal(lines, headRe, stopRe, maxLines = 12) {
-    const out = [];
-    let on = false;
-    for (const ln of lines) {
-        if (on) {
-            if (stopRe.test(ln)) break;
-            const clean = ln.replace(/^[\-\*•\+►▪]+\s*/, "").trim();
-            if (clean) out.push(clean);
-            if (out.length >= maxLines) break;
-            continue;
-        }
-        const m = ln.match(headRe);
-        if (m) {
-            on = true;
-            const rest = ln.slice(m[0].length).replace(/^[\-\*•\+►▪:\-\s|]+/, "").trim();
-            if (rest) out.push(rest);
-        }
-    }
-    return out;
-}
-
 function parseCvTextLocalFallback(text) {
     const cleaned = String(text || "").replace(/\r\n/g, "\n").trim();
     const lines = cleaned.split("\n").map(x => x.trim()).filter(Boolean);
@@ -1738,49 +1715,22 @@ function parseCvTextLocalFallback(text) {
     const nameMatch = cleaned.match(/(?:họ\s*(?:và\s*)?tên|ứng\s*viên)\s*[:\-]\s*([^\n,|]{2,60})/i);
     const name = nameMatch ? nameMatch[1].trim() : (lines.find(ln => ln.split(/\s+/).length >= 2 && ln.split(/\s+/).length <= 5 && !ln.includes("@") && !/\d{4,}/.test(ln)) || "");
     const posMatch = cleaned.match(/(?:vị\s*trí(?:\s*ứng\s*tuyển)?|chức\s*danh)\s*[:\-]\s*([^\n,|]{2,60})/i);
-    const addrMatch = cleaned.match(/(?:địa\s*chỉ|chỗ\s*ở|nơi\s*ở|address)\s*[:\-]\s*([^\n]{4,90})/i);
-    const stopRe = /^(?:học\s*vấn|trình\s*độ|bằng\s*cấp|education|kinh\s*nghiệm|quá\s*trình\s*công\s*tác|experience|kỹ\s*năng|skills|mục\s*tiêu|chứng\s*chỉ|sở\s*thích)\b/i;
-
-    const eduNoiseRe = /^(?:gpa|điểm\s*trung\s*bình|xếp\s*loại|thành\s*tích|học\s*bổng|hoạt\s*động|môn\s*học)/i;
-    const eduSchoolRe = /(?:đại\s*học|cao\s*đẳng|trung\s*cấp|học\s*viện|thạc\s*sĩ|cử\s*nhân|kỹ\s*sư|chuyên\s*ngành|tốt\s*nghiệp|bằng|thpt)/i;
-    const eduSec = _extractCvSectionLinesLocal(lines, /^(?:học\s*vấn|trình\s*độ(?:\s*học\s*vấn)?|bằng\s*cấp|education)\b/i, stopRe, 8);
-    const eduKept = [];
-    for (const ln of eduSec) {
-        if (eduNoiseRe.test(ln) || ln.length < 4) continue;
-        if (eduSchoolRe.test(ln) || eduKept.length === 0) eduKept.push(_clipCleanLocal(ln, 75));
-        if (eduKept.length >= 2) break;
+    const addrMatch = cleaned.match(/(?:địa\s*chỉ(?:\s*hiện\s*tại)?|chỗ\s*ở|nơi\s*ở|quê\s*quán|address)\s*[:\-]\s*([^\n]{4,90})/i);
+    let address = addrMatch ? addrMatch[1].trim() : "";
+    if (!address) {
+        const locRe = /(?:quận|huyện|phường|xã|thị\s*trấn|thôn|xóm|tỉnh|tp\.?\s*hcm|hà\s*nội|đà\s*nẵng|mê\s*linh|thanh\s*trì|chương\s*mỹ|đông\s*anh|sóc\s*sơn|nam\s*định|bình\s*dương|hải\s*phòng|hải\s*dương|hưng\s*yên|bắc\s*ninh|bắc\s*giang|vĩnh\s*phúc|phú\s*thọ)/i;
+        const found = lines.slice(0, 22).find(ln => locRe.test(ln) && !ln.includes("@") && ln.length <= 95);
+        if (found) address = found.replace(/^[^A-Za-zÀ-ỹ0-9]+/, "").trim();
     }
-    if (!eduKept.length) {
-        const eduM = cleaned.match(/(?:đại\s*học|cao\s*đẳng|trung\s*cấp|cử\s*nhân|kỹ\s*sư)[^\n]{0,75}/i);
-        if (eduM) eduKept.push(_clipCleanLocal(eduM[0], 75));
-    }
-
-    const dutyVerbRe = /^(?:thực\s*hiện|phụ\s*trách|hỗ\s*trợ|tìm\s*kiếm|tư\s*vấn|gọi\s*điện|chăm\s*sóc|lập\s*báo\s*cáo|theo\s*dõi|kiểm\s*tra|tham\s*gia|đảm\s*bảo|phối\s*hợp|xây\s*dựng|quản\s*lý\s+danh|tiếp\s*nhận|xử\s*lý|soạn\s*thảo|đạt\s*kpi)/i;
-    const expAnchorRe = /(?:công\s*ty|ctcp|tnhh|tập\s*đoàn|showroom|\b\d{4}\b|\d+\s*(?:năm|tháng)|nhân\s*viên|chuyên\s*viên|kế\s*toán|quản\s*lý|sales|hcns)/i;
-    const expSec = _extractCvSectionLinesLocal(lines, /^(?:kinh\s*nghiệm(?:\s*làm\s*việc)?|quá\s*trình\s*công\s*tác|work\s*experience|experience)\b/i, stopRe, 14);
-    const expKept = [];
-    for (const ln of expSec) {
-        if (ln.length < 5) continue;
-        if (dutyVerbRe.test(ln) && !/(?:công\s*ty|ctcp|tnhh|\b\d{4}\b)/i.test(ln)) continue;
-        if (expAnchorRe.test(ln) || (expKept.length === 0 && ln.length <= 65)) expKept.push(_clipCleanLocal(ln, 75));
-        if (expKept.length >= 2) break;
-    }
-    if (!expKept.length) {
-        const expHits = cleaned.match(/(?:\b\d+\s*năm\s+kinh\s*nghiệm[^\n]{0,60}|(?:công\s*ty|ctcp|tnhh)[^\n]{0,65}|\b\d{4}\s*[-–→]\s*(?:\d{4}|nay)[^\n]{0,60})/gi);
-        if (expHits) expHits.slice(0, 2).forEach(s => expKept.push(_clipCleanLocal(s, 75)));
-    }
-
     const certMatch = cleaned.match(/(?:bằng\s*lái(?:\s*xe)?\s*(?:hạng\s*)?[b-f]\d?|ielts\s*\d(?:\.\d)?|toeic\s*\d{3})/i);
     return {
         name: _clipCleanLocal(name, 55),
         dob: dobMatch ? dobMatch[1] : "",
-        address: addrMatch ? _clipCleanLocal(addrMatch[1], 70) : "",
+        address: _clipCleanLocal(address, 70),
         phone,
         email: emailMatch ? emailMatch[0] : "",
         position: posMatch ? _clipCleanLocal(posMatch[1], 55) : "",
         channel: "Tải từ CV / Ảnh",
-        education: _clipCleanLocal(eduKept.join(" | "), 120),
-        experience: _clipCleanLocal(expKept.join("; "), 150),
         note: certMatch ? certMatch[0].trim() : ""
     };
 }
@@ -2204,7 +2154,7 @@ function exportCandidatesExcel() {
     const allTests = getAllPracticalTests();
 
     const summaryRows = [[
-        "STT", "Họ tên", "Năm sinh", "Địa chỉ", "Số điện thoại", "Email", "Học vấn", "Kinh nghiệm làm việc",
+        "STT", "Họ tên", "Năm sinh", "Địa chỉ", "Số điện thoại", "Email",
         "Giai đoạn", "Vị trí ứng tuyển", "Bộ đề ghép", "Người phỏng vấn", "Kênh tuyển dụng", "Ghi chú hồ sơ",
         "Thái độ (30đ)", "Chuyên môn (40đ)", "Phối hợp (20đ)", "Định hướng (10đ)", "Tổng điểm (100đ)",
         "Trao đổi thực tế (RJP)", "Thẩm định tham chiếu", "Lý do đánh giá", "Cập nhật lần cuối"
@@ -2218,7 +2168,7 @@ function exportCandidatesExcel() {
         const p = allProfiles.find(r => r.key === c.roleKey);
         const sc = c.scores || {};
         summaryRows.push([
-            idx + 1, c.name, c.dob, c.address, c.phone, c.email || "", c.education || "", c.experience || "",
+            idx + 1, c.name, c.dob, c.address, c.phone, c.email || "",
             c.stage, c.position, p ? p.label : "Chưa khớp bộ đề", c.interviewer, c.channel, c.note,
             sc.attitude ?? "", sc.test ?? "", sc.exp ?? "", sc.fit ?? "", c.totalScore ?? "",
             c.rjpDone ? "Đã trao đổi" : "Chưa", c.refSummary || "", c.reason || "", c.updatedAt || ""

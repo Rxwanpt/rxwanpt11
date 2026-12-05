@@ -239,18 +239,21 @@ def parse_cv_text_heuristics(text: str) -> Dict[str, Any]:
     # 5. Address
     address = ""
     addr_labeled = re.search(
-        r"(?:địa\s*chỉ|chỗ\s*ở(?:\s*hiện\s*tại)?|nơi\s*ở|quê\s*quán|hộ\s*khẩu|address)\s*[:\-]\s*([^\n]{4,100})",
+        r"(?:địa\s*chỉ(?:\s*hiện\s*tại)?|chỗ\s*ở(?:\s*hiện\s*tại)?|nơi\s*ở|quê\s*quán|hộ\s*khẩu|address)\s*[:\-]\s*([^\n]{4,100})",
         cleaned,
         flags=re.IGNORECASE,
     )
     if addr_labeled:
         address = addr_labeled.group(1).strip(" :-.")
     else:
-        for ln in lines[:18]:
-            if re.search(r"(?:quận|huyện|phường|xã|thị\s*trấn|tp\.?\s*hcm|hà\s*nội|đà\s*nẵng|mê\s*linh|thanh\s*trì|chương\s*mỹ|nam\s*định|bình\s*dương)", ln, flags=re.IGNORECASE):
-                if len(ln) <= 95:
-                    address = ln
-                    break
+        addr_loc_re = re.compile(
+            r"(?:quận|huyện|phường|xã|thị\s*trấn|thôn|xóm|tỉnh|tp\.?\s*hcm|hà\s*nội|đà\s*nẵng|mê\s*linh|thanh\s*trì|chương\s*mỹ|đông\s*anh|sóc\s*sơn|nam\s*định|bình\s*dương|hải\s*phòng|hải\s*dương|hưng\s*yên|bắc\s*ninh|bắc\s*giang|vĩnh\s*phúc|phú\s*thọ|thanh\s*hóa|thái\s*nguyên|ninh\s*bình|hà\s*nam)",
+            re.IGNORECASE,
+        )
+        for ln in lines[:22]:
+            if addr_loc_re.search(ln) and "@" not in ln and len(ln) <= 95:
+                address = re.sub(r"^[^A-Za-zÀ-ỹ0-9]+", "", ln).strip()
+                break
 
     # 6. Position
     position = ""

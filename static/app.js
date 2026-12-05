@@ -1703,7 +1703,7 @@ async function renderRecruitment() {
               <table>
                 <thead>
                   <tr>
-                    <th>Ứng viên</th><th>Email</th><th>Học vấn</th><th>Kinh nghiệm</th><th>Vị trí / Nguồn</th>
+                    <th>Ứng viên</th><th>Địa chỉ</th><th>Email</th><th>Vị trí / Nguồn</th>
                     <th>Điểm ĐG</th><th>Giai đoạn / Trạng thái</th><th class="center">Thao tác</th>
                   </tr>
                 </thead>
@@ -1714,11 +1714,10 @@ async function renderRecruitment() {
                     <tr>
                       <td>
                         <strong>${esc(c.full_name)}</strong>
-                        <div style="font-size:12px;color:var(--text-muted)">${esc(c.phone || "—")}${c.dob ? ` • ${esc(c.dob)}` : ""}${c.address ? ` • ${esc(c.address)}` : ""}</div>
+                        <div style="font-size:12px;color:var(--text-muted)">${esc(c.phone || "—")}${c.dob ? ` • ${esc(c.dob)}` : ""}</div>
                       </td>
+                      <td style="font-size:12.5px;max-width:200px">${esc(c.address || "—")}</td>
                       <td style="font-size:12.5px;white-space:nowrap">${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</td>
-                      <td style="font-size:12.5px;max-width:190px">${esc(c.education || "—")}</td>
-                      <td style="font-size:12.5px;max-width:220px">${esc(c.experience || "—")}</td>
                       <td>
                         <div>${esc(c.position)}</div>
                         <div style="font-size:12px;color:var(--text-muted)">${esc(c.source || "—")}${c.source_system === "he-thong-tuyen-dung" ? " • Web TD" : ""}</div>
@@ -1869,8 +1868,6 @@ async function openCandidateForm(candId = null) {
         </div>
         <div class="form-field"><label>Lương kỳ vọng</label><input type="number" class="text-input" name="expected_salary" value="${c.expected_salary}"/></div>
         <div class="form-field full"><label>Địa chỉ</label><input class="text-input" name="address" value="${esc(c.address || "")}"/></div>
-        <div class="form-field full"><label>Học vấn</label><input class="text-input" name="education" placeholder="Trường học, bằng cấp, chuyên ngành..." value="${esc(c.education || "")}"/></div>
-        <div class="form-field full"><label>Kinh nghiệm làm việc</label><textarea class="textarea-input" name="experience" placeholder="Quá trình công tác, vị trí & số năm kinh nghiệm...">${esc(c.experience || "")}</textarea></div>
         <div class="form-field full"><label>Ghi chú phỏng vấn</label><textarea class="textarea-input" name="notes">${esc(c.notes)}</textarea></div>
       </div>
       <div class="form-actions">
