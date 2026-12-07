@@ -9,12 +9,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="styles.css?v=20261205_7">
+    <link rel="stylesheet" href="styles.css?v=20261207_1">
     <script src="vendor/xlsx.full.min.js" defer></script>
     <script src="config.js?v=20261202_8" defer></script>
     <script src="data.js?v=20261202_8" defer></script>
     <script src="sync_pin.js?v=20261202_8" defer></script>
-    <script src="app.js?v=20261205_7" defer></script>
+    <script src="app.js?v=20261207_1" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
@@ -343,6 +343,7 @@
                                 <label for="inp-cand-stage" class="field-label">Giai đoạn</label>
                                 <select id="inp-cand-stage" class="select">
                                     <option value="Đang đánh giá">Đang đánh giá</option>
+                                    <option value="Hẹn phỏng vấn">Hẹn phỏng vấn</option>
                                     <option value="Trúng tuyển">Trúng tuyển</option>
                                     <option value="Cân nhắc thêm">Cân nhắc thêm</option>
                                     <option value="Không đạt">Không đạt</option>
@@ -379,6 +380,7 @@
                             <select id="cand-filter-stage" class="select" style="width:auto;height:34px;">
                                 <option value="ALL">Tất cả giai đoạn</option>
                                 <option value="Đang đánh giá">Đang đánh giá</option>
+                                <option value="Hẹn phỏng vấn">Hẹn phỏng vấn</option>
                                 <option value="Trúng tuyển">Trúng tuyển</option>
                                 <option value="Cân nhắc thêm">Cân nhắc thêm</option>
                                 <option value="Không đạt">Không đạt</option>
@@ -556,6 +558,7 @@
                                     <label for="eval-stage" class="field-label">Giai đoạn / Kết quả quyết định</label>
                                     <select id="eval-stage" class="select select-white font-semibold">
                                         <option value="Đang đánh giá">Đang đánh giá</option>
+                                        <option value="Hẹn phỏng vấn">Hẹn phỏng vấn</option>
                                         <option value="Trúng tuyển">Trúng tuyển</option>
                                         <option value="Cân nhắc thêm">Cân nhắc thêm</option>
                                         <option value="Không đạt">Không đạt</option>
@@ -794,6 +797,7 @@
                             <label for="edit-cand-stage" class="field-label">Giai đoạn</label>
                             <select id="edit-cand-stage" class="select">
                                 <option value="Đang đánh giá">Đang đánh giá</option>
+                                <option value="Hẹn phỏng vấn">Hẹn phỏng vấn</option>
                                 <option value="Trúng tuyển">Trúng tuyển</option>
                                 <option value="Cân nhắc thêm">Cân nhắc thêm</option>
                                 <option value="Không đạt">Không đạt</option>
@@ -990,6 +994,118 @@
                     <div class="flex-row-wrap" style="justify-content:flex-end;padding-top:0.5rem;border-top:1px solid var(--border-hairline);">
                         <button type="button" id="btn-cv-fill-form" class="btn btn-white">Điền sang form thêm mới</button>
                         <button type="submit" class="btn btn-primary">Lưu ngay vào danh sách ứng viên</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal gửi Email Mời phỏng vấn / Thông báo trúng tuyển -->
+    <div id="cand-email-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="cand-email-modal-title">
+        <div class="modal-box" style="max-width:44rem;">
+            <div class="modal-header">
+                <h3 id="cand-email-modal-title" class="h3-title">Gửi Email Ứng viên</h3>
+                <button type="button" data-close-modal="cand-email-modal" class="btn btn-white btn-sm">Đóng</button>
+            </div>
+            <div class="modal-body">
+                <form id="cand-email-form" class="stack-sm">
+                    <input type="hidden" id="ce-cand-id">
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="ce-type" class="field-label">Mẫu email *</label>
+                            <select id="ce-type" class="select">
+                                <option value="interview">Thư mời phỏng vấn</option>
+                                <option value="offer">Thông báo trúng tuyển</option>
+                                <option value="reject">Thư cảm ơn (Không đạt)</option>
+                                <option value="no_show">Nhắc vắng phỏng vấn</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="ce-email" class="field-label">Email nhận *</label>
+                            <input type="email" id="ce-email" required class="input" placeholder="ungvien@gmail.com">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm-grid-cols-2">
+                        <div>
+                            <label for="ce-name" class="field-label">Họ tên ứng viên *</label>
+                            <input type="text" id="ce-name" required class="input">
+                        </div>
+                        <div>
+                            <label for="ce-position" class="field-label">Vị trí / Chức danh *</label>
+                            <input type="text" id="ce-position" required class="input">
+                        </div>
+                    </div>
+
+                    <div id="ce-fields-interview" class="stack-sm subcard">
+                        <div class="grid grid-cols-1 sm-grid-cols-2">
+                            <div>
+                                <label for="ce-int-time" class="field-label">Thời gian phỏng vấn *</label>
+                                <input type="text" id="ce-int-time" class="input input-white" placeholder="14h00, ngày 15/09/2026">
+                            </div>
+                            <div>
+                                <label for="ce-int-deadline" class="field-label">Hạn xác nhận tham dự</label>
+                                <input type="text" id="ce-int-deadline" class="input input-white" placeholder="13/09/2026">
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm-grid-cols-2">
+                            <div>
+                                <label for="ce-int-location" class="field-label">Địa điểm phỏng vấn</label>
+                                <input type="text" id="ce-int-location" class="input input-white" value="Mê Linh, Hà Nội (gần Big C Mê Linh)">
+                            </div>
+                            <div>
+                                <label for="ce-hcns-phone" class="field-label">Điện thoại liên hệ HCNS</label>
+                                <input type="text" id="ce-hcns-phone" class="input input-white" value="0969732966">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="ce-fields-offer" class="stack-sm subcard hidden">
+                        <div class="grid grid-cols-1 sm-grid-cols-2">
+                            <div>
+                                <label for="ce-dept" class="field-label">Phòng ban</label>
+                                <input type="text" id="ce-dept" class="input input-white" value="Tổ chức Hành chính">
+                            </div>
+                            <div>
+                                <label for="ce-start-date" class="field-label">Ngày bắt đầu làm việc</label>
+                                <input type="text" id="ce-start-date" class="input input-white" placeholder="25/11/2026 hoặc 2026-11-25">
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm-grid-cols-2">
+                            <div>
+                                <label for="ce-work-location" class="field-label">Địa điểm làm việc</label>
+                                <input type="text" id="ce-work-location" class="input input-white" value="Công ty cổ phần đầu tư ô tô Đông Nam">
+                            </div>
+                            <div>
+                                <label for="ce-work-hours" class="field-label">Thời gian làm việc</label>
+                                <input type="text" id="ce-work-hours" class="input input-white" value="Thứ Hai – Thứ Bảy, 08:00 – 17:00">
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm-grid-cols-2">
+                            <div>
+                                <label for="ce-official-salary" class="field-label">Mức lương chính thức</label>
+                                <input type="text" id="ce-official-salary" class="input input-white" placeholder="Ví dụ: 12.000.000 VNĐ">
+                            </div>
+                            <div>
+                                <label for="ce-probation-salary" class="field-label">Lương Thử việc</label>
+                                <input type="text" id="ce-probation-salary" class="input input-white" value="2 tháng">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="subcard stack-xs">
+                        <div class="flex-between">
+                            <span class="field-label" style="margin-bottom:0;">Xem trước nội dung email</span>
+                            <label class="text-xxs text-muted" style="display:flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                                <input type="checkbox" id="ce-update-status" checked>
+                                <span>Tự động cập nhật giai đoạn ứng viên</span>
+                            </label>
+                        </div>
+                        <pre id="ce-preview-text" class="text-xs" style="white-space:pre-wrap;font-family:inherit;line-height:1.55;margin:0;color:var(--text-primary);max-height:220px;overflow:auto;"></pre>
+                    </div>
+
+                    <div class="flex-row-wrap" style="justify-content:flex-end;padding-top:0.5rem;border-top:1px solid var(--border-hairline);">
+                        <button type="button" data-close-modal="cand-email-modal" class="btn btn-white">Hủy</button>
+                        <button type="submit" id="btn-ce-submit" class="btn btn-primary">Gửi Email ngay</button>
                     </div>
                 </form>
             </div>

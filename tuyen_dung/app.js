@@ -253,6 +253,7 @@ function resolvePositionMapping(positionText) {
 function normalizeStageValue(rawStage) {
     const s = (rawStage || "").toLowerCase().trim();
     if (!s) return "Đang đánh giá";
+    if (s.includes("hẹn phỏng vấn") || s.includes("mời phỏng vấn")) return "Hẹn phỏng vấn";
     if (s.includes("trúng tuyển") || s === "đạt") return "Trúng tuyển";
     if (s.includes("từ chối")) return "Từ chối nhận việc";
     if (s.includes("không đến")) return "Không đến phỏng vấn";
@@ -1471,7 +1472,7 @@ function handleSaveCustomTest(e) {
 function renderFunnelStats() {
     const total = candidatesList.length;
     const countBy = st => candidatesList.filter(c => c.stage === st).length;
-    const reviewing = countBy("Đang đánh giá");
+    const reviewing = countBy("Đang đánh giá") + countBy("Hẹn phỏng vấn");
     const passed = countBy("Trúng tuyển");
     const hold = countBy("Cân nhắc thêm");
     const failed = countBy("Không đạt") + countBy("Từ chối nhận việc") + countBy("Không đến phỏng vấn");
@@ -1608,7 +1609,7 @@ function renderCandidatesList() {
                     <th class="sortable" data-sort="position">Vị trí${sortIcon("position")}</th>
                     <th class="sortable" data-sort="stage">Giai đoạn${sortIcon("stage")}</th>
                     <th class="sortable" data-sort="totalScore">Điểm${sortIcon("totalScore")}</th>
-                    <th style="text-align:right;width:170px;">Thao tác</th>
+                    <th style="text-align:right;width:215px;">Thao tác</th>
                 </tr>
             </thead>
             <tbody>
@@ -1631,7 +1632,7 @@ function renderCandidatesList() {
                         </td>
                         <td style="white-space:nowrap;">
                             <select data-action="stage-inline" data-id="${escapeHtml(c.id)}" class="${getStageSelectClass(c.stage)}" aria-label="Giai đoạn của ${escapeHtml(c.name)}">
-                                ${["Đang đánh giá", "Trúng tuyển", "Cân nhắc thêm", "Không đạt", "Từ chối nhận việc", "Không đến phỏng vấn"].map(st =>
+                                ${["Đang đánh giá", "Hẹn phỏng vấn", "Trúng tuyển", "Cân nhắc thêm", "Không đạt", "Từ chối nhận việc", "Không đến phỏng vấn"].map(st =>
                                     `<option value="${escapeHtml(st)}" ${c.stage === st ? "selected" : ""}>${escapeHtml(st)}</option>`
                                 ).join("")}
                             </select>
@@ -1640,6 +1641,7 @@ function renderCandidatesList() {
                         <td style="text-align:right;white-space:nowrap;">
                             <div class="table-actions">
                                 <button type="button" data-action="open-eval" data-id="${escapeHtml(c.id)}" class="btn btn-primary btn-xs">Chấm</button>
+                                <button type="button" data-action="email-cand" data-id="${escapeHtml(c.id)}" class="btn btn-subtle btn-xs">Mail</button>
                                 <button type="button" data-action="edit-cand" data-id="${escapeHtml(c.id)}" class="btn btn-subtle btn-xs">Sửa</button>
                                 <button type="button" data-action="delete-cand" data-id="${escapeHtml(c.id)}" class="btn btn-danger btn-xs">Xóa</button>
                             </div>
@@ -2037,6 +2039,181 @@ function handleEditCandidateSubmit(e) {
     if (activeEvalCandidateId === cand.id) selectCandidateForEvaluation(cand.id);
     closeModal("edit-candidate-modal");
     notify(`Đã cập nhật thông tin ứng viên ${cand.name}.`);
+}
+
+function syncCandidateEmailFieldsVisibility() {
+    const typeEl = document.getElementById("ce-type");
+    if (!typeEl) return;
+    const t = typeEl.value;
+    const intBox = document.getElementById("ce-fields-interview");
+    const offerBox = document.getElementById("ce-fields-offer");
+    if (intBox) intBox.classList.toggle("hidden", t !== "interview");
+    if (offerBox) offerBox.classList.toggle("hidden", t !== "offer");
+}
+
+function renderCandidateEmailPreview() {
+    const previewEl = document.getElementById("ce-preview-text");
+    if (!previewEl) return;
+    const t = document.getElementById("ce-type").value;
+    const name = (document.getElementById("ce-name").value || "").trim() || "Anh/Chị";
+    const position = (document.getElementById("ce-position").value || "").trim() || "vị trí ứng tuyển";
+    if (t === "interview") {
+        const iTime = (document.getElementById("ce-int-time").value || "").trim() || "Theo lịch đã trao đổi với Bộ phận HCNS";
+        const iLoc = (document.getElementById("ce-int-location").value || "").trim() || "Mê Linh, Hà Nội (gần Big C Mê Linh)";
+        const iDeadline = (document.getElementById("ce-int-deadline").value || "").trim();
+        const phone = (document.getElementById("ce-hcns-phone").value || "").trim() || "0969732966";
+        const confirmLine = iDeadline
+            ? `Anh/Chị vui lòng phản hồi email này để xác nhận tham dự trước ngày ${iDeadline}.`
+            : "Anh/Chị vui lòng phản hồi email này để xác nhận tham dự buổi phỏng vấn.";
+        previewEl.textContent =
+`Kính gửi ${name},
+CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí ${position.toUpperCase()} tại công ty chúng tôi.
+Sau khi xem xét hồ sơ, chúng tôi trân trọng mời BẠN tham gia buổi phỏng vấn với thông tin chi tiết như sau:
+Thời gian: ${iTime}
+Địa điểm: ${iLoc}
+${confirmLine}
+Nếu cần thêm thông tin, xin vui lòng liên hệ bộ phận HCNS:
+Điện thoại: ${phone}
+Rất mong được gặp BẠN để trao đổi chi tiết hơn về cơ hội hợp tác.
+Trân trọng,`;
+        return;
+    }
+    if (t === "offer") {
+        const dept = (document.getElementById("ce-dept").value || "").trim() || "Tổ chức Hành chính";
+        const startDate = (document.getElementById("ce-start-date").value || "").trim() || "Theo trao đổi cụ thể với Bộ phận HCNS";
+        const workLoc = (document.getElementById("ce-work-location").value || "").trim() || "Công ty cổ phần đầu tư ô tô Đông Nam";
+        const workHrs = (document.getElementById("ce-work-hours").value || "").trim() || "Thứ Hai – Thứ Bảy, 08:00 – 17:00";
+        const offSal = (document.getElementById("ce-official-salary").value || "").trim() || "Theo thỏa thuận & quy định Công ty";
+        const probSal = (document.getElementById("ce-probation-salary").value || "").trim() || "2 tháng";
+        previewEl.textContent =
+`Kính gửi: ${name}
+Trước hết, Công ty xin cảm ơn Quý Anh/Chị đã tham gia quá trình tuyển dụng tại công ty chúng tôi.
+Sau khi xem xét hồ sơ và kết quả phỏng vấn, chúng tôi vui mừng thông báo rằng Anh/Chị đã được lựa chọn cho vị trí ${position}.
+Thông tin công việc như sau:
+Chức danh: ${position}
+Phòng ban: ${dept}
+Ngày bắt đầu làm việc: ${startDate}
+Địa điểm làm việc: ${workLoc}
+Thời gian làm việc: ${workHrs}
+Mức lương chính thức: ${offSal}
+Lương Thử việc: ${probSal}
+Chế độ phúc lợi: Theo quy định của Công ty và pháp luật hiện hành.
+Chúng tôi tin rằng với năng lực và kinh nghiệm của mình, Anh/Chị sẽ đóng góp tích cực vào sự phát triển của Công ty.
+Trân trọng,`;
+        return;
+    }
+    if (t === "no_show") {
+        previewEl.textContent =
+`Xin chào ${name},
+
+Phòng HCNS Công ty CP Đầu tư Ô tô Đông Nam ghi nhận bạn chưa tham dự buổi phỏng vấn vị trí ${position}. Nếu cần sắp xếp lại lịch hẹn, vui lòng phản hồi email này hoặc liên hệ trực tiếp với Phòng HCNS.
+
+Trân trọng,`;
+        return;
+    }
+    previewEl.textContent =
+`Xin chào ${name},
+
+Cảm ơn bạn đã quan tâm và ứng tuyển vị trí ${position} tại Công ty CP Đầu tư Ô tô Đông Nam. Rất tiếc ở đợt tuyển dụng lần này hồ sơ của bạn chưa phù hợp với nhu cầu hiện tại; chúng tôi xin phép lưu thông tin để liên hệ khi có cơ hội phù hợp.
+
+Trân trọng,`;
+}
+
+function openCandidateEmailModal(candId) {
+    const c = candidatesList.find(x => x.id === candId);
+    if (!c) return;
+    document.getElementById("ce-cand-id").value = c.id;
+    document.getElementById("ce-name").value = c.name || "";
+    document.getElementById("ce-email").value = c.email || "";
+    document.getElementById("ce-position").value = c.position || "";
+
+    const st = (c.stage || "").toLowerCase();
+    let defaultType = "interview";
+    if (st.includes("trúng tuyển")) defaultType = "offer";
+    else if (st.includes("không đến")) defaultType = "no_show";
+    else if (st.includes("không đạt") || st.includes("từ chối")) defaultType = "reject";
+    document.getElementById("ce-type").value = defaultType;
+
+    const defaults = getSingleCompanyDefaults();
+    if (!document.getElementById("ce-int-location").value.trim()) {
+        document.getElementById("ce-int-location").value = "Mê Linh, Hà Nội (gần Big C Mê Linh)";
+    }
+    if (!document.getElementById("ce-work-location").value.trim()) {
+        document.getElementById("ce-work-location").value = defaults.companyName || "Công ty cổ phần đầu tư ô tô Đông Nam";
+    }
+    syncCandidateEmailFieldsVisibility();
+    renderCandidateEmailPreview();
+    openModal("cand-email-modal");
+}
+
+async function handleCandidateEmailSubmit(e) {
+    e.preventDefault();
+    const candId = document.getElementById("ce-cand-id").value;
+    const cand = candidatesList.find(x => x.id === candId);
+    const toEmail = document.getElementById("ce-email").value.trim();
+    if (!toEmail) {
+        notify("Vui lòng nhập email ứng viên.");
+        return;
+    }
+    const emailType = document.getElementById("ce-type").value;
+    const updateStatus = document.getElementById("ce-update-status").checked;
+    const payload = {
+        to_email: toEmail,
+        full_name: document.getElementById("ce-name").value.trim(),
+        position: document.getElementById("ce-position").value.trim(),
+        department: document.getElementById("ce-dept").value.trim(),
+        email_type: emailType,
+        interview_time: document.getElementById("ce-int-time").value.trim(),
+        interview_location: document.getElementById("ce-int-location").value.trim(),
+        confirm_deadline: document.getElementById("ce-int-deadline").value.trim(),
+        hcns_phone: document.getElementById("ce-hcns-phone").value.trim(),
+        start_date: document.getElementById("ce-start-date").value.trim(),
+        work_location: document.getElementById("ce-work-location").value.trim(),
+        work_hours: document.getElementById("ce-work-hours").value.trim(),
+        official_salary: document.getElementById("ce-official-salary").value.trim(),
+        probation_salary: document.getElementById("ce-probation-salary").value.trim(),
+        external_id: candId,
+        update_status: updateStatus
+    };
+
+    const btn = document.getElementById("btn-ce-submit");
+    btn.disabled = true;
+    btn.textContent = "Đang gửi...";
+    try {
+        const cfg = getCloudConfig();
+        const base = (cfg && cfg.endpoint ? cfg.endpoint : "").replace(/\/+$/, "");
+        const url = base ? `${base}/api/candidates/send-custom-email` : "/api/candidates/send-custom-email";
+        const res = await fetch(url, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.detail || `HTTP ${res.status}`);
+        }
+        if (cand) {
+            const nowTs = Date.now();
+            if (!cand.email) cand.email = toEmail;
+            if (updateStatus && data.status) {
+                cand.stage = data.status;
+            }
+            cand.updatedAtTs = nowTs;
+            cand.updatedAt = formatDateTime(nowTs);
+            persistData(true, `Gửi email (${emailType}) tới ${cand.name}`);
+            renderCandidatesList();
+            populateEvalSelector();
+            if (activeEvalCandidateId === cand.id) selectCandidateForEvaluation(cand.id);
+        }
+        closeModal("cand-email-modal");
+        notify(data.detail || `Đã gửi email tới ${toEmail}.`);
+    } catch (err) {
+        notify(`Không gửi được email: ${err.message}`);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Gửi Email ngay";
+    }
 }
 
 /* =====================================================================
@@ -2899,6 +3076,18 @@ function bindEvents() {
     document.getElementById("btn-export-excel").addEventListener("click", exportCandidatesExcel);
     document.getElementById("candidate-form").addEventListener("submit", handleCreateCandidate);
     document.getElementById("edit-candidate-form").addEventListener("submit", handleEditCandidateSubmit);
+    const ceForm = document.getElementById("cand-email-form");
+    if (ceForm) {
+        ceForm.addEventListener("submit", handleCandidateEmailSubmit);
+        ceForm.addEventListener("input", renderCandidateEmailPreview);
+        const ceType = document.getElementById("ce-type");
+        if (ceType) {
+            ceType.addEventListener("change", () => {
+                syncCandidateEmailFieldsVisibility();
+                renderCandidateEmailPreview();
+            });
+        }
+    }
 
     document.getElementById("btn-toggle-analytics").addEventListener("click", () => {
         const box = document.getElementById("analytics-breakdown");
@@ -2956,6 +3145,8 @@ function bindEvents() {
         if (action === "open-eval") {
             activeEvalCandidateId = id;
             switchTab("tab-scoring");
+        } else if (action === "email-cand") {
+            openCandidateEmailModal(id);
         } else if (action === "edit-cand") {
             openEditCandidateModal(id);
         } else if (action === "delete-cand") {

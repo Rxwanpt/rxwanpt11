@@ -218,12 +218,14 @@ def map_external_stage(stage: str) -> str:
         return "Cân nhắc thêm"
     if "từ chối" in low or "không đạt" in low or "không đến" in low:
         return s or "Không đạt"
+    if "hẹn phỏng vấn" in low or "mời phỏng vấn" in low:
+        return "Hẹn phỏng vấn"
     if "đã nhận việc" in low:
         return "Đã nhận việc"
     return "Đang đánh giá"
 
 
-_NOTIFY_EXTERNAL_STAGES = ("Trúng tuyển", "Đạt phỏng vấn", "Không đạt", "Từ chối", "Không đến phỏng vấn")
+_NOTIFY_EXTERNAL_STAGES = ("Hẹn phỏng vấn", "Mời phỏng vấn", "Trúng tuyển", "Đạt phỏng vấn", "Không đạt", "Từ chối", "Không đến phỏng vấn")
 
 
 def upsert_external_candidates(

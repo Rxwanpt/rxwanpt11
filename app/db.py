@@ -270,8 +270,25 @@ def init_schema(conn: Any) -> None:
             detail TEXT DEFAULT ''
         );
 
+        CREATE TABLE IF NOT EXISTS resignation_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            doc_no TEXT DEFAULT '',
+            sign_date TEXT DEFAULT '',
+            effective_date TEXT DEFAULT '',
+            reason TEXT DEFAULT '',
+            filename TEXT NOT NULL,
+            mime_type TEXT DEFAULT 'application/octet-stream',
+            file_size INTEGER NOT NULL DEFAULT 0,
+            file_base64 TEXT NOT NULL,
+            uploaded_at TEXT NOT NULL,
+            sent_to_email TEXT DEFAULT '',
+            sent_at TEXT DEFAULT ''
+        );
+
         CREATE INDEX IF NOT EXISTS idx_employees_dept_status ON employees(department, status);
         CREATE INDEX IF NOT EXISTS idx_contracts_emp_status ON contracts(employee_id, status);
+        CREATE INDEX IF NOT EXISTS idx_resig_docs_emp ON resignation_documents(employee_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_attendance_month_emp ON attendance(month, employee_id);
         CREATE INDEX IF NOT EXISTS idx_kpi_month_emp ON kpi_evaluations(month, employee_id);
         CREATE INDEX IF NOT EXISTS idx_hr_requests_status_emp ON hr_requests(status, employee_id);

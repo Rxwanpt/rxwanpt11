@@ -3,6 +3,7 @@ import csv
 import hmac
 import io
 import json
+import mimetypes
 import os
 import re
 import threading
@@ -10,7 +11,7 @@ import urllib.request
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -376,6 +377,26 @@ class CandidateHireIn(BaseModel):
     cccd: str = ""
 
 
+class CandidateCustomEmailIn(BaseModel):
+    to_email: str
+    full_name: str
+    position: str = ""
+    department: str = ""
+    email_type: str = "interview"  # "interview" | "offer" | "reject" | "no_show"
+    interview_time: str = ""
+    interview_location: str = "Mê Linh, Hà Nội (gần Big C Mê Linh)"
+    confirm_deadline: str = ""
+    hcns_phone: str = "0969732966"
+    start_date: str = ""
+    work_location: str = "Công ty cổ phần đầu tư ô tô Đông Nam"
+    work_hours: str = "Thứ Hai – Thứ Bảy, 08:00 – 17:00"
+    official_salary: str = ""
+    probation_salary: str = "2 tháng"
+    candidate_id: Optional[int] = None
+    external_id: str = ""
+    update_status: bool = True
+
+
 class BridgeSyncIn(BaseModel):
     candidates: List[Dict[str, Any]]
     source: str = "he-thong-tuyen-dung"
@@ -633,6 +654,7 @@ def _queue_candidate_status_email(
     new_status: str,
     old_status: str = "",
     join_date: str = "",
+    extra: Optional[Dict[str, Any]] = None,
 ) -> bool:
     st_clean = str(new_status or "").strip()
     if st_clean not in CANDIDATE_NOTIFY_STATUSES or st_clean == str(old_status or "").strip():
@@ -643,7 +665,7 @@ def _queue_candidate_status_email(
     cfg = get_email_settings(conn, include_secrets=True)
     if not cfg.get("enabled"):
         return False
-    subj, html_body, text_body = build_candidate_status_email(cand_data, st_clean, join_date=join_date)
+    subj, html_body, text_body = build_candidate_status_email(cand_data, st_clean, join_date=join_date, extra=extra)
     cand_ref = cand_data.get("id") or cand_data.get("candidate_id") or cand_data.get("full_name") or ""
     background_tasks.add_task(
         _send_email_and_audit, cfg, cand_email, subj, html_body, text_body, cand_ref, "candidate"
@@ -1296,7 +1318,7 @@ def list_employees(search: str = "", department: str = "", status: str = ""):
 def get_employee_detail(emp_id: int):
     conn = get_conn()
     try:
-        c_emp, c_con, c_bhxh, c_kpi, c_req, c_rew = exec_batch(
+        c_emp, c_con, c_bhxh, c_kpi, c_req, c_rew, c_resig = exec_batch(
             conn,
             [
                 ("SELECT * FROM employees WHERE id=?", (emp_id,)),
@@ -1305,6 +1327,11 @@ def get_employee_detail(emp_id: int):
                 ("SELECT * FROM kpi_evaluations WHERE employee_id=? ORDER BY month ASC", (emp_id,)),
                 ("SELECT * FROM hr_requests WHERE employee_id=? ORDER BY created_at DESC", (emp_id,)),
                 ("SELECT * FROM rewards_discipline WHERE employee_id=? ORDER BY decision_date DESC", (emp_id,)),
+                (
+                    "SELECT id, employee_id, doc_no, sign_date, effective_date, reason, filename, mime_type, file_size, uploaded_at, sent_to_email, sent_at "
+                    "FROM resignation_documents WHERE employee_id=? ORDER BY id DESC",
+                    (emp_id,),
+                ),
             ],
         )
         emp = c_emp.fetchone()
@@ -1312,13 +1339,40 @@ def get_employee_detail(emp_id: int):
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
         emp_dict = dict(emp)
         emp_dict["has_manager_pin"] = bool(emp_dict.pop("manager_pin_hash", ""))
+
+        contracts_out = []
+        for c in rows_to_dicts(c_con.fetchall()):
+            c["status"] = compute_contract_status(c.get("end_date") or "", c.get("status") or "")
+            if c.get("end_date"):
+                try:
+                    c["days_left"] = (datetime.strptime(c["end_date"], "%Y-%m-%d").date() - date.today()).days
+                except ValueError:
+                    c["days_left"] = None
+            else:
+                c["days_left"] = None
+            for k_src, k_dst in (
+                ("full_name", "full_name"),
+                ("code", "emp_code"),
+                ("department", "department"),
+                ("position", "position"),
+                ("dob", "dob"),
+                ("address", "address"),
+                ("cccd", "cccd"),
+                ("cccd_date", "cccd_date"),
+                ("cccd_place", "cccd_place"),
+                ("gender", "gender"),
+            ):
+                c.setdefault(k_dst, emp_dict.get(k_src, ""))
+            contracts_out.append(c)
+
         return {
             "employee": emp_dict,
-            "contracts": rows_to_dicts(c_con.fetchall()),
+            "contracts": contracts_out,
             "bhxh": rows_to_dicts(c_bhxh.fetchall()),
             "kpis": rows_to_dicts(c_kpi.fetchall()),
             "requests": rows_to_dicts(c_req.fetchall()),
             "rewards": rows_to_dicts(c_rew.fetchall()),
+            "resignation_documents": rows_to_dicts(c_resig.fetchall()),
         }
     finally:
         conn.close()
@@ -1662,6 +1716,7 @@ def reset_all_system_data():
                 ("DELETE FROM social_insurance", ()),
                 ("DELETE FROM contracts", ()),
                 ("DELETE FROM candidates", ()),
+                ("DELETE FROM resignation_documents", ()),
                 ("DELETE FROM employees", ()),
                 ("DELETE FROM recruitment_candidates", ()),
                 ("DELETE FROM recruitment_bank", ()),
@@ -1693,39 +1748,271 @@ def delete_employee(emp_id: int):
         conn.close()
 
 
+_MAX_RESIG_SCAN_BYTES = 8 * 1024 * 1024
+_ALLOWED_RESIG_EXTS = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".heic": "image/heic",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+
+
+async def _read_resignation_scan_upload(upload: UploadFile) -> Tuple[str, str, int, str]:
+    raw = await upload.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="File scan tải lên đang trống")
+    if len(raw) > _MAX_RESIG_SCAN_BYTES:
+        raise HTTPException(status_code=400, detail="File scan vượt quá giới hạn 8MB")
+
+    orig_name = Path(upload.filename or "quyet-dinh-nghi-viec.pdf").name
+    safe_name = re.sub(r"[^\w.\-() ]+", "_", orig_name).strip() or "quyet-dinh-nghi-viec.pdf"
+    ext = Path(safe_name).suffix.lower()
+    mime = (upload.content_type or "").split(";")[0].strip().lower()
+    if ext not in _ALLOWED_RESIG_EXTS and not mime.startswith("image/") and mime != "application/pdf":
+        raise HTTPException(
+            status_code=400,
+            detail="Chỉ hỗ trợ file PDF, ảnh chụp/scan (.png, .jpg, .jpeg, .webp, .heic) hoặc Word (.doc, .docx)",
+        )
+    if not mime or mime == "application/octet-stream":
+        mime = _ALLOWED_RESIG_EXTS.get(ext) or mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+    b64 = base64.b64encode(raw).decode("ascii")
+    return safe_name, mime, len(raw), b64
+
+
+@app.post("/api/employees/{emp_id}/resignation-documents")
+async def upload_resignation_document(
+    emp_id: int,
+    file: UploadFile = File(...),
+    doc_no: str = Form(""),
+    sign_date: str = Form(""),
+    effective_date: str = Form(""),
+    reason: str = Form(""),
+):
+    safe_name, mime, fsize, b64 = await _read_resignation_scan_upload(file)
+    conn = get_conn()
+    try:
+        emp = conn.execute("SELECT id, full_name FROM employees WHERE id=?", (emp_id,)).fetchone()
+        if not emp:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        cur = conn.execute(
+            """
+            INSERT INTO resignation_documents (
+                employee_id, doc_no, sign_date, effective_date, reason,
+                filename, mime_type, file_size, file_base64, uploaded_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                emp_id,
+                doc_no.strip(),
+                sign_date.strip(),
+                effective_date.strip(),
+                reason.strip(),
+                safe_name,
+                mime,
+                fsize,
+                b64,
+                now_str,
+            ),
+        )
+        log_audit(conn, "admin", "upload_scan", "resignation_document", cur.lastrowid, f"emp={emp_id}; file={safe_name}")
+        conn.commit()
+        return {
+            "ok": True,
+            "id": cur.lastrowid,
+            "employee_id": emp_id,
+            "doc_no": doc_no.strip(),
+            "sign_date": sign_date.strip(),
+            "effective_date": effective_date.strip(),
+            "reason": reason.strip(),
+            "filename": safe_name,
+            "mime_type": mime,
+            "file_size": fsize,
+            "uploaded_at": now_str,
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/employees/{emp_id}/resignation-documents/{doc_id}")
+def get_resignation_document_file(emp_id: int, doc_id: int, download: int = 0):
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT filename, mime_type, file_base64 FROM resignation_documents WHERE id=? AND employee_id=?",
+            (doc_id, emp_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bản scan quyết định nghỉ việc")
+        raw = base64.b64decode(row["file_base64"])
+        disp = "attachment" if download else "inline"
+        fname = str(row["filename"] or "quyet-dinh-nghi-viec").replace('"', "")
+        return Response(
+            content=raw,
+            media_type=row["mime_type"] or "application/octet-stream",
+            headers={"Content-Disposition": f'{disp}; filename="{fname}"'},
+        )
+    finally:
+        conn.close()
+
+
+@app.delete("/api/employees/{emp_id}/resignation-documents/{doc_id}")
+def delete_resignation_document(emp_id: int, doc_id: int):
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT filename FROM resignation_documents WHERE id=? AND employee_id=?",
+            (doc_id, emp_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bản scan")
+        conn.execute("DELETE FROM resignation_documents WHERE id=? AND employee_id=?", (doc_id, emp_id))
+        log_audit(conn, "admin", "delete", "resignation_document", doc_id, f"emp={emp_id}; file={row['filename']}")
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
 @app.post("/api/employees/{emp_id}/send-resignation-decision")
-def send_resignation_decision_email(emp_id: int, payload: ResignationDecisionEmailIn):
+async def send_resignation_decision_email(emp_id: int, request: Request):
+    ctype = (request.headers.get("content-type") or "").lower()
+    doc_no = ""
+    sign_date = ""
+    effective_date = ""
+    reason = ""
+    to_email_in = ""
+    save_to_profile = True
+    saved_doc_id: Optional[int] = None
+    uploaded_att: Optional[Dict[str, Any]] = None
+
+    if "multipart/form-data" in ctype or "application/x-www-form-urlencoded" in ctype:
+        form = await request.form()
+        doc_no = str(form.get("doc_no") or "")
+        sign_date = str(form.get("sign_date") or "")
+        effective_date = str(form.get("effective_date") or "")
+        reason = str(form.get("reason") or "")
+        to_email_in = str(form.get("to_email") or "")
+        save_to_profile = str(form.get("save_to_profile") or "true").lower() not in ("0", "false", "no")
+        s_doc_raw = str(form.get("saved_doc_id") or "").strip()
+        if s_doc_raw.isdigit():
+            saved_doc_id = int(s_doc_raw)
+        up = form.get("file")
+        if up is not None and hasattr(up, "read") and getattr(up, "filename", ""):
+            safe_name, mime, fsize, b64 = await _read_resignation_scan_upload(up)
+            uploaded_att = {
+                "filename": safe_name,
+                "mime_type": mime,
+                "file_size": fsize,
+                "content_base64": b64,
+            }
+    else:
+        raw_body = await request.json()
+        parsed = ResignationDecisionEmailIn(**(raw_body if isinstance(raw_body, dict) else {}))
+        doc_no = parsed.doc_no
+        sign_date = parsed.sign_date
+        effective_date = parsed.effective_date
+        reason = parsed.reason
+        to_email_in = parsed.to_email
+
     conn = get_conn()
     try:
         emp = conn.execute("SELECT * FROM employees WHERE id=?", (emp_id,)).fetchone()
         if not emp:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
         emp_d = dict(emp)
-        to_email = (payload.to_email or emp_d.get("email") or "").strip()
+        to_email = (to_email_in or emp_d.get("email") or "").strip()
         if not to_email or "@" not in to_email:
             raise HTTPException(status_code=400, detail="Nhân viên chưa có địa chỉ Email hợp lệ")
 
         today_iso = date.today().isoformat()
-        eff_iso = (payload.effective_date or today_iso).strip()
-        sign_iso = (payload.sign_date or today_iso).strip()
-        doc_no = (payload.doc_no or "").strip() or f"{eff_iso[8:10]}{eff_iso[5:7]}{eff_iso[2:4]}/QĐTV"
-        reason = (payload.reason or "").strip() or "Chấm dứt hợp đồng lao động"
+        eff_iso = (effective_date or today_iso).strip()
+        sign_iso = (sign_date or today_iso).strip()
+        doc_clean = (doc_no or "").strip() or f"{eff_iso[8:10]}{eff_iso[5:7]}{eff_iso[2:4]}/QĐTV"
+        reason_clean = (reason or "").strip() or "Chấm dứt hợp đồng lao động"
+
+        attachments: List[Dict[str, Any]] = []
+        active_doc_id: Optional[int] = None
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        if uploaded_att:
+            attachments.append(uploaded_att)
+            if save_to_profile:
+                cur_doc = conn.execute(
+                    """
+                    INSERT INTO resignation_documents (
+                        employee_id, doc_no, sign_date, effective_date, reason,
+                        filename, mime_type, file_size, file_base64, uploaded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        emp_id,
+                        doc_clean,
+                        sign_iso,
+                        eff_iso,
+                        reason_clean,
+                        uploaded_att["filename"],
+                        uploaded_att["mime_type"],
+                        uploaded_att["file_size"],
+                        uploaded_att["content_base64"],
+                        now_str,
+                    ),
+                )
+                active_doc_id = cur_doc.lastrowid
+        elif saved_doc_id:
+            saved_row = conn.execute(
+                "SELECT id, filename, mime_type, file_base64 FROM resignation_documents WHERE id=? AND employee_id=?",
+                (saved_doc_id, emp_id),
+            ).fetchone()
+            if not saved_row:
+                raise HTTPException(status_code=404, detail="Không tìm thấy file scan đã lưu được chọn")
+            attachments.append({
+                "filename": saved_row["filename"],
+                "mime_type": saved_row["mime_type"],
+                "content_base64": saved_row["file_base64"],
+            })
+            active_doc_id = saved_row["id"]
 
         cfg = get_email_settings(conn, include_secrets=True)
-        subj, html_body, text_body = build_resignation_decision_email(emp_d, doc_no, sign_iso, eff_iso, reason)
-        ok, detail = send_email_message(cfg, to_email, subj, html_body, text_body)
+        subj, html_body, text_body = build_resignation_decision_email(
+            emp_d,
+            doc_clean,
+            sign_iso,
+            eff_iso,
+            reason_clean,
+            has_attachment=bool(attachments),
+            attachment_name=attachments[0]["filename"] if attachments else "",
+        )
+        ok, detail = send_email_message(cfg, to_email, subj, html_body, text_body, attachments=attachments or None)
+        if ok and active_doc_id:
+            conn.execute(
+                "UPDATE resignation_documents SET sent_to_email=?, sent_at=? WHERE id=?",
+                (to_email, now_str, active_doc_id),
+            )
         log_audit(
             conn,
             "admin",
             "email_sent" if ok else "email_failed",
             "employee",
             emp_id,
-            f"qdtv={doc_no}; to={to_email}; {detail}",
+            f"qdtv={doc_clean}; to={to_email}; att={attachments[0]['filename'] if attachments else 'none'}; {detail}",
         )
         conn.commit()
         if not ok:
             raise HTTPException(status_code=400, detail=detail)
-        return {"ok": True, "detail": detail, "to_email": to_email, "doc_no": doc_no}
+        return {
+            "ok": True,
+            "detail": detail,
+            "to_email": to_email,
+            "doc_no": doc_clean,
+            "attachment": attachments[0]["filename"] if attachments else "",
+            "saved_doc_id": active_doc_id,
+        }
     finally:
         conn.close()
 
@@ -2385,6 +2672,7 @@ def hire_candidate(cand_id: int, background_tasks: BackgroundTasks, payload: Opt
             ],
         )
         log_audit(conn, "admin", "hire", "candidate", cand_id, f"{cand['full_name']} -> {code}")
+        salary_fmt = f"{int(base_sal):,}".replace(",", ".") + " VNĐ/tháng"
         emailed = _queue_candidate_status_email(
             conn,
             background_tasks,
@@ -2392,9 +2680,78 @@ def hire_candidate(cand_id: int, background_tasks: BackgroundTasks, payload: Opt
             "Đã nhận việc",
             old_status=str(cand["status"] or ""),
             join_date=join_d,
+            extra={
+                "start_date": join_d,
+                "official_salary": salary_fmt,
+                "probation_salary": "2 tháng" if c_type == "Thử việc" else "Không thử việc",
+            },
         )
         conn.commit()
         return {"employee_id": new_emp_id, "code": code, "email_queued": emailed}
+    finally:
+        conn.close()
+
+
+@app.post("/api/candidates/send-custom-email")
+def send_candidate_custom_email(payload: CandidateCustomEmailIn):
+    to_email = (payload.to_email or "").strip()
+    if not to_email or "@" not in to_email:
+        raise HTTPException(status_code=400, detail="Email ứng viên không hợp lệ")
+
+    type_to_status = {
+        "interview": "Hẹn phỏng vấn",
+        "offer": "Trúng tuyển",
+        "reject": "Không đạt",
+        "no_show": "Không đến phỏng vấn",
+    }
+    target_status = type_to_status.get(payload.email_type, "Hẹn phỏng vấn")
+    cand_dict = {
+        "full_name": payload.full_name,
+        "position": payload.position,
+        "department": payload.department,
+        "email": to_email,
+    }
+    extra = {
+        "interview_time": payload.interview_time,
+        "interview_location": payload.interview_location,
+        "confirm_deadline": payload.confirm_deadline,
+        "hcns_phone": payload.hcns_phone,
+        "start_date": payload.start_date,
+        "work_location": payload.work_location,
+        "work_hours": payload.work_hours,
+        "official_salary": payload.official_salary,
+        "probation_salary": payload.probation_salary,
+    }
+
+    conn = get_conn()
+    try:
+        cfg = get_email_settings(conn, include_secrets=True)
+        subj, html_body, text_body = build_candidate_status_email(cand_dict, target_status, join_date=payload.start_date, extra=extra)
+        ok, detail = send_email_message(cfg, to_email, subj, html_body, text_body)
+        ref_id = payload.candidate_id or payload.external_id or payload.full_name
+        log_audit(
+            conn,
+            "admin",
+            "email_sent" if ok else "email_failed",
+            "candidate",
+            ref_id,
+            f"type={payload.email_type}; to={to_email}; {detail}",
+        )
+        if ok and payload.update_status:
+            if payload.candidate_id:
+                conn.execute(
+                    "UPDATE candidates SET status=?, interview_date=CASE WHEN ? != '' THEN ? ELSE interview_date END WHERE id=?",
+                    (target_status, payload.interview_time, payload.interview_time, payload.candidate_id),
+                )
+            elif payload.external_id:
+                conn.execute(
+                    "UPDATE candidates SET status=?, interview_date=CASE WHEN ? != '' THEN ? ELSE interview_date END WHERE external_id=?",
+                    (target_status, payload.interview_time, payload.interview_time, payload.external_id),
+                )
+        conn.commit()
+        if not ok:
+            raise HTTPException(status_code=400, detail=detail)
+        return {"ok": True, "detail": detail, "status": target_status}
     finally:
         conn.close()
 

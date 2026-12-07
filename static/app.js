@@ -534,7 +534,7 @@ async function renderDashboard() {
                   ${dash.expiring_contracts
                     .map(
                       (c) => `<div class="alert-row warn">
-                        <div><strong>${esc(c.full_name)}</strong> <span style="color:var(--text-secondary)">(${esc(c.department)}) • ${esc(c.contract_no)}</span></div>
+                        <div><a href="#" onclick="openEmployeeProfile(${c.employee_id});return false;" class="link-btn"><strong>${esc(c.full_name)}</strong></a> <span style="color:var(--text-secondary)">(${esc(c.department)}) • ${esc(c.contract_no)}</span></div>
                         <div style="display:flex;align-items:center;gap:8px">${statusBadge(c.status)} <span style="color:var(--text-muted);font-size:12px">${esc(c.end_date)}</span></div>
                       </div>`
                     )
@@ -550,7 +550,7 @@ async function renderDashboard() {
                   ${dash.pending_requests
                     .map(
                       (r) => `<div class="alert-row">
-                        <div><strong>${esc(r.full_name)}</strong> <span style="color:var(--text-secondary)">— ${esc(r.request_type)} (${esc(r.start_date)})</span></div>
+                        <div><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a> <span style="color:var(--text-secondary)">— ${esc(r.request_type)} (${esc(r.start_date)})</span></div>
                         <button class="btn btn-xs" onclick="switchTab('requests')">Xem</button>
                       </div>`
                     )
@@ -575,7 +575,7 @@ async function renderDashboard() {
                       .map(
                         (r) => `
                         <tr>
-                          <td><strong>${esc(r.employee_name)}</strong></td>
+                          <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.employee_name)}</strong></a></td>
                           <td style="color:var(--text-secondary)">${esc(r.department)}</td>
                           <td class="num">${fmtScore(r.business_score)}</td>
                           <td class="num">${fmtScore(r.mkt_score)}</td>
@@ -1054,11 +1054,33 @@ async function openEmailSettingsModal() {
   };
 }
 
+function fmtFileSize(bytes) {
+  const b = Number(bytes || 0);
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function deleteResignationDoc(empId, docId, afterDelete) {
+  if (!confirm("Xóa bản scan quyết định nghỉ việc này?")) return;
+  await api(`/api/employees/${empId}/resignation-documents/${docId}`, { method: "DELETE" });
+  toast("Đã xóa bản scan quyết định nghỉ việc", "info");
+  if (typeof afterDelete === "function") {
+    await afterDelete();
+  } else {
+    await openEmployeeProfile(empId);
+  }
+}
+
 async function openEmployeeProfile(empId) {
   const data = await api(`/api/employees/${empId}`);
   const e = data.employee;
+  state.contractMap = state.contractMap || {};
+  (data.contracts || []).forEach((c) => { state.contractMap[c.id] = c; });
+  const resigDocs = data.resignation_documents || [];
+
   openModal(
-    `Hồ sơ 360° — ${e.full_name}`,
+    `Hồ sơ & Hợp đồng — ${e.full_name}`,
     `
       <div class="profile-kv">
         <div><div class="k">Họ và tên / Giới tính</div><div class="v">${esc(e.full_name)} (${esc(e.gender)})</div></div>
@@ -1073,10 +1095,83 @@ async function openEmployeeProfile(empId) {
         <div><div class="k">Liên hệ khi cần / Khác</div><div class="v">${esc(e.contact_other || "—")}</div></div>
         <div><div class="k">Địa chỉ</div><div class="v">${esc(e.address || "—")}</div></div>
         <div><div class="k">Lương CB + Phụ cấp</div><div class="v">${fmtMoney(e.base_salary)} + ${fmtMoney(e.allowance)}</div></div>
+        <div><div class="k">Ngày vào làm</div><div class="v">${esc(e.join_date || "—")}</div></div>
         <div><div class="k">Tài khoản ngân hàng</div><div class="v">${esc(e.bank_name)} ${e.bank_account ? `— ${esc(e.bank_account)}` : ""}</div></div>
       </div>
 
-      <h4 style="margin:14px 0 8px;font-size:13px;font-weight:600">Lịch sử đánh giá KPI (${data.kpis.length} tháng)</h4>
+      <div style="margin:16px 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <h4 style="margin:0;font-size:13.5px;font-weight:700;color:var(--text-primary)">Thông tin Hợp đồng lao động (${(data.contracts || []).length})</h4>
+        <button type="button" class="btn btn-xs btn-primary" onclick="openContractForm(${e.id}, () => openEmployeeProfile(${e.id}))">+ Ký hợp đồng mới</button>
+      </div>
+      ${
+        (data.contracts || []).length === 0
+          ? `<div style="font-size:12.5px;color:var(--text-muted);background:#f8fafc;border:1px dashed var(--border);border-radius:8px;padding:10px 12px;">Nhân sự này chưa có hợp đồng lao động trên hệ thống.</div>`
+          : `<div class="table-wrap" style="border:1px solid var(--border);border-radius:8px;overflow:hidden;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Số HĐ</th><th>Loại hợp đồng</th><th>Ngày ký</th><th>Hiệu lực → Hết hạn</th><th class="num">Lương HĐ</th><th>Trạng thái</th><th class="center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${data.contracts.map((c) => {
+                    const daysTxt = c.end_date && c.days_left !== null && c.status !== "Đã thanh lý"
+                      ? `<div style="font-size:11px;color:${c.days_left <= 30 ? "var(--danger)" : "var(--text-muted)"}">${c.days_left >= 0 ? `Còn ${c.days_left} ngày` : `Quá hạn ${Math.abs(c.days_left)} ngày`}</div>`
+                      : "";
+                    return `
+                      <tr>
+                        <td><strong>${esc(c.contract_no)}</strong>${c.notes ? `<div style="font-size:11px;color:var(--text-muted)">${esc(c.notes)}</div>` : ""}</td>
+                        <td>${esc(c.contract_type)}</td>
+                        <td style="white-space:nowrap">${esc(fmtDocDateVn(c.signed_date))}</td>
+                        <td style="white-space:nowrap">${esc(fmtDocDateVn(c.start_date))} → ${c.end_date ? esc(fmtDocDateVn(c.end_date)) : "KTH"}${daysTxt}</td>
+                        <td class="num"><strong>${fmtMoney(c.salary)}</strong></td>
+                        <td>${statusBadge(c.status)}</td>
+                        <td class="center" style="white-space:nowrap">
+                          <button type="button" class="btn btn-xs" onclick="openPrintContractById(${c.id})">Xem / In HĐ</button>
+                          ${c.status === "Sắp hết hạn" || c.status === "Đã hết hạn" ? `<button type="button" class="btn btn-xs btn-primary" onclick="openRenewContractModal(${c.id}, '${esc(e.full_name)}', ${c.salary}, () => openEmployeeProfile(${e.id}))">Gia hạn</button>` : ""}
+                        </td>
+                      </tr>
+                    `;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+
+      <div style="margin:16px 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <h4 style="margin:0;font-size:13.5px;font-weight:700;color:var(--text-primary)">Quyết định nghỉ việc & Bản scan dấu đỏ (${resigDocs.length})</h4>
+        <button type="button" class="btn btn-xs" onclick="openPrintResignationByEmpId(${e.id})">Upload scan / Gửi QĐ nghỉ việc</button>
+      </div>
+      ${
+        resigDocs.length === 0
+          ? `<div style="font-size:12.5px;color:var(--text-muted);background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:10px 12px;">Chưa có bản scan quyết định nghỉ việc (PDF / ảnh có dấu đỏ) nào được lưu.</div>`
+          : `<div style="display:flex;flex-direction:column;gap:6px;">
+              ${resigDocs.map((d) => `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;background:#f8fafc;border:1px solid var(--border);border-radius:8px;font-size:12.5px;">
+                  <div>
+                    <strong>${esc(d.filename)}</strong>
+                    <span style="color:var(--text-muted)"> (${fmtFileSize(d.file_size)}) • Số QĐ: ${esc(d.doc_no || "—")} • Tải lên: ${esc(d.uploaded_at)}</span>
+                    ${d.sent_to_email ? `<div style="font-size:11.5px;color:var(--success)">Đã gửi tới ${esc(d.sent_to_email)} lúc ${esc(d.sent_at)}</div>` : ""}
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <a class="btn btn-xs" href="/api/employees/${e.id}/resignation-documents/${d.id}" target="_blank">Xem file</a>
+                    <a class="btn btn-xs" href="/api/employees/${e.id}/resignation-documents/${d.id}?download=1" download="${esc(d.filename)}">Tải về</a>
+                    <button type="button" class="btn btn-xs btn-primary" onclick="openPrintResignationByEmpId(${e.id}, { preselectDocId: ${d.id}, effectiveDate: '${esc(d.effective_date || "")}', reason: '${esc(d.reason || "")}' })">Gửi mail</button>
+                    <button type="button" class="btn btn-xs btn-danger" onclick="deleteResignationDoc(${e.id}, ${d.id})">Xóa</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>`
+      }
+
+      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">BHXH & Đơn từ / Khen thưởng</h4>
+      <div style="font-size:12.5px;display:flex;flex-direction:column;gap:5px;color:var(--text-secondary)">
+        ${data.bhxh.map((b) => `<div>BHXH: <strong>${esc(b.bhxh_code)}</strong> • Mức đóng: ${fmtMoney(b.salary_base)} • ${statusBadge(b.status)}</div>`).join("") || "<span style='color:var(--text-muted)'>Chưa có dữ liệu BHXH</span>"}
+        ${data.requests.map((r) => `<div>${esc(r.request_type)} (${esc(r.start_date)}) ${statusBadge(r.status)} — ${esc(r.reason)}</div>`).join("")}
+        ${data.rewards.map((rw) => `<div>${statusBadge(rw.category)} ${esc(rw.decision_no)} (${fmtMoney(rw.amount)}) — ${esc(rw.reason)}</div>`).join("")}
+      </div>
+
+      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">Lịch sử đánh giá KPI (${data.kpis.length} tháng)</h4>
       ${
         data.kpis.length === 0
           ? `<div class="stat-meta">Chưa có dữ liệu KPI.</div>`
@@ -1099,18 +1194,6 @@ async function openEmployeeProfile(empId) {
             </table>`
       }
 
-      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">Hợp đồng & BHXH</h4>
-      <div style="font-size:12.5px;display:flex;flex-direction:column;gap:6px;color:var(--text-secondary)">
-        ${data.contracts.map((c) => `<div>HĐ <strong>${esc(c.contract_no)}</strong> (${esc(c.contract_type)}) • ${esc(c.start_date)} → ${esc(c.end_date || "Không thời hạn")} ${statusBadge(c.status)}</div>`).join("") || "<span style='color:var(--text-muted)'>Chưa có hợp đồng</span>"}
-        ${data.bhxh.map((b) => `<div>BHXH: <strong>${esc(b.bhxh_code)}</strong> • Mức đóng: ${fmtMoney(b.salary_base)} • ${statusBadge(b.status)}</div>`).join("")}
-      </div>
-
-      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">Đơn từ & Khen thưởng / Kỷ luật</h4>
-      <div style="font-size:12.5px;display:flex;flex-direction:column;gap:5px;color:var(--text-secondary)">
-        ${data.requests.map((r) => `<div>${esc(r.request_type)} (${esc(r.start_date)}) ${statusBadge(r.status)} — ${esc(r.reason)}</div>`).join("") || "<span style='color:var(--text-muted)'>Chưa có đơn từ</span>"}
-        ${data.rewards.map((rw) => `<div>${statusBadge(rw.category)} ${esc(rw.decision_no)} (${fmtMoney(rw.amount)}) — ${esc(rw.reason)}</div>`).join("")}
-      </div>
-
       <h4 style="margin:16px 0 6px;font-size:13px;font-weight:600">Danh mục hồ sơ bản cứng cần lưu (công chứng trong 6 tháng)</h4>
       <div style="font-size:12px;color:var(--text-secondary);background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px">
         <div>1. Sơ yếu lý lịch</div>
@@ -1125,12 +1208,12 @@ async function openEmployeeProfile(empId) {
       <div class="form-actions" style="margin-top:16px">
         <button type="button" class="btn btn-sm" onclick="openPrintResignationByEmpId(${e.id})">
           <span class="btn-icon">${icon("printer")}</span>
-          <span>Quyết định nghỉ việc (In / Gửi mail)</span>
+          <span>Quyết định nghỉ việc (Scan dấu đỏ / Gửi mail)</span>
         </button>
         <button type="button" class="btn btn-primary btn-sm" onclick="closeModal()">Đóng</button>
       </div>
     `,
-    820
+    900
   );
 }
 
@@ -1687,7 +1770,7 @@ async function renderRecruitment() {
           <h3 class="card-title">Danh sách Ứng viên (${rows.length})</h3>
           <select class="select-input" id="cand-status-filter">
             <option value="">Tất cả giai đoạn</option>
-            ${["Trúng tuyển", "Đang đánh giá", "Cân nhắc thêm", "Đã nhận việc", "Không đạt", "Từ chối", "Không đến phỏng vấn", "Từ chối nhận việc"].map((s) => `<option ${state.candidateStatusFilter === s ? "selected" : ""}>${s}</option>`).join("")}
+            ${["Hẹn phỏng vấn", "Trúng tuyển", "Đang đánh giá", "Cân nhắc thêm", "Đã nhận việc", "Không đạt", "Từ chối", "Không đến phỏng vấn", "Từ chối nhận việc"].map((s) => `<option ${state.candidateStatusFilter === s ? "selected" : ""}>${s}</option>`).join("")}
           </select>
         </div>
         <button class="btn btn-sm" onclick="openCandidateForm()">
@@ -1735,6 +1818,7 @@ async function renderRecruitment() {
                             ? `<button class="btn btn-xs btn-success" onclick="openHireCandidateById(${c.id})">Tiếp nhận → NV</button>`
                             : (c.converted_employee_id ? `<button class="btn btn-xs" onclick="openEmployeeProfile(${c.converted_employee_id})">Xem NV</button>` : "")
                         }
+                        <button class="btn btn-xs" onclick="openHrCandidateEmailModal(${c.id})">Gửi Mail</button>
                         <button class="btn btn-xs" onclick="openCandidateForm(${c.id})">Sửa</button>
                         <button class="btn btn-xs btn-danger" onclick="deleteCandidate(${c.id})">Xóa</button>
                       </td>
@@ -1837,6 +1921,166 @@ function openHireCandidateModal(c) {
   };
 }
 
+function openHrCandidateEmailModal(candId) {
+  const c = state.candidateMap[candId];
+  if (!c) return;
+  const stLower = String(c.status || "").toLowerCase();
+  let defaultType = "interview";
+  if (stLower.includes("trúng tuyển") || stLower.includes("đạt phỏng vấn") || stLower.includes("đã nhận việc")) {
+    defaultType = "offer";
+  } else if (stLower.includes("không đến")) {
+    defaultType = "no_show";
+  } else if (stLower.includes("không đạt") || stLower.includes("từ chối")) {
+    defaultType = "reject";
+  }
+
+  openModal(`Gửi Email Ứng viên — ${c.full_name}`, `
+    <form id="hr-cand-email-form">
+      <div class="form-grid">
+        <div class="form-field">
+          <label>Mẫu email *</label>
+          <select class="select-input" name="email_type" id="hr-ce-type">
+            <option value="interview" ${defaultType === "interview" ? "selected" : ""}>Thư mời phỏng vấn</option>
+            <option value="offer" ${defaultType === "offer" ? "selected" : ""}>Thông báo trúng tuyển</option>
+            <option value="reject" ${defaultType === "reject" ? "selected" : ""}>Thư cảm ơn (Không đạt)</option>
+            <option value="no_show" ${defaultType === "no_show" ? "selected" : ""}>Nhắc vắng phỏng vấn</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label>Email nhận *</label>
+          <input type="email" class="text-input" name="to_email" id="hr-ce-email" required value="${esc(c.email || "")}" placeholder="ungvien@gmail.com" />
+        </div>
+        <div class="form-field">
+          <label>Họ tên ứng viên *</label>
+          <input class="text-input" name="full_name" id="hr-ce-name" required value="${esc(c.full_name || "")}" />
+        </div>
+        <div class="form-field">
+          <label>Vị trí / Chức danh *</label>
+          <input class="text-input" name="position" id="hr-ce-position" required value="${esc(c.position || "")}" />
+        </div>
+      </div>
+
+      <div id="hr-ce-interview-box" class="form-grid ${defaultType === "interview" ? "" : "hidden"}" style="margin-top:10px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+        <div class="form-field"><label>Thời gian phỏng vấn</label><input class="text-input" name="interview_time" id="hr-ce-int-time" value="${esc(c.interview_date || "")}" placeholder="14h00, ngày 15/09/2026" /></div>
+        <div class="form-field"><label>Hạn xác nhận tham dự</label><input class="text-input" name="confirm_deadline" id="hr-ce-deadline" placeholder="13/09/2026" /></div>
+        <div class="form-field"><label>Địa điểm phỏng vấn</label><input class="text-input" name="interview_location" id="hr-ce-int-loc" value="Mê Linh, Hà Nội (gần Big C Mê Linh)" /></div>
+        <div class="form-field"><label>Điện thoại HCNS</label><input class="text-input" name="hcns_phone" id="hr-ce-phone" value="0969732966" /></div>
+      </div>
+
+      <div id="hr-ce-offer-box" class="form-grid ${defaultType === "offer" ? "" : "hidden"}" style="margin-top:10px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+        <div class="form-field"><label>Phòng ban</label><input class="text-input" name="department" id="hr-ce-dept" value="${esc(c.department || "Tổ chức Hành chính")}" /></div>
+        <div class="form-field"><label>Ngày bắt đầu làm việc</label><input class="text-input" name="start_date" id="hr-ce-start" placeholder="25/11/2026" /></div>
+        <div class="form-field"><label>Địa điểm làm việc</label><input class="text-input" name="work_location" id="hr-ce-wloc" value="Công ty cổ phần đầu tư ô tô Đông Nam" /></div>
+        <div class="form-field"><label>Thời gian làm việc</label><input class="text-input" name="work_hours" id="hr-ce-whrs" value="Thứ Hai – Thứ Bảy, 08:00 – 17:00" /></div>
+        <div class="form-field"><label>Mức lương chính thức</label><input class="text-input" name="official_salary" id="hr-ce-osal" value="${c.expected_salary ? `${Number(c.expected_salary).toLocaleString("vi-VN")} VNĐ` : ""}" placeholder="Ví dụ: 12.000.000 VNĐ" /></div>
+        <div class="form-field"><label>Lương Thử việc</label><input class="text-input" name="probation_salary" id="hr-ce-psal" value="2 tháng" /></div>
+      </div>
+
+      <div style="margin-top:12px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:12.5px;color:#334155;">Xem trước nội dung email</strong>
+          <label style="font-size:12px;color:#475569;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" name="update_status" id="hr-ce-upd" checked />
+            <span>Tự động cập nhật giai đoạn ứng viên</span>
+          </label>
+        </div>
+        <pre id="hr-ce-preview" style="margin:0;white-space:pre-wrap;font-family:inherit;font-size:12.5px;line-height:1.55;color:#0f172a;max-height:210px;overflow:auto;"></pre>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary" id="hr-ce-submit">Gửi Email ngay</button>
+      </div>
+    </form>
+  `, 680);
+
+  const renderPreview = () => {
+    const t = document.getElementById("hr-ce-type").value;
+    document.getElementById("hr-ce-interview-box").classList.toggle("hidden", t !== "interview");
+    document.getElementById("hr-ce-offer-box").classList.toggle("hidden", t !== "offer");
+    const name = (document.getElementById("hr-ce-name").value || "").trim() || "Anh/Chị";
+    const position = (document.getElementById("hr-ce-position").value || "").trim() || "vị trí ứng tuyển";
+    const pre = document.getElementById("hr-ce-preview");
+    if (t === "interview") {
+      const iTime = (document.getElementById("hr-ce-int-time").value || "").trim() || "Theo lịch đã trao đổi với Bộ phận HCNS";
+      const iLoc = (document.getElementById("hr-ce-int-loc").value || "").trim() || "Mê Linh, Hà Nội (gần Big C Mê Linh)";
+      const deadline = (document.getElementById("hr-ce-deadline").value || "").trim();
+      const phone = (document.getElementById("hr-ce-phone").value || "").trim() || "0969732966";
+      const confirmLine = deadline
+        ? `Anh/Chị vui lòng phản hồi email này để xác nhận tham dự trước ngày ${deadline}.`
+        : "Anh/Chị vui lòng phản hồi email này để xác nhận tham dự buổi phỏng vấn.";
+      pre.textContent =
+`Kính gửi ${name},
+CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí ${position.toUpperCase()} tại công ty chúng tôi.
+Sau khi xem xét hồ sơ, chúng tôi trân trọng mời BẠN tham gia buổi phỏng vấn với thông tin chi tiết như sau:
+Thời gian: ${iTime}
+Địa điểm: ${iLoc}
+${confirmLine}
+Nếu cần thêm thông tin, xin vui lòng liên hệ bộ phận HCNS:
+Điện thoại: ${phone}
+Rất mong được gặp BẠN để trao đổi chi tiết hơn về cơ hội hợp tác.
+Trân trọng,`;
+    } else if (t === "offer") {
+      const dept = (document.getElementById("hr-ce-dept").value || "").trim() || "Tổ chức Hành chính";
+      const startD = (document.getElementById("hr-ce-start").value || "").trim() || "Theo trao đổi cụ thể với Bộ phận HCNS";
+      const wLoc = (document.getElementById("hr-ce-wloc").value || "").trim() || "Công ty cổ phần đầu tư ô tô Đông Nam";
+      const wHrs = (document.getElementById("hr-ce-whrs").value || "").trim() || "Thứ Hai – Thứ Bảy, 08:00 – 17:00";
+      const oSal = (document.getElementById("hr-ce-osal").value || "").trim() || "Theo thỏa thuận & quy định Công ty";
+      const pSal = (document.getElementById("hr-ce-psal").value || "").trim() || "2 tháng";
+      pre.textContent =
+`Kính gửi: ${name}
+Trước hết, Công ty xin cảm ơn Quý Anh/Chị đã tham gia quá trình tuyển dụng tại công ty chúng tôi.
+Sau khi xem xét hồ sơ và kết quả phỏng vấn, chúng tôi vui mừng thông báo rằng Anh/Chị đã được lựa chọn cho vị trí ${position}.
+Thông tin công việc như sau:
+Chức danh: ${position}
+Phòng ban: ${dept}
+Ngày bắt đầu làm việc: ${startD}
+Địa điểm làm việc: ${wLoc}
+Thời gian làm việc: ${wHrs}
+Mức lương chính thức: ${oSal}
+Lương Thử việc: ${pSal}
+Chế độ phúc lợi: Theo quy định của Công ty và pháp luật hiện hành.
+Chúng tôi tin rằng với năng lực và kinh nghiệm của mình, Anh/Chị sẽ đóng góp tích cực vào sự phát triển của Công ty.
+Trân trọng,`;
+    } else if (t === "no_show") {
+      pre.textContent = `Xin chào ${name},\n\nPhòng HCNS Công ty CP Đầu tư Ô tô Đông Nam ghi nhận bạn chưa tham dự buổi phỏng vấn vị trí ${position}. Nếu cần sắp xếp lại lịch hẹn, vui lòng phản hồi email này hoặc liên hệ trực tiếp với Phòng HCNS.\n\nTrân trọng,`;
+    } else {
+      pre.textContent = `Xin chào ${name},\n\nCảm ơn bạn đã quan tâm và ứng tuyển vị trí ${position} tại Công ty CP Đầu tư Ô tô Đông Nam. Rất tiếc ở đợt tuyển dụng lần này hồ sơ của bạn chưa phù hợp với nhu cầu hiện tại; chúng tôi xin phép lưu thông tin để liên hệ khi có cơ hội phù hợp.\n\nTrân trọng,`;
+    }
+  };
+
+  renderPreview();
+  const form = document.getElementById("hr-cand-email-form");
+  form.addEventListener("input", renderPreview);
+  document.getElementById("hr-ce-type").addEventListener("change", renderPreview);
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const btn = document.getElementById("hr-ce-submit");
+    btn.disabled = true;
+    btn.textContent = "Đang gửi...";
+    try {
+      const fd = new FormData(form);
+      const body = Object.fromEntries(fd.entries());
+      body.candidate_id = c.id;
+      body.update_status = document.getElementById("hr-ce-upd").checked;
+      const res = await api("/api/candidates/send-custom-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      toast(res.detail || `Đã gửi email tới ${body.to_email}`, "success");
+      closeModal();
+      await refreshGlobalState();
+      renderRecruitment();
+    } catch (err) {
+      toast(err.message || "Không gửi được email", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Gửi Email ngay";
+    }
+  };
+}
+
 async function deleteCandidate(id) {
   if (!confirm("Xóa hồ sơ ứng viên này?")) return;
   await api(`/api/candidates/${id}`, { method: "DELETE" });
@@ -1869,7 +2113,7 @@ async function openCandidateForm(candId = null) {
         <div class="form-field"><label>Kênh / Nguồn</label><input class="text-input" name="source" value="${esc(c.source)}"/></div>
         <div class="form-field"><label>Người phỏng vấn</label><input class="text-input" name="interviewer" value="${esc(c.interviewer)}"/></div>
         <div class="form-field"><label>Giai đoạn / Trạng thái</label>
-          <select class="select-input" name="status">${["Đang đánh giá", "Cân nhắc thêm", "Trúng tuyển", "Đã nhận việc", "Không đạt", "Từ chối", "Không đến phỏng vấn", "Từ chối nhận việc"].map((s) => `<option ${c.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+          <select class="select-input" name="status">${["Đang đánh giá", "Hẹn phỏng vấn", "Cân nhắc thêm", "Trúng tuyển", "Đã nhận việc", "Không đạt", "Từ chối", "Không đến phỏng vấn", "Từ chối nhận việc"].map((s) => `<option ${c.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>
         </div>
         <div class="form-field"><label>Lương kỳ vọng</label><input type="number" class="text-input" name="expected_salary" value="${c.expected_salary}"/></div>
         <div class="form-field full"><label>Địa chỉ</label><input class="text-input" name="address" value="${esc(c.address || "")}"/></div>
@@ -1945,7 +2189,7 @@ async function renderContracts() {
                       (c) => `
                     <tr>
                       <td><strong>${esc(c.contract_no)}</strong></td>
-                      <td><strong>${esc(c.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(c.department)}</div></td>
+                      <td><a href="#" onclick="openEmployeeProfile(${c.employee_id});return false;" class="link-btn"><strong>${esc(c.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(c.department)}</div></td>
                       <td>${esc(c.contract_type)}</td>
                       <td>${esc(c.start_date)}</td>
                       <td>${c.end_date ? `${esc(c.end_date)} ${c.days_left !== null && c.status !== "Đã thanh lý" ? `<span style="font-size:11.5px;color:${c.days_left <= 30 ? "var(--danger)" : "var(--text-muted)"}">(${c.days_left >= 0 ? `còn ${c.days_left} ngày` : `quá ${Math.abs(c.days_left)} ngày`})</span>` : ""}` : "Không thời hạn"}</td>
@@ -1980,13 +2224,14 @@ async function deleteContract(id) {
   renderContracts();
 }
 
-function openContractForm() {
+function openContractForm(defaultEmpId = null, onSaved = null) {
   if (!requireEmployeeOrNotify()) return;
+  const selEmp = state.employees.find((e) => e.id === Number(defaultEmpId));
   openModal("Ký Hợp đồng lao động mới", `
     <form id="contract-form">
       <div class="form-grid">
         <div class="form-field"><label>Nhân viên *</label>
-          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}">${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
+          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}" ${Number(defaultEmpId) === e.id ? "selected" : ""}>${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
         </div>
         <div class="form-field"><label>Loại hợp đồng *</label>
           <select class="select-input" name="contract_type">
@@ -1996,7 +2241,7 @@ function openContractForm() {
         <div class="form-field"><label>Ngày ký</label><input type="date" class="text-input" name="signed_date" value="${new Date().toISOString().slice(0, 10)}"/></div>
         <div class="form-field"><label>Ngày hiệu lực</label><input type="date" class="text-input" name="start_date" value="${new Date().toISOString().slice(0, 10)}"/></div>
         <div class="form-field"><label>Ngày hết hạn (bỏ trống nếu KTH)</label><input type="date" class="text-input" name="end_date"/></div>
-        <div class="form-field"><label>Mức lương hợp đồng (VNĐ)</label><input type="number" class="text-input" name="salary" value="9000000"/></div>
+        <div class="form-field"><label>Mức lương hợp đồng (VNĐ)</label><input type="number" class="text-input" name="salary" value="${selEmp ? Number(selEmp.base_salary || 9000000) : 9000000}"/></div>
         <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes"/></div>
       </div>
       <div class="form-actions">
@@ -2014,11 +2259,15 @@ function openContractForm() {
     toast("Đã ký hợp đồng mới", "success");
     closeModal();
     await refreshGlobalState();
-    renderContracts();
+    if (typeof onSaved === "function") {
+      await onSaved();
+    } else if (state.tab === "contracts") {
+      renderContracts();
+    }
   };
 }
 
-function openRenewContractModal(id, name, salary) {
+function openRenewContractModal(id, name, salary, onSaved = null) {
   const start = new Date().toISOString().slice(0, 10);
   const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
   openModal(`Gia hạn hợp đồng — ${name}`, `
@@ -2046,7 +2295,11 @@ function openRenewContractModal(id, name, salary) {
     toast("Đã gia hạn hợp đồng thành công", "success");
     closeModal();
     await refreshGlobalState();
-    renderContracts();
+    if (typeof onSaved === "function") {
+      await onSaved();
+    } else if (state.tab === "contracts") {
+      renderContracts();
+    }
   };
 }
 
@@ -2241,12 +2494,22 @@ function openPrintResignationByRequestId(reqId) {
   });
 }
 
-function openPrintResignationModal(emp, opts = {}) {
+async function openPrintResignationModal(emp, opts = {}) {
   const todayIso = new Date().toISOString().slice(0, 10);
   const effIso = opts.effectiveDate || todayIso;
   const m = effIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const defaultNo = m ? `${m[3]}${m[2]}${m[1].slice(2)}/QĐTV` : "010126/QĐTV";
   const defaultReason = opts.reason || "Chấm dứt hợp đồng lao động";
+
+  let savedDocs = [];
+  try {
+    const det = await api(`/api/employees/${emp.id}`);
+    savedDocs = det.resignation_documents || [];
+  } catch (_) {}
+
+  let selectedFile = null;
+  let previewObjectUrl = null;
+  let selectedSavedDocId = opts.preselectDocId ? Number(opts.preselectDocId) : (savedDocs[0] ? savedDocs[0].id : null);
 
   function renderDecHtml(docNo, signIso, effDateIso, reasonTxt) {
     const sm = String(signIso || todayIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -2320,22 +2583,187 @@ function openPrintResignationModal(emp, opts = {}) {
         <div class="form-field"><label>Nghỉ việc từ ngày</label><input id="qdtv-eff" type="date" class="text-input" value="${esc(effIso)}"/></div>
         <div class="form-field"><label>Lý do nghỉ việc</label><input id="qdtv-reason" class="text-input" value="${esc(defaultReason)}"/></div>
         <div class="form-field full"><label>Email nhân viên nhận quyết định</label><input id="qdtv-email" type="email" class="text-input" placeholder="Nhập email nhân viên..." value="${esc(emp.email || "")}"/></div>
+
+        <div class="form-field full" style="border-top:1px solid var(--border);padding-top:10px;margin-top:2px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <label style="margin:0;font-weight:700;color:#0f172a">Tải lên bản Scan Quyết định có dấu đỏ (PDF / Ảnh chụp — dùng làm BH thất nghiệp)</label>
+            <span style="font-size:11.5px;color:var(--text-muted)">Hỗ trợ PDF, PNG, JPG, WEBP, DOC/DOCX (tối đa 8MB)</span>
+          </div>
+          <div id="qdtv-dropzone" style="border:1.5px dashed #cbd5e1;border-radius:10px;padding:12px;background:#ffffff;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <label for="qdtv-scan-file" class="btn btn-sm" style="cursor:pointer;margin:0">
+                <span class="btn-icon">${icon("upload")}</span>
+                <span>Chọn file PDF / Ảnh scan</span>
+              </label>
+              <input id="qdtv-scan-file" type="file" accept=".pdf,image/*,.doc,.docx" class="hidden"/>
+              <button type="button" id="btn-save-qdtv-scan" class="btn btn-sm hidden">Chỉ lưu bản scan vào hồ sơ</button>
+            </div>
+            <label style="font-size:12px;color:#475569;display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0">
+              <input type="checkbox" id="qdtv-save-profile" checked/>
+              <span>Lưu file scan vào hồ sơ NV</span>
+            </label>
+          </div>
+          <div id="qdtv-scan-preview" style="margin-top:8px"></div>
+          <div id="qdtv-saved-wrap" style="margin-top:8px"></div>
+          <details style="margin-top:6px;font-size:11.5px;color:var(--text-muted)">
+            <summary style="cursor:pointer">Ghi chú nếu dùng Gmail Webhook (Google Apps Script) để đính kèm file</summary>
+            <div style="margin-top:4px;background:#ffffff;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:monospace;font-size:11px;white-space:pre-wrap;color:#334155">const opts = { htmlBody: data.html };
+if (Array.isArray(data.attachments) && data.attachments.length) {
+  opts.attachments = data.attachments.map(a =>
+    Utilities.newBlob(Utilities.base64Decode(a.contentBase64), a.mimeType, a.filename)
+  );
+}
+GmailApp.sendEmail(data.to, data.subject, data.text || "", opts);</div>
+          </details>
+        </div>
       </div>
+
       <div id="qdtv-preview">${renderDecHtml(defaultNo, todayIso, effIso, defaultReason)}</div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Đóng</button>
-        <button type="button" class="btn" id="btn-send-qdtv-email">
+        <button type="button" class="btn btn-primary" id="btn-send-qdtv-email">
           <span class="btn-icon">${icon("send")}</span>
-          <span>Gửi thẳng Email cho NV</span>
+          <span id="btn-send-qdtv-label">Gửi Email cho NV</span>
         </button>
-        <button type="button" class="btn btn-primary" onclick="printPayslip()">
+        <button type="button" class="btn" onclick="printPayslip()">
           <span class="btn-icon">${icon("printer")}</span>
-          <span>In / Lưu PDF</span>
+          <span>In mẫu / Lưu PDF</span>
         </button>
       </div>
     `,
-    840
+    880
   );
+
+  function refreshScanUi() {
+    const prevEl = document.getElementById("qdtv-scan-preview");
+    const savedEl = document.getElementById("qdtv-saved-wrap");
+    const saveOnlyBtn = document.getElementById("btn-save-qdtv-scan");
+    const sendLbl = document.getElementById("btn-send-qdtv-label");
+    if (previewObjectUrl) {
+      URL.revokeObjectURL(previewObjectUrl);
+      previewObjectUrl = null;
+    }
+
+    if (selectedFile) {
+      saveOnlyBtn.classList.remove("hidden");
+      const isImg = String(selectedFile.type || "").startsWith("image/");
+      previewObjectUrl = URL.createObjectURL(selectedFile);
+      prevEl.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:#ecfdf5;border:1px solid #86efac;border-radius:8px;padding:8px 12px;font-size:12.5px">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0">
+            ${isImg ? `<img src="${previewObjectUrl}" alt="Scan preview" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1"/>` : `<span class="badge badge-green">FILE</span>`}
+            <div style="min-width:0">
+              <div style="font-weight:600;color:#065f46;word-break:break-all">${esc(selectedFile.name)}</div>
+              <div style="font-size:11.5px;color:#047857">${fmtFileSize(selectedFile.size)} • Sẽ đính kèm trực tiếp vào email</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <a class="btn btn-xs" href="${previewObjectUrl}" target="_blank">Xem trước</a>
+            <button type="button" class="btn btn-xs" id="btn-clear-qdtv-file">Bỏ chọn</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("btn-clear-qdtv-file").onclick = () => {
+        selectedFile = null;
+        document.getElementById("qdtv-scan-file").value = "";
+        refreshScanUi();
+      };
+      sendLbl.textContent = "Gửi Email + Đính kèm file scan";
+    } else {
+      saveOnlyBtn.classList.add("hidden");
+      prevEl.innerHTML = "";
+      sendLbl.textContent = selectedSavedDocId ? "Gửi Email + Đính kèm scan đã lưu" : "Gửi Email cho NV (chưa kèm scan)";
+    }
+
+    if (savedDocs.length > 0) {
+      savedEl.innerHTML = `
+        <div style="font-size:12px;color:var(--text-secondary)">
+          <div style="font-weight:600;margin-bottom:4px">File scan đã lưu trong hồ sơ (${savedDocs.length}):</div>
+          <div style="display:flex;flex-direction:column;gap:4px">
+            ${savedDocs.map((d) => `
+              <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:#ffffff;border:1px solid ${!selectedFile && selectedSavedDocId === d.id ? "#0f172a" : "var(--border)"};border-radius:7px;cursor:pointer;margin:0">
+                <span style="display:inline-flex;align-items:center;gap:6px;min-width:0">
+                  <input type="radio" name="qdtv-saved-doc" value="${d.id}" ${!selectedFile && selectedSavedDocId === d.id ? "checked" : ""}/>
+                  <span style="font-weight:600;word-break:break-all">${esc(d.filename)}</span>
+                  <span style="color:var(--text-muted)">(${fmtFileSize(d.file_size)} • ${esc(d.uploaded_at)})</span>
+                </span>
+                <span style="display:inline-flex;gap:4px;flex-shrink:0">
+                  <a class="btn btn-xs" href="/api/employees/${emp.id}/resignation-documents/${d.id}" target="_blank" onclick="event.stopPropagation()">Xem</a>
+                </span>
+              </label>
+            `).join("")}
+            <label style="display:inline-flex;align-items:center;gap:6px;padding:4px 6px;font-size:11.5px;color:var(--text-muted);cursor:pointer;margin:0">
+              <input type="radio" name="qdtv-saved-doc" value="" ${!selectedFile && !selectedSavedDocId ? "checked" : ""}/>
+              <span>Không đính kèm file đã lưu (chỉ gửi nội dung chữ)</span>
+            </label>
+          </div>
+        </div>
+      `;
+      savedEl.querySelectorAll('input[name="qdtv-saved-doc"]').forEach((rad) => {
+        rad.onchange = () => {
+          selectedSavedDocId = rad.value ? Number(rad.value) : null;
+          if (selectedSavedDocId && selectedFile) {
+            selectedFile = null;
+            document.getElementById("qdtv-scan-file").value = "";
+          }
+          refreshScanUi();
+        };
+      });
+    } else {
+      savedEl.innerHTML = "";
+    }
+  }
+
+  refreshScanUi();
+
+  const fileInput = document.getElementById("qdtv-scan-file");
+  const dropzone = document.getElementById("qdtv-dropzone");
+  const pickFile = (f) => {
+    if (!f) return;
+    if (f.size > 8 * 1024 * 1024) {
+      toast("File scan vượt quá 8MB, vui lòng nén nhỏ hơn", "error");
+      return;
+    }
+    selectedFile = f;
+    selectedSavedDocId = null;
+    refreshScanUi();
+  };
+  fileInput.onchange = (ev) => pickFile(ev.target.files && ev.target.files[0]);
+  dropzone.ondragover = (ev) => { ev.preventDefault(); dropzone.style.borderColor = "#0f172a"; };
+  dropzone.ondragleave = () => { dropzone.style.borderColor = "#cbd5e1"; };
+  dropzone.ondrop = (ev) => {
+    ev.preventDefault();
+    dropzone.style.borderColor = "#cbd5e1";
+    const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if (f) pickFile(f);
+  };
+
+  document.getElementById("btn-save-qdtv-scan").onclick = async () => {
+    if (!selectedFile) return;
+    const btn = document.getElementById("btn-save-qdtv-scan");
+    btn.disabled = true;
+    btn.textContent = "Đang tải lên...";
+    try {
+      const fd = new FormData();
+      fd.append("file", selectedFile);
+      fd.append("doc_no", document.getElementById("qdtv-no").value.trim());
+      fd.append("sign_date", document.getElementById("qdtv-sign").value.trim());
+      fd.append("effective_date", document.getElementById("qdtv-eff").value.trim());
+      fd.append("reason", document.getElementById("qdtv-reason").value.trim());
+      const uploaded = await api(`/api/employees/${emp.id}/resignation-documents`, { method: "POST", body: fd });
+      savedDocs.unshift(uploaded);
+      selectedFile = null;
+      fileInput.value = "";
+      selectedSavedDocId = uploaded.id;
+      refreshScanUi();
+      toast(`Đã lưu bản scan ${uploaded.filename} vào hồ sơ nhân viên`, "success");
+    } catch (err) {
+      toast(err.message || "Không lưu được file scan", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Chỉ lưu bản scan vào hồ sơ";
+    }
+  };
 
   ["qdtv-no", "qdtv-sign", "qdtv-eff", "qdtv-reason"].forEach((id) => {
     document.getElementById(id).addEventListener("input", () => {
@@ -2356,25 +2784,37 @@ function openPrintResignationModal(emp, opts = {}) {
     }
     const btn = document.getElementById("btn-send-qdtv-email");
     btn.disabled = true;
-    btn.textContent = "Đang gửi mail...";
+    document.getElementById("btn-send-qdtv-label").textContent = "Đang gửi mail...";
     try {
+      const fd = new FormData();
+      fd.append("doc_no", document.getElementById("qdtv-no").value.trim());
+      fd.append("sign_date", document.getElementById("qdtv-sign").value.trim());
+      fd.append("effective_date", document.getElementById("qdtv-eff").value.trim());
+      fd.append("reason", document.getElementById("qdtv-reason").value.trim());
+      fd.append("to_email", toEmail);
+      fd.append("save_to_profile", document.getElementById("qdtv-save-profile").checked ? "true" : "false");
+      if (selectedFile) {
+        fd.append("file", selectedFile);
+      } else if (selectedSavedDocId) {
+        fd.append("saved_doc_id", String(selectedSavedDocId));
+      }
+
       const res = await api(`/api/employees/${emp.id}/send-resignation-decision`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          doc_no: document.getElementById("qdtv-no").value.trim(),
-          sign_date: document.getElementById("qdtv-sign").value.trim(),
-          effective_date: document.getElementById("qdtv-eff").value.trim(),
-          reason: document.getElementById("qdtv-reason").value.trim(),
-          to_email: toEmail,
-        }),
+        body: fd,
       });
       toast(res.detail || `Đã gửi Quyết định nghỉ việc tới ${toEmail}`, "success");
+      const det = await api(`/api/employees/${emp.id}`);
+      savedDocs = det.resignation_documents || [];
+      if (res.saved_doc_id) selectedSavedDocId = res.saved_doc_id;
+      selectedFile = null;
+      fileInput.value = "";
+      refreshScanUi();
     } catch (err) {
       toast(err.message || "Không gửi được email quyết định nghỉ việc", "error");
     } finally {
       btn.disabled = false;
-      btn.innerHTML = `<span class="btn-icon">${icon("send")}</span><span>Gửi thẳng Email cho NV</span>`;
+      refreshScanUi();
     }
   };
 }
@@ -2419,7 +2859,7 @@ async function renderBhxh() {
                       (r) => `
                     <tr>
                       <td><strong>${esc(r.bhxh_code)}</strong></td>
-                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
                       <td>${esc(r.join_month)}</td>
                       <td class="num">${fmtMoney(r.salary_base)}</td>
                       <td class="num">${fmtMoney(r.company_amount)}</td>
@@ -2562,7 +3002,7 @@ async function renderAttendance() {
                     .map(
                       (r) => `
                     <tr>
-                      <td><strong>${esc(r.full_name)}</strong></td>
+                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a></td>
                       <td>${esc(r.department)}</td>
                       <td class="num">${r.standard_days}</td>
                       <td class="num"><strong>${r.actual_days}</strong></td>
@@ -2792,7 +3232,7 @@ async function renderRequests() {
                       (r) => `
                     <tr>
                       <td><strong>${esc(r.request_code)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${esc(r.created_at)}</div></td>
-                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
                       <td><strong>${esc(r.request_type)}</strong>${r.sub_type ? `<div style="font-size:12px;color:var(--accent)">${esc(r.sub_type)}</div>` : ""}</td>
                       <td>${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? ` → ${esc(r.end_date)}` : ""}<div style="font-size:12px;color:var(--text-muted)">${esc(r.duration_text)}</div></td>
                       <td style="max-width:250px">
@@ -3470,7 +3910,7 @@ async function renderPayroll() {
                     .map(
                       (r) => `
                     <tr>
-                      <td><strong>${esc(r.full_name)}</strong></td>
+                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a></td>
                       <td>${esc(r.department)}</td>
                       <td class="center">${r.actual_days}/${r.standard_days}${r.ot_hours ? `<div style="font-size:11px;color:var(--accent)">+${r.ot_hours}h OT</div>` : ""}</td>
                       <td class="num">${fmtMoney(r.base_salary + r.allowance)}</td>
@@ -3637,7 +4077,7 @@ async function renderRewards() {
                       (r) => `
                     <tr>
                       <td><strong>${esc(r.decision_no)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${esc(r.decision_date)}</div></td>
-                      <td><strong>${esc(r.full_name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
                       <td>${statusBadge(r.category)}</td>
                       <td>${esc(r.action_type)}</td>
                       <td>${esc(fmtMonthLabel(r.month))}</td>
