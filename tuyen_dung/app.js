@@ -2651,6 +2651,9 @@ function selectCandidateForEvaluation(candId) {
     } else {
         testContainer.innerHTML = kit.tests.map(t => {
             const tEval = (cand.testEvaluations && cand.testEvaluations[t.id]) || { score: "", note: "" };
+            const tNum = parseFloat(tEval.score);
+            const tSafeScore = Number.isFinite(tNum) ? Math.min(10, Math.max(0, tNum)) : 0;
+            const tRawScore = Number.isFinite(tNum) ? tEval.score : "";
             return `
                 <div class="subcard stack-sm text-xs">
                     <div class="flex-between">
@@ -2664,9 +2667,9 @@ function selectCandidateForEvaluation(candId) {
                         </div>
                         <div class="flex-row-wrap">
                             <span class="font-semibold">Điểm (0–10):</span>
-                            <div class="score-control" style="min-width:210px;">
-                                <input type="range" id="test-range-${escapeHtml(t.id)}" data-sync-num="test-score-${escapeHtml(t.id)}" min="0" max="10" step="0.5" value="${escapeHtml(tEval.score !== "" && tEval.score !== undefined ? tEval.score : 0)}" class="score-range eval-live-input no-print" aria-label="Kéo điểm bài test">
-                                <input type="number" id="test-score-${escapeHtml(t.id)}" data-sync-range="test-range-${escapeHtml(t.id)}" min="0" max="10" step="0.5" value="${escapeHtml(tEval.score)}" placeholder="0–10" class="input input-white score-num-input eval-live-input">
+                            <div class="score-control" style="width:210px;max-width:100%;">
+                                <input type="range" id="test-range-${escapeHtml(t.id)}" data-sync-num="test-score-${escapeHtml(t.id)}" min="0" max="10" step="0.5" value="${tSafeScore}" class="score-range eval-live-input no-print" aria-label="Kéo điểm bài test">
+                                <input type="number" id="test-score-${escapeHtml(t.id)}" data-sync-range="test-range-${escapeHtml(t.id)}" min="0" max="10" step="any" value="${escapeHtml(tRawScore)}" placeholder="0–10" class="input input-white score-num-input eval-live-input">
                             </div>
                             <button type="button" data-action="edit-test" data-id="${escapeHtml(t.id)}" class="btn btn-white btn-sm no-print">Sửa đề</button>
                         </div>
@@ -2701,6 +2704,9 @@ function selectCandidateForEvaluation(candId) {
     } else {
         qContainer.innerHTML = kit.questions.map((q, idx) => {
             const qEntry = (cand.questionNotes && cand.questionNotes[q.id]) || { score: "", note: "" };
+            const qNum = parseFloat(qEntry.score);
+            const qSafeScore = Number.isFinite(qNum) ? Math.min(10, Math.max(0, qNum)) : 0;
+            const qRawScore = Number.isFinite(qNum) ? qEntry.score : "";
             return `
                 <div class="subcard stack-xs">
                     <div class="flex-between">
@@ -2712,9 +2718,9 @@ function selectCandidateForEvaluation(candId) {
                         </div>
                         <div class="flex-row-wrap">
                             <span class="text-xs font-semibold">Điểm (0–10):</span>
-                            <div class="score-control" style="min-width:210px;">
-                                <input type="range" id="q-range-${escapeHtml(q.id)}" data-sync-num="q-score-${escapeHtml(q.id)}" min="0" max="10" step="0.5" value="${escapeHtml(qEntry.score !== "" && qEntry.score !== undefined ? qEntry.score : 0)}" class="score-range eval-live-input no-print" aria-label="Kéo điểm câu hỏi">
-                                <input type="number" id="q-score-${escapeHtml(q.id)}" data-sync-range="q-range-${escapeHtml(q.id)}" min="0" max="10" step="0.5" value="${escapeHtml(qEntry.score)}" placeholder="0–10" class="input input-white score-num-input eval-live-input">
+                            <div class="score-control" style="width:210px;max-width:100%;">
+                                <input type="range" id="q-range-${escapeHtml(q.id)}" data-sync-num="q-score-${escapeHtml(q.id)}" min="0" max="10" step="0.5" value="${qSafeScore}" class="score-range eval-live-input no-print" aria-label="Kéo điểm câu hỏi">
+                                <input type="number" id="q-score-${escapeHtml(q.id)}" data-sync-range="q-range-${escapeHtml(q.id)}" min="0" max="10" step="any" value="${escapeHtml(qRawScore)}" placeholder="0–10" class="input input-white score-num-input eval-live-input">
                             </div>
                             <button type="button" data-action="edit-q" data-id="${escapeHtml(q.id)}" class="btn btn-white btn-sm no-print">Sửa câu hỏi</button>
                         </div>
@@ -2782,7 +2788,8 @@ function paintScoreRange(rangeEl) {
     if (!rangeEl) return;
     const maxV = parseFloat(rangeEl.max || "100") || 100;
     const val = Math.min(maxV, Math.max(0, parseFloat(rangeEl.value) || 0));
-    rangeEl.style.setProperty("--pct", `${Math.round((val / maxV) * 100)}%`);
+    const pct = Math.round((val / maxV) * 1000) / 10;
+    rangeEl.style.setProperty("--pct", `${pct}%`);
 }
 
 function syncRangeFromNumEl(numEl) {
@@ -2795,13 +2802,19 @@ function syncRangeFromNumEl(numEl) {
     paintScoreRange(rangeEl);
 }
 
-function syncAllEvalRanges() {
+function syncAllEvalRanges(skipRangeId = "") {
     ["eval-score-attitude", "eval-score-test", "eval-score-exp", "eval-score-fit", "eval-total-score"].forEach(id => {
-        syncRangeFromNumEl(document.getElementById(id));
+        const numEl = document.getElementById(id);
+        if (!numEl) return;
+        if (skipRangeId && numEl.dataset.syncRange === skipRangeId) {
+            paintScoreRange(document.getElementById(skipRangeId));
+            return;
+        }
+        syncRangeFromNumEl(numEl);
     });
 }
 
-function handleFourScoreChange() {
+function handleFourScoreChange(skipRangeId = "", immediateSave = false) {
     const aRaw = document.getElementById("eval-score-attitude").value;
     const tRaw = document.getElementById("eval-score-test").value;
     const eRaw = document.getElementById("eval-score-exp").value;
@@ -2809,16 +2822,30 @@ function handleFourScoreChange() {
     const hasAny = aRaw !== "" || tRaw !== "" || eRaw !== "" || fRaw !== "";
     const sum = Math.round(((parseFloat(aRaw) || 0) + (parseFloat(tRaw) || 0) + (parseFloat(eRaw) || 0) + (parseFloat(fRaw) || 0)) * 10) / 10;
     document.getElementById("eval-total-score").value = hasAny ? sum : "";
-    syncAllEvalRanges();
-    autoSaveDraft();
+    syncAllEvalRanges(skipRangeId);
+    autoSaveDraft(immediateSave);
 }
 
-function autoSaveDraft() {
+let draftPersistTimer = null;
+
+function autoSaveDraft(immediate = false) {
     const cand = candidatesList.find(c => c.id === activeEvalCandidateId);
     if (!cand) return;
     collectCurrentFormIntoCandidate(cand);
     updateLiveEvaluationFeedback(cand);
-    persistData(false);
+    if (immediate) {
+        if (draftPersistTimer) {
+            clearTimeout(draftPersistTimer);
+            draftPersistTimer = null;
+        }
+        persistData(false);
+    } else {
+        if (draftPersistTimer) clearTimeout(draftPersistTimer);
+        draftPersistTimer = setTimeout(() => {
+            draftPersistTimer = null;
+            persistData(false);
+        }, 200);
+    }
 }
 
 function saveCandidateEvaluation() {
@@ -3356,46 +3383,44 @@ function bindEvents() {
         notify(`Đã điền ${val}đ vào mục Chuyên môn & Bài test.`);
     });
 
-    ["eval-score-attitude", "eval-score-test", "eval-score-exp", "eval-score-fit"].forEach(id => {
-        document.getElementById(id).addEventListener("input", () => {
-            syncRangeFromNumEl(document.getElementById(id));
-            handleFourScoreChange();
-        });
-    });
-    ["eval-range-attitude", "eval-range-test", "eval-range-exp", "eval-range-fit"].forEach(id => {
-        document.getElementById(id).addEventListener("input", e => {
-            paintScoreRange(e.target);
-            const numEl = document.getElementById(e.target.dataset.syncNum);
-            if (numEl) numEl.value = e.target.value;
-            handleFourScoreChange();
-        });
-    });
-    document.getElementById("eval-range-total").addEventListener("input", e => {
-        paintScoreRange(e.target);
-        const numEl = document.getElementById(e.target.dataset.syncNum);
-        if (numEl) numEl.value = e.target.value;
-        autoSaveDraft();
-    });
-    document.getElementById("eval-total-score").addEventListener("input", e => {
-        syncRangeFromNumEl(e.target);
-        autoSaveDraft();
-    });
-    ["eval-ref-summary", "eval-reason", "eval-reviewer"].forEach(id => {
-        document.getElementById(id).addEventListener("input", autoSaveDraft);
-    });
-    ["eval-rjp-done", "eval-stage"].forEach(id => {
-        document.getElementById(id).addEventListener("change", autoSaveDraft);
-    });
-    document.getElementById("print-sheet-area").addEventListener("input", e => {
-        if (e.target.dataset.syncNum) {
-            paintScoreRange(e.target);
-            const numEl = document.getElementById(e.target.dataset.syncNum);
-            if (numEl) numEl.value = e.target.value;
-        } else if (e.target.dataset.syncRange) {
-            syncRangeFromNumEl(e.target);
+    const fourScoreIds = new Set(["eval-score-attitude", "eval-score-test", "eval-score-exp", "eval-score-fit"]);
+    const fourRangeIds = new Set(["eval-range-attitude", "eval-range-test", "eval-range-exp", "eval-range-fit"]);
+    const handlePrintSheetEvent = (e, immediateSave) => {
+        const tgt = e.target;
+        if (!tgt) return;
+        if (tgt.dataset && tgt.dataset.syncNum) {
+            paintScoreRange(tgt);
+            const numEl = document.getElementById(tgt.dataset.syncNum);
+            if (numEl) numEl.value = tgt.value;
+            if (fourRangeIds.has(tgt.id)) {
+                handleFourScoreChange(tgt.id, immediateSave);
+                return;
+            }
+            if (tgt.id === "eval-range-total" || tgt.classList.contains("eval-live-input")) {
+                autoSaveDraft(immediateSave);
+            }
+            return;
         }
-        if (e.target.classList.contains("eval-live-input")) autoSaveDraft();
-    });
+        if (tgt.dataset && tgt.dataset.syncRange) {
+            syncRangeFromNumEl(tgt);
+            if (fourScoreIds.has(tgt.id)) {
+                handleFourScoreChange("", immediateSave);
+                return;
+            }
+            if (tgt.id === "eval-total-score" || tgt.classList.contains("eval-live-input")) {
+                autoSaveDraft(immediateSave);
+            }
+            return;
+        }
+        if (["eval-ref-summary", "eval-reason", "eval-reviewer"].includes(tgt.id) || tgt.classList.contains("eval-live-input")) {
+            autoSaveDraft(immediateSave);
+        } else if (tgt.id === "eval-rjp-done" || tgt.id === "eval-stage") {
+            autoSaveDraft(true);
+        }
+    };
+    const printSheetArea = document.getElementById("print-sheet-area");
+    printSheetArea.addEventListener("input", e => handlePrintSheetEvent(e, false));
+    printSheetArea.addEventListener("change", e => handlePrintSheetEvent(e, true));
 
     document.getElementById("btn-save-cloud-cfg").addEventListener("click", async () => {
         const endpoint = document.getElementById("cloud-endpoint-input").value.trim().replace(/\/+$/, "");

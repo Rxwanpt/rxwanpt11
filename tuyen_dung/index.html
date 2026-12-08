@@ -9,12 +9,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="styles.css?v=20261207_1">
+    <link rel="stylesheet" href="styles.css?v=20261208_1">
     <script src="vendor/xlsx.full.min.js" defer></script>
     <script src="config.js?v=20261202_8" defer></script>
     <script src="data.js?v=20261202_8" defer></script>
     <script src="sync_pin.js?v=20261202_8" defer></script>
-    <script src="app.js?v=20261207_1" defer></script>
+    <script src="app.js?v=20261208_1" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
@@ -486,7 +486,7 @@
                                     </div>
                                     <div class="score-control">
                                         <input type="range" id="eval-range-attitude" data-sync-num="eval-score-attitude" min="0" max="30" step="0.5" value="0" class="score-range no-print" aria-label="Kéo điểm Thái độ">
-                                        <input type="number" id="eval-score-attitude" data-sync-range="eval-range-attitude" min="0" max="30" step="0.5" placeholder="0–30" class="input input-white score-num-input">
+                                        <input type="number" id="eval-score-attitude" data-sync-range="eval-range-attitude" min="0" max="30" step="any" placeholder="0–30" class="input input-white score-num-input">
                                     </div>
                                 </div>
 
@@ -497,7 +497,7 @@
                                     </div>
                                     <div class="score-control">
                                         <input type="range" id="eval-range-test" data-sync-num="eval-score-test" min="0" max="40" step="0.5" value="0" class="score-range no-print" aria-label="Kéo điểm Chuyên môn">
-                                        <input type="number" id="eval-score-test" data-sync-range="eval-range-test" min="0" max="40" step="0.5" placeholder="0–40" class="input score-num-input">
+                                        <input type="number" id="eval-score-test" data-sync-range="eval-range-test" min="0" max="40" step="any" placeholder="0–40" class="input score-num-input">
                                     </div>
                                     <div id="suggested-test-score-row" class="hidden no-print" style="margin-top:0.35rem;">
                                         <button type="button" id="btn-apply-suggested-test" class="btn btn-subtle btn-sm"></button>
@@ -511,7 +511,7 @@
                                     </div>
                                     <div class="score-control">
                                         <input type="range" id="eval-range-exp" data-sync-num="eval-score-exp" min="0" max="20" step="0.5" value="0" class="score-range no-print" aria-label="Kéo điểm Phối hợp">
-                                        <input type="number" id="eval-score-exp" data-sync-range="eval-range-exp" min="0" max="20" step="0.5" placeholder="0–20" class="input score-num-input">
+                                        <input type="number" id="eval-score-exp" data-sync-range="eval-range-exp" min="0" max="20" step="any" placeholder="0–20" class="input score-num-input">
                                     </div>
                                 </div>
 
@@ -522,7 +522,7 @@
                                     </div>
                                     <div class="score-control">
                                         <input type="range" id="eval-range-fit" data-sync-num="eval-score-fit" min="0" max="10" step="0.5" value="0" class="score-range no-print" aria-label="Kéo điểm Định hướng">
-                                        <input type="number" id="eval-score-fit" data-sync-range="eval-range-fit" min="0" max="10" step="0.5" placeholder="0–10" class="input score-num-input">
+                                        <input type="number" id="eval-score-fit" data-sync-range="eval-range-fit" min="0" max="10" step="any" placeholder="0–10" class="input score-num-input">
                                     </div>
                                 </div>
 
@@ -535,7 +535,7 @@
                                     </div>
                                     <div class="score-control">
                                         <input type="range" id="eval-range-total" data-sync-num="eval-total-score" min="0" max="100" step="0.5" value="0" class="score-range no-print" aria-label="Kéo Tổng điểm">
-                                        <input type="number" id="eval-total-score" data-sync-range="eval-range-total" min="0" max="100" step="0.5" placeholder="0" class="input score-num-input" style="background:var(--navy-soft);border-color:var(--navy-main);">
+                                        <input type="number" id="eval-total-score" data-sync-range="eval-range-total" min="0" max="100" step="any" placeholder="0" class="input score-num-input" style="background:var(--navy-soft);border-color:var(--navy-main);">
                                     </div>
                                     <div id="eval-threshold-badge" class="text-xs" style="margin-top:0.35rem;"></div>
                                 </div>

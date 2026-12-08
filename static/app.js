@@ -3710,13 +3710,13 @@ function openKpiEditModal(r) {
       <div class="form-grid">
         ${kpiFields.map(([k, lbl, max]) => {
           const val = Number(r[k] || 0);
-          const pct = Math.round((Math.min(max, Math.max(0, val)) / max) * 100);
+          const pct = Math.round((Math.min(max, Math.max(0, val)) / max) * 1000) / 10;
           return `
           <div class="form-field">
             <label>${esc(lbl)}</label>
             <div class="score-control">
               <input type="range" min="0" max="${max}" step="0.5" value="${val}" data-kpi-range="${k}" class="score-range" style="--pct:${pct}%"/>
-              <input type="number" step="0.5" min="0" max="${max}" class="text-input score-num-input" name="${k}" value="${r[k]}"/>
+              <input type="number" step="any" min="0" max="${max}" class="text-input score-num-input" name="${k}" value="${r[k] ?? 0}"/>
             </div>
           </div>`;
         }).join("")}
@@ -3749,18 +3749,18 @@ function openKpiEditModal(r) {
     document.getElementById("kpi-preview-total").textContent = fmtScore(sum);
     document.getElementById("kpi-preview-grade").textContent = g;
   }
-  form.addEventListener("input", (ev) => {
+  const syncKpiSliderEvent = (ev) => {
     const tgt = ev.target;
     const setPct = (el) => {
       const m = parseFloat(el.max || "100") || 100;
       const v = Math.min(m, Math.max(0, parseFloat(el.value) || 0));
-      el.style.setProperty("--pct", `${Math.round((v / m) * 100)}%`);
+      el.style.setProperty("--pct", `${Math.round((v / m) * 1000) / 10}%`);
     };
     if (tgt.dataset && tgt.dataset.kpiRange) {
       setPct(tgt);
       const numInp = form.querySelector(`input[name="${tgt.dataset.kpiRange}"]`);
       if (numInp) numInp.value = tgt.value;
-    } else if (tgt.name && tgt.name.startsWith("c")) {
+    } else if (tgt.name && /^c\d+_/.test(tgt.name)) {
       const rangeInp = form.querySelector(`input[data-kpi-range="${tgt.name}"]`);
       if (rangeInp) {
         const v = parseFloat(tgt.value);
@@ -3770,7 +3770,9 @@ function openKpiEditModal(r) {
       }
     }
     updatePreview();
-  });
+  };
+  form.addEventListener("input", syncKpiSliderEvent);
+  form.addEventListener("change", syncKpiSliderEvent);
 
   form.onsubmit = async (ev) => {
     ev.preventDefault();
