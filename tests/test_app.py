@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -37,6 +38,10 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         d = r.json()
         self.assertEqual(d["stats"]["active_employees"], 0)
         self.assertEqual(d["stats"]["pending_requests"], 0)
+        boot = self.client.get("/api/bootstrap").json()
+        self.assertIn("dashboard", boot)
+        self.assertEqual(boot["employees"], [])
+        self.assertEqual(boot["months"], [])
 
     def test_02_recruitment_mount_and_bridge_sync_and_hire(self):
         # Verify mounted recruitment web works
@@ -247,8 +252,8 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
 
         mem_db = sqlite3.connect(":memory:", check_same_thread=False)
 
-        def fake_urlopen(req, timeout=15.0):
-            payload = json.loads(req.data.decode("utf-8"))
+        def fake_send_http(self_conn, req_body, req_headers):
+            payload = json.loads(req_body.decode("utf-8"))
             results = []
             for item in payload.get("requests", []):
                 if item.get("type") == "close":
@@ -304,24 +309,12 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
                 except Exception as exc:
                     results.append({"type": "error", "error": {"message": str(exc)}})
 
-            resp_bytes = json.dumps({"results": results}).encode("utf-8")
-
-            class _Resp:
-                def read(self_inner):
-                    return resp_bytes
-
-                def __enter__(self_inner):
-                    return self_inner
-
-                def __exit__(self_inner, *args):
-                    return False
-
-            return _Resp()
+            return json.dumps({"results": results}).encode("utf-8")
 
         os.environ["TURSO_DATABASE_URL"] = "libsql://demo-adn.turso.io"
         os.environ["TURSO_AUTH_TOKEN"] = "tok_test_123"
         try:
-            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            with mock.patch("app.turso_http.TursoConnection._send_http", autospec=True, side_effect=fake_send_http):
                 conn = db_mod.get_conn()
                 db_mod.init_schema(conn)
                 conn.close()
@@ -352,6 +345,1019 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
             os.environ.pop("TURSO_DATABASE_URL", None)
             os.environ.pop("TURSO_AUTH_TOKEN", None)
             mem_db.close()
+
+    def test_08_employee_bulk_import_managers_and_contacts(self):
+        res = self.client.post("/api/employees/import", json={
+            "update_existing": True,
+            "rows": [
+                {
+                    "code": "QL-01",
+                    "full_name": "Nguyễn Quốc Bảo",
+                    "department": "Ban Giám đốc",
+                    "position": "Giám đốc điều hành",
+                    "phone": "909111222",
+                    "email": "bao@company.vn",
+                    "contact_other": "Zalo 0909111222 • FB fb.com/bao",
+                    "base_salary": "25.000.000",
+                    "allowance": "3.000.000",
+                },
+                {
+                    "full_name": "Lê Thu Hà",
+                    "department": "Phòng Kế toán",
+                    "position": "Trưởng phòng Kế toán",
+                    "phone": "0987654321",
+                    "contact_other": "Zalo 0987654321",
+                },
+            ],
+        })
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["created"], 2)
+
+        # Search by position or contact_other
+        mgrs = self.client.get("/api/employees?search=Giám%20đốc").json()
+        self.assertEqual(len(mgrs), 1)
+        self.assertEqual(mgrs[0]["phone"], "0909111222")
+        self.assertEqual(mgrs[0]["contact_other"], "Zalo 0909111222 • FB fb.com/bao")
+        self.assertEqual(mgrs[0]["base_salary"], 25000000)
+
+        # Re-import with update_existing=True updates matched phone, False skips
+        upd = self.client.post("/api/employees/import", json={
+            "update_existing": True,
+            "rows": [{"full_name": "Lê Thu Hà", "phone": "0987654321", "position": "Kế toán trưởng"}],
+        }).json()
+        self.assertEqual(upd["updated"], 1)
+
+        skp = self.client.post("/api/employees/import", json={
+            "update_existing": False,
+            "rows": [{"code": "QL-01", "full_name": "Nguyễn Quốc Bảo"}],
+        }).json()
+        self.assertEqual(skp["skipped"], 1)
+
+    def test_09_public_request_portal_isolation_and_submit(self):
+        os.environ["HR_ACCESS_USER"] = "admin"
+        os.environ["HR_ACCESS_PASSWORD"] = "lock2026"
+        token = base64.b64encode(b"admin:lock2026").decode("ascii")
+        hdrs = {"Authorization": f"Basic {token}"}
+        try:
+            # Create a manager and a subordinate reporting to that manager
+            mgr_create = self.client.post("/api/employees", json={
+                "code": "TP-01",
+                "full_name": "Trần Trưởng Phòng",
+                "department": "Phòng Kinh doanh",
+                "position": "Trưởng phòng Kinh doanh",
+                "phone": "0911222333",
+            }, headers=hdrs).json()
+            staff_create = self.client.post("/api/employees", json={
+                "code": "NV-01",
+                "full_name": "Đỗ Nhân Viên",
+                "department": "Phòng Kinh doanh",
+                "position": "Nhân viên Kinh doanh",
+                "manager_name": "Trần Trưởng Phòng",
+                "phone": "0944555666",
+            }, headers=hdrs).json()
+
+            # Both public portals stay open, while Admin HR & Employees API stay locked (401)
+            self.assertEqual(self.client.get("/nop-don/").status_code, 200)
+            self.assertEqual(self.client.get("/quan-ly/").status_code, 200)
+            self.assertEqual(self.client.get("/").status_code, 401)
+            self.assertEqual(self.client.get("/api/employees").status_code, 401)
+            self.assertEqual(self.client.get("/api/requests").status_code, 401)
+
+            # Subordinate submits leave request via /nop-don/ -> starts at "Chờ quản lý duyệt"
+            sub = self.client.post("/api/public/requests", json={
+                "employee_code": "NV-01",
+                "full_name": "Đỗ Nhân Viên",
+                "phone": "0944555666",
+                "request_type": "Đơn xin nghỉ phép",
+                "sub_type": "Nghỉ việc riêng không lương",
+                "start_date": "2026-12-08",
+                "end_date": "2026-12-09",
+                "days_or_hours": 2,
+                "duration_text": "2 ngày",
+                "reason": "Việc gia đình",
+            })
+            self.assertEqual(sub.status_code, 200)
+            req_id = sub.json()["request_id"]
+            self.assertEqual(sub.json()["status"], "Chờ quản lý duyệt")
+            self.assertEqual(sub.json()["manager_approver"], "Trần Trưởng Phòng")
+
+            # Admin dashboard does NOT count unapproved-by-manager requests as pending HCNS approval
+            dash_before = self.client.get("/api/dashboard?month=2026-12", headers=hdrs).json()
+            self.assertEqual(dash_before["stats"]["pending_requests"], 0)
+
+            # Non-manager employee cannot log into /quan-ly/
+            non_mgr = self.client.post("/api/public/manager/login", json={"code_or_name": "NV-01", "phone": "0944555666"})
+            self.assertEqual(non_mgr.status_code, 403)
+
+            # Direct manager logs into /quan-ly/ and sees ONLY their team member & pending request
+            mgr_login = self.client.post("/api/public/manager/login", json={"code_or_name": "TP-01", "phone": "0911222333"})
+            self.assertEqual(mgr_login.status_code, 200)
+            mgr_token = mgr_login.json()["token"]
+            self.assertEqual([m["code"] for m in mgr_login.json()["team_members"]], ["NV-01"])
+
+            mgr_hdrs = {"X-Manager-Token": mgr_token}
+            team_reqs = self.client.get("/api/public/manager/requests", headers=mgr_hdrs).json()["rows"]
+            self.assertEqual(len(team_reqs), 1)
+            self.assertEqual(team_reqs[0]["status"], "Chờ quản lý duyệt")
+
+            # Manager approves & forwards to main HR web -> becomes "Chờ duyệt"
+            mgr_dec = self.client.post(f"/api/public/manager/requests/{req_id}/decision", json={
+                "action": "approve",
+                "note": "Đồng ý cho nghỉ 2 ngày",
+            }, headers=mgr_hdrs)
+            self.assertEqual(mgr_dec.status_code, 200)
+            self.assertEqual(mgr_dec.json()["status"], "Chờ duyệt")
+
+            # Now Admin dashboard shows 1 pending request, and employee status check reflects it
+            dash_after = self.client.get("/api/dashboard?month=2026-12", headers=hdrs).json()
+            self.assertEqual(dash_after["stats"]["pending_requests"], 1)
+            good_lk = self.client.post("/api/public/request-status", json={"request_id": req_id, "verify": "0944555666"})
+            self.assertEqual(good_lk.status_code, 200)
+            self.assertEqual(good_lk.json()["status"], "Chờ duyệt")
+            self.assertEqual(good_lk.json()["manager_approver"], "Trần Trưởng Phòng")
+
+            # Admin approves -> updates monthly attendance
+            rev = self.client.post(f"/api/requests/{req_id}/review", json={"status": "Đã duyệt", "review_note": "OK"}, headers=hdrs)
+            self.assertEqual(rev.status_code, 200)
+            att_rows = self.client.get("/api/attendance?month=2026-12", headers=hdrs).json()
+            nv_att = [r for r in att_rows if r["emp_code"] == "NV-01"][0]
+            self.assertEqual(nv_att["unpaid_leave_days"], 2)
+            self.assertEqual(nv_att["actual_days"], 24)
+
+            # Manager can also submit directly on behalf of subordinate -> goes straight to "Chờ duyệt"
+            mgr_sub = self.client.post("/api/public/manager/submit-request", json={
+                "employee_id": staff_create["id"],
+                "request_type": "Đơn xin đi muộn/về sớm",
+                "sub_type": "Xin đi muộn",
+                "start_date": "2026-12-10",
+                "days_or_hours": 1,
+                "duration_text": "1 giờ",
+                "reason": "Kẹt xe",
+            }, headers=mgr_hdrs)
+            self.assertEqual(mgr_sub.status_code, 200)
+            self.assertEqual(mgr_sub.json()["status"], "Chờ duyệt")
+        finally:
+            os.environ.pop("HR_ACCESS_USER", None)
+            os.environ.pop("HR_ACCESS_PASSWORD", None)
+
+    def test_10_cv_extraction_docx_and_text(self):
+        # Build minimal .docx CV in memory
+        doc_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p><w:r><w:t>Họ và tên: Phạm Hoàng Anh</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Ngày sinh: 15/08/1998</w:t></w:r></w:p>
+            <w:p><w:r><w:t>SĐT: 0976 543 210</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Email: hoanganh98@gmail.com</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Địa chỉ: Thanh Trì, Hà Nội</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Vị trí ứng tuyển: Nhân viên Kinh doanh</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Học vấn: Đại học Kinh tế Quốc dân — Quản trị kinh doanh</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Kinh nghiệm làm việc: 2 năm tư vấn bán hàng ô tô tại Hà Nội (nguồn TopCV).</w:t></w:r></w:p>
+          </w:body>
+        </w:document>"""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("word/document.xml", doc_xml.encode("utf-8"))
+
+        r_docx = self.client.post(
+            "/api/tuyen-dung/extract-cv",
+            files={"file": ("cv_hoang_anh.docx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        )
+        self.assertEqual(r_docx.status_code, 200)
+        f = r_docx.json()["fields"]
+        self.assertEqual(f["name"], "Phạm Hoàng Anh")
+        self.assertEqual(f["phone"], "0976543210")
+        self.assertEqual(f["email"], "hoanganh98@gmail.com")
+        self.assertEqual(f["dob"], "15/08/1998")
+        self.assertIn("Thanh Trì", f["address"])
+        self.assertEqual(f["position"], "Nhân viên Kinh doanh")
+        self.assertEqual(f["channel"], "TopCV")
+        self.assertIn("Kinh tế Quốc dân", f["education"])
+        self.assertIn("tư vấn bán hàng", f["experience"])
+        self.assertNotIn("hoanganh98@gmail.com", f["note"])
+
+        # Image upload signals browser OCR when GEMINI_API_KEY is unset
+        r_img = self.client.post(
+            "/api/tuyen-dung/extract-cv",
+            files={"file": ("photo.jpg", b"\xff\xd8\xff\xe0demo", "image/jpeg")},
+        )
+        self.assertEqual(r_img.status_code, 200)
+        self.assertTrue(r_img.json()["needs_browser_ocr"])
+
+        # Text parse endpoint extracts concise core fields including address and email
+        r_txt = self.client.post("/api/tuyen-dung/parse-cv-text", json={
+            "text": (
+                "Vũ Minh Khang\nNăm sinh: 1996\n0912345678\nEmail: khang.vu@gmail.com\n"
+                "Ứng tuyển: Kế toán tổng hợp\nMê Linh, Hà Nội\n"
+                "Kỹ năng\nGiao tiếp tốt, chịu được áp lực công việc cao"
+            )
+        })
+        self.assertEqual(r_txt.status_code, 200)
+        rf = r_txt.json()["fields"]
+        self.assertEqual(rf["name"], "Vũ Minh Khang")
+        self.assertEqual(rf["phone"], "0912345678")
+        self.assertEqual(rf["email"], "khang.vu@gmail.com")
+        self.assertEqual(rf["address"], "Mê Linh, Hà Nội")
+        self.assertEqual(rf["note"], "")
+
+    def test_11_clear_employees_and_reset_all_data(self):
+        # 1) Create employee without supplying code, plus contract, request, and recruitment candidate
+        r_emp = self.client.post("/api/employees", json={
+            "full_name": "Nguyễn Thị Clear Test",
+            "department": "CN Thanh Trì",
+            "position": "Nhân viên Kinh doanh",
+            "phone": "0988777666",
+            "base_salary": 9000000,
+        })
+        self.assertEqual(r_emp.status_code, 200)
+        emp_id = r_emp.json()["id"]
+
+        r_cand = self.client.post("/api/candidates", json={
+            "full_name": "Ứng viên Clear",
+            "department": "CN Thanh Trì",
+            "position": "Nhân viên Kinh doanh",
+            "stage": "Đã tuyển",
+        })
+        self.assertEqual(r_cand.status_code, 200)
+
+        r_td = self.client.post("/api/tuyen-dung/sync", json={
+            "data": [{
+                "id": "TD-CLEAR-1",
+                "name": "Ứng viên TD Clear",
+                "phone": "0911222333",
+                "position": "Kinh doanh",
+                "updatedAtTs": int(time.time() * 1000),
+            }]
+        })
+        self.assertEqual(r_td.status_code, 200)
+
+        r_req = self.client.post("/api/requests", json={
+            "employee_id": emp_id,
+            "request_type": "Đơn xin nghỉ phép",
+            "start_date": "2026-12-12",
+            "days": 1,
+            "reason": "Việc riêng",
+        })
+        self.assertEqual(r_req.status_code, 200)
+
+        # 2) Clear all employees only
+        clr = self.client.delete("/api/employees")
+        self.assertEqual(clr.status_code, 200)
+        self.assertTrue(clr.json()["ok"])
+        self.assertGreaterEqual(clr.json()["deleted"], 1)
+        self.assertEqual(self.client.get("/api/employees").json(), [])
+        self.assertEqual(self.client.get("/api/requests").json(), [])
+        self.assertEqual(len(self.client.get("/api/tuyen-dung/workspace").json()["data"]), 1)
+
+        # 3) Reset all system data
+        self.client.post("/api/employees", json={
+            "full_name": "Lê Văn Reset",
+            "department": "Phòng HCNS",
+            "position": "Hành chính - Nhân sự",
+        })
+        rst = self.client.delete("/api/system/reset-data")
+        self.assertEqual(rst.status_code, 200)
+        self.assertTrue(rst.json()["ok"])
+        self.assertEqual(self.client.get("/api/employees").json(), [])
+        self.assertEqual(self.client.get("/api/candidates").json(), [])
+        self.assertEqual(self.client.get("/api/contracts").json(), [])
+        self.assertEqual(self.client.get("/api/requests").json(), [])
+        self.assertEqual(self.client.get("/api/tuyen-dung/workspace").json()["data"], [])
+
+    def test_12_employee_spellcheck_and_normalization(self):
+        # Test automatic normalization & spellcheck on bulk import
+        imp = self.client.post("/api/employees/import", json={
+            "update_existing": True,
+            "rows": [
+                {
+                    "full_name": "PHẠM  THUỲ   LINH",
+                    "department": "chi nhánh mê linh",
+                    "position": "Ngân viên kinh doanh",
+                    "dob": "33240.0",
+                    "phone": "356077633",
+                    "email": "Changthunguyen.N01@gmail,com",
+                    "contact_other": "Nguyễn kiều Oanh.sđt 0375208168",
+                    "address": "Thông Trung Hậu Đoài, xã nôi bài , hà nội",
+                    "join_date": "05/2022",
+                },
+                {
+                    "full_name": "nguyễn văn tiệp",
+                    "department": "Nam Định",
+                    "position": "pkd",
+                    "email": "nguyennang99nd@igmail.com",
+                    "phone": "0973 754 811",
+                    "contact_other": "Vợ.sdt: 0932264235",
+                },
+            ],
+        })
+        self.assertEqual(imp.status_code, 200)
+        self.assertEqual(imp.json()["created"], 2)
+
+        emps = self.client.get("/api/employees").json()
+        e1 = next(e for e in emps if e["phone"] == "0356077633")
+        self.assertEqual(e1["full_name"], "Phạm Thuỳ Linh")
+        self.assertEqual(e1["department"], "CN Mê Linh")
+        self.assertEqual(e1["position"], "Nhân viên Kinh doanh")
+        self.assertEqual(e1["dob"], "1991-01-02")
+        self.assertEqual(e1["email"], "changthunguyen.n01@gmail.com")
+        self.assertEqual(e1["contact_other"], "Nguyễn Kiều Oanh - 0375208168")
+        self.assertIn("Thôn Trung Hậu Đoài", e1["address"])
+        self.assertIn("Nội Bài", e1["address"])
+        self.assertEqual(e1["join_date"], "2022-05")
+
+        e2 = next(e for e in emps if e["phone"] == "0973754811")
+        self.assertEqual(e2["full_name"], "Nguyễn Văn Tiệp")
+        self.assertEqual(e2["department"], "CN Nam Định")
+        self.assertEqual(e2["position"], "Nhân viên Kinh doanh")
+        self.assertEqual(e2["email"], "nguyennang99nd@gmail.com")
+        self.assertEqual(e2["contact_other"], "Vợ - 0932264235")
+
+        # Also verify manual normalize endpoint fixes pre-existing messy DB rows
+        res_norm = self.client.post("/api/employees/normalize")
+        self.assertEqual(res_norm.status_code, 200)
+        self.assertTrue(res_norm.json()["ok"])
+
+    def test_13_request_double_review_rollback_multimonth_and_excused_late(self):
+        emp = self.client.post("/api/employees", json={
+            "full_name": "Ngô Thị Kiểm Thử",
+            "department": "CN Thanh Trì",
+            "position": "Nhân viên Kinh doanh",
+            "phone": "0912000111",
+        }).json()
+        emp_id = emp["id"]
+
+        # Multi-month unpaid leave (2026-11-30 to 2026-12-01 = 2 days -> 1 day Nov, 1 day Dec)
+        req = self.client.post("/api/requests", json={
+            "employee_id": emp_id,
+            "request_type": "Đơn xin nghỉ phép",
+            "sub_type": "Nghỉ việc riêng không lương",
+            "start_date": "2026-11-30",
+            "end_date": "2026-12-01",
+            "days_or_hours": 2,
+            "reason": "Việc gia đình",
+        }).json()
+
+        r1 = self.client.post(f"/api/requests/{req['id']}/review", json={"status": "Đã duyệt"})
+        self.assertEqual(r1.status_code, 200)
+
+        # Double approve is blocked (400)
+        r2 = self.client.post(f"/api/requests/{req['id']}/review", json={"status": "Đã duyệt"})
+        self.assertEqual(r2.status_code, 400)
+
+        nov = [a for a in self.client.get("/api/attendance?month=2026-11").json() if a["employee_id"] == emp_id][0]
+        dec = [a for a in self.client.get("/api/attendance?month=2026-12").json() if a["employee_id"] == emp_id][0]
+        self.assertEqual(nov["unpaid_leave_days"], 1.0)
+        self.assertEqual(nov["actual_days"], 25.0)
+        self.assertEqual(dec["unpaid_leave_days"], 1.0)
+        self.assertEqual(dec["actual_days"], 25.0)
+
+        # Rejecting an already-approved request rolls back attendance
+        r3 = self.client.post(f"/api/requests/{req['id']}/review", json={"status": "Từ chối"})
+        self.assertEqual(r3.status_code, 200)
+        nov_after = [a for a in self.client.get("/api/attendance?month=2026-11").json() if a["employee_id"] == emp_id][0]
+        dec_after = [a for a in self.client.get("/api/attendance?month=2026-12").json() if a["employee_id"] == emp_id][0]
+        self.assertEqual(nov_after["unpaid_leave_days"], 0.0)
+        self.assertEqual(nov_after["actual_days"], 26.0)
+        self.assertEqual(dec_after["unpaid_leave_days"], 0.0)
+        self.assertEqual(dec_after["actual_days"], 26.0)
+
+        # Approved late/early request does NOT increment unexcused late_count
+        late_req = self.client.post("/api/requests", json={
+            "employee_id": emp_id,
+            "request_type": "Đơn xin đi muộn/về sớm",
+            "sub_type": "Xin đi muộn",
+            "start_date": "2026-12-03",
+            "days_or_hours": 1,
+            "reason": "Hỏng xe",
+        }).json()
+        self.assertEqual(self.client.post(f"/api/requests/{late_req['id']}/review", json={"status": "Đã duyệt"}).status_code, 200)
+        dec_late = [a for a in self.client.get("/api/attendance?month=2026-12").json() if a["employee_id"] == emp_id][0]
+        self.assertEqual(dec_late["late_count"], 0)
+
+    def test_14_payroll_lock_protection_and_kpi_validation(self):
+        self.client.delete("/api/system/reset-data")
+        emp = self.client.post("/api/employees", json={
+            "full_name": "Trần Lương Chuẩn",
+            "department": "CN Chương Mỹ",
+            "position": "Nhân viên Kinh doanh",
+            "base_salary": 10000000,
+            "allowance": 1000000,
+        }).json()
+        emp_id = emp["id"]
+
+        # init_kpi_month creates unranked rows (doesn't inflate branch avg to 70)
+        self.client.post("/api/kpi/init-month?month=2026-12")
+        kpi_data = self.client.get("/api/kpi?month=2026-12").json()
+        self.assertEqual(kpi_data["records"][0]["unranked"], 1)
+        self.assertEqual(kpi_data["branch_summary"][0]["avg_score"], 0.0)
+
+        # Out-of-bounds KPI score is rejected (422)
+        bad_kpi = self.client.post("/api/kpi", json={
+            "month": "2026-12", "employee_id": emp_id, "c1_sales": 99,
+        })
+        self.assertEqual(bad_kpi.status_code, 422)
+
+        # Calculate payroll, lock as Đã chi trả, then verify calculate(force=False) protects it
+        calc1 = self.client.post("/api/payroll/calculate", json={"month": "2026-12"}).json()
+        self.assertEqual(calc1["calculated"], 1)
+        self.assertEqual(calc1["missing_attendance"], 1)
+        self.client.post("/api/payroll/status", json={"month": "2026-12", "status": "Đã chi trả"})
+
+        # Change employee salary and recalculate without force -> skipped
+        self.client.put(f"/api/employees/{emp_id}", json={
+            "full_name": "Trần Lương Chuẩn",
+            "department": "CN Chương Mỹ",
+            "position": "Nhân viên Kinh doanh",
+            "base_salary": 20000000,
+            "allowance": 1000000,
+        })
+        calc2 = self.client.post("/api/payroll/calculate", json={"month": "2026-12", "force": False}).json()
+        self.assertEqual(calc2["calculated"], 0)
+        self.assertEqual(calc2["skipped_locked"], 1)
+
+        # Recalculate with force=True updates it
+        calc3 = self.client.post("/api/payroll/calculate", json={"month": "2026-12", "force": True}).json()
+        self.assertEqual(calc3["calculated"], 1)
+
+    def test_15_manager_pin_unique_code_backup_audit_and_xss(self):
+        self.client.delete("/api/system/reset-data")
+        # Import custom code ADN-005 first, then create employee without code -> ADN-006 (no UNIQUE collision)
+        self.client.post("/api/employees/import", json={
+            "rows": [{"code": "ADN-005", "full_name": "Lê Mã Năm", "department": "CN Mê Linh", "position": "Nhân viên Kinh doanh"}]
+        })
+        created = self.client.post("/api/employees", json={
+            "full_name": "Phạm Mã Sáu",
+            "department": "CN Mê Linh",
+            "position": "Nhân viên Kinh doanh",
+        }).json()
+        self.assertEqual(created["code"], "ADN-006")
+
+        # Manager with PIN set requires PIN on /api/public/manager/login
+        self.client.post("/api/employees", json={
+            "code": "QL-PIN",
+            "full_name": "Hoàng Quản Lý",
+            "department": "CN Mê Linh",
+            "position": "Trưởng phòng",
+            "phone": "0909888777",
+            "manager_pin": "2468",
+        })
+        no_pin = self.client.post("/api/public/manager/login", json={"code_or_name": "QL-PIN", "phone": "0909888777"})
+        self.assertEqual(no_pin.status_code, 401)
+        bad_pin = self.client.post("/api/public/manager/login", json={"code_or_name": "QL-PIN", "phone": "0909888777", "pin": "0000"})
+        self.assertEqual(bad_pin.status_code, 401)
+        ok_pin = self.client.post("/api/public/manager/login", json={"code_or_name": "QL-PIN", "phone": "0909888777", "pin": "2468"})
+        self.assertEqual(ok_pin.status_code, 200)
+        self.assertTrue(ok_pin.json()["has_pin"])
+
+        # Change PIN via manager portal token
+        tok = ok_pin.json()["token"]
+        chg = self.client.post("/api/public/manager/set-pin", json={"pin": "9999"}, headers={"X-Manager-Token": tok})
+        self.assertEqual(chg.status_code, 200)
+        ok_new = self.client.post("/api/public/manager/login", json={"code_or_name": "QL-PIN", "phone": "0909888777", "pin": "9999"})
+        self.assertEqual(ok_new.status_code, 200)
+
+        # Backup JSON hides manager_pin_hash & Audit logs exist
+        bkp = self.client.get("/api/system/backup-json")
+        self.assertEqual(bkp.status_code, 200)
+        bkp_json = bkp.json()
+        self.assertIn("employees", bkp_json["tables"])
+        for e in bkp_json["tables"]["employees"]:
+            self.assertNotIn("manager_pin_hash", e)
+
+        logs = self.client.get("/api/audit-logs?limit=20").json()
+        self.assertGreaterEqual(len(logs), 1)
+
+        # Verify nop-don HTML contains esc() helper
+        nop = self.client.get("/nop-don/")
+        self.assertEqual(nop.status_code, 200)
+        self.assertIn("function esc(val)", nop.text)
+
+    def test_16_email_notification_and_manager_magic_link(self):
+        self.client.delete("/api/system/reset-data")
+        # Create manager WITH PIN and email + subordinate
+        self.client.post("/api/employees", json={
+            "code": "QL-MAIL",
+            "full_name": "Nguyễn Quản Lý Mail",
+            "department": "CN Nam Định",
+            "position": "Trưởng phòng Kinh doanh",
+            "phone": "0911000222",
+            "email": "quanly.nd@autodongnam.vn",
+            "manager_pin": "7788",
+        })
+        nv_res = self.client.post("/api/employees", json={
+            "code": "NV-MAIL",
+            "full_name": "Lê Nhân Viên Mail",
+            "department": "CN Nam Định",
+            "position": "Nhân viên Kinh doanh",
+            "manager_name": "Nguyễn Quản Lý Mail",
+            "phone": "0922000333",
+            "email": "nhanvien.nd@autodongnam.vn",
+        })
+        nv_id = nv_res.json()["id"]
+
+        # Configure SMTP settings via admin API
+        save_cfg = self.client.post("/api/system/email-settings", json={
+            "enabled": True,
+            "provider": "smtp",
+            "smtp_host": "smtp.gmail.com",
+            "smtp_port": 465,
+            "smtp_user": "hr-bot@autodongnam.vn",
+            "smtp_password": "app_password_secret",
+            "public_base_url": "https://hr.autodongnam.vn",
+        })
+        self.assertEqual(save_cfg.status_code, 200)
+        cfg_get = self.client.get("/api/system/email-settings").json()
+        self.assertTrue(cfg_get["enabled"])
+        self.assertTrue(cfg_get["has_smtp_password"])
+        self.assertNotIn("smtp_password", cfg_get)
+
+        sent_messages = []
+
+        class FakeSMTPSSL:
+            def __init__(self, host, port, timeout=15):
+                self.host = host
+                self.port = port
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def login(self, user, pwd):
+                self.user = user
+
+            def send_message(self, msg):
+                sent_messages.append(msg)
+
+        with mock.patch("app.mailer.smtplib.SMTP_SSL", FakeSMTPSSL):
+            sub = self.client.post("/api/public/requests", json={
+                "employee_code": "NV-MAIL",
+                "full_name": "Lê Nhân Viên Mail",
+                "phone": "0922000333",
+                "request_type": "Đơn xin nghỉ phép",
+                "sub_type": "Nghỉ phép năm (hưởng lương)",
+                "start_date": "2026-12-15",
+                "end_date": "2026-12-15",
+                "days_or_hours": 1,
+                "reason": "Về quê có việc gia đình",
+            })
+        self.assertEqual(sub.status_code, 200)
+        sub_data = sub.json()
+        self.assertTrue(sub_data["email_notification"]["queued"])
+        self.assertEqual(len(sent_messages), 1)
+
+        msg = sent_messages[0]
+        self.assertEqual(msg["To"], "quanly.nd@autodongnam.vn")
+        self.assertIn("Lê Nhân Viên Mail", msg["Subject"])
+
+        html_part = msg.get_body(preferencelist=("html",)).get_content()
+        import re as _re
+        m_link = _re.search(r"https://hr\.autodongnam\.vn/quan-ly/\?ml=([^&\"]+)(?:&amp;|&)req_id=(\d+)", html_part)
+        self.assertIsNotNone(m_link, f"Magic link missing in email HTML: {html_part}")
+        magic_token = m_link.group(1)
+        target_req_id = int(m_link.group(2))
+        self.assertEqual(target_req_id, sub_data["request_id"])
+
+        # Manager clicks the link -> auto-login without name, phone, or PIN
+        ml_login = self.client.post("/api/public/manager/magic-login", json={"token": magic_token})
+        self.assertEqual(ml_login.status_code, 200)
+        ml_body = ml_login.json()
+        self.assertEqual(ml_body["manager"]["code"], "QL-MAIL")
+        mgr_hdrs = {"X-Manager-Token": ml_body["token"]}
+
+        # Approve directly using the session obtained from magic link (and sends status email to employee)
+        with mock.patch("app.mailer.smtplib.SMTP_SSL", FakeSMTPSSL):
+            dec = self.client.post(
+                f"/api/public/manager/requests/{target_req_id}/decision",
+                json={"action": "approve", "note": "Duyệt qua email"},
+                headers=mgr_hdrs,
+            )
+            self.assertEqual(dec.status_code, 200)
+            self.assertEqual(dec.json()["status"], "Chờ duyệt")
+
+            # HCNS final approval also notifies employee via email
+            hcns_rev = self.client.post(
+                f"/api/requests/{target_req_id}/review",
+                json={"status": "Đã duyệt", "review_note": "HCNS đã duyệt"},
+            )
+            self.assertEqual(hcns_rev.status_code, 200)
+
+        self.assertEqual(len(sent_messages), 3)
+        self.assertEqual(sent_messages[1]["To"], "nhanvien.nd@autodongnam.vn")
+        self.assertEqual(sent_messages[2]["To"], "nhanvien.nd@autodongnam.vn")
+        self.assertIn("ĐÃ ĐƯỢC DUYỆT", sent_messages[2]["Subject"])
+
+        # Tampered magic link is rejected
+        bad_ml = self.client.post("/api/public/manager/magic-login", json={"token": magic_token + "x"})
+        self.assertEqual(bad_ml.status_code, 401)
+
+        # Verify GET /api/system/email-settings exposes last_email_log
+        sys_cfg = self.client.get("/api/system/email-settings").json()
+        self.assertIsNotNone(sys_cfg.get("last_email_log"))
+        self.assertEqual(sys_cfg["last_email_log"]["action"], "email_sent")
+
+        # Verify GMAIL_WEBHOOK_URL overrides SMTP over HTTPS (for Render Free)
+        webhook_calls = []
+
+        class FakeWebhookResp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return b'{"ok": true}'
+
+        def fake_urlopen(req, timeout=20):
+            webhook_calls.append({"url": req.full_url, "body": json.loads(req.data.decode("utf-8"))})
+            return FakeWebhookResp()
+
+        with mock.patch.dict(os.environ, {"GMAIL_WEBHOOK_URL": "https://script.google.com/macros/s/demo/exec", "GMAIL_WEBHOOK_SECRET": "sec123"}):
+            with mock.patch("app.mailer.urllib.request.urlopen", side_effect=fake_urlopen):
+                hook_res = self.client.post("/api/system/email-settings/test", json={"to_email": "test@autodongnam.vn"})
+                self.assertEqual(hook_res.status_code, 200)
+                qdtv_res = self.client.post(f"/api/employees/{nv_id}/send-resignation-decision", json={
+                    "doc_no": "041226/QĐTV",
+                    "sign_date": "2026-12-04",
+                    "effective_date": "2026-12-10",
+                    "reason": "Theo nguyện vọng cá nhân",
+                })
+                self.assertEqual(qdtv_res.status_code, 200)
+        self.assertEqual(len(webhook_calls), 2)
+        self.assertEqual(webhook_calls[0]["body"]["to"], "test@autodongnam.vn")
+        self.assertEqual(webhook_calls[0]["body"]["secret"], "sec123")
+        self.assertEqual(webhook_calls[1]["body"]["to"], "nhanvien.nd@autodongnam.vn")
+        self.assertIn("041226/QĐTV", webhook_calls[1]["body"]["subject"])
+        self.assertIn("Lê Nhân Viên Mail", webhook_calls[1]["body"]["html"])
+
+        # HTML login redirect from Apps Script (Who has access != Anyone) must fail instead of false positive
+        class FakeHtmlResp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def geturl(self):
+                return "https://accounts.google.com/v3/signin/identifier"
+            def read(self):
+                return b"<!doctype html><html>ServiceLogin</html>"
+
+        with mock.patch.dict(os.environ, {"GMAIL_WEBHOOK_URL": "https://script.google.com/macros/s/demo/exec", "GMAIL_WEBHOOK_SECRET": "sec123"}):
+            with mock.patch("app.mailer.urllib.request.urlopen", return_value=FakeHtmlResp()):
+                fail_res = self.client.post("/api/system/email-settings/test", json={"to_email": "test@autodongnam.vn"})
+                self.assertEqual(fail_res.status_code, 400)
+                self.assertIn("Anyone", fail_res.json()["detail"])
+
+    def test_17_import_dong_nam_master_and_contracts(self):
+        self.client.delete("/api/system/reset-data")
+        res1 = self.client.post("/api/system/import-dong-nam-master")
+        self.assertEqual(res1.status_code, 200)
+        b1 = res1.json()
+        self.assertTrue(b1["ok"])
+        self.assertEqual(b1["employees_created"], 65)
+        self.assertGreater(b1["contracts_created"], 40)
+
+        emps = self.client.get("/api/employees").json()
+        self.assertEqual(len(emps), 65)
+        dn001 = next(e for e in emps if e["code"] == "DN001")
+        self.assertEqual(dn001["full_name"], "Nguyễn Thị Thu Chang")
+        self.assertEqual(dn001["dob"], "1988-02-24")
+        self.assertEqual(dn001["base_salary"], 5300000)
+
+        contracts = self.client.get("/api/contracts").json()
+        dn001_con = [c for c in contracts if c["emp_code"] == "DN001"][0]
+        self.assertEqual(dn001_con["cccd"], "001188024650")
+        self.assertTrue(bool(dn001_con["address"]))
+
+        # Re-running is idempotent (no duplicate employees or contracts)
+        res2 = self.client.post("/api/system/import-dong-nam-master")
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(res2.json()["employees_created"], 0)
+        self.assertEqual(res2.json()["contracts_created"], 0)
+
+    def test_18_candidate_status_emails(self):
+        self.client.delete("/api/system/reset-data")
+        sent_hooks = []
+
+        class FakeOkResp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def geturl(self):
+                return "https://script.googleusercontent.com/echo"
+            def read(self):
+                return b'{"ok": true}'
+
+        def capture_urlopen(req, timeout=20):
+            sent_hooks.append(json.loads(req.data.decode("utf-8")))
+            return FakeOkResp()
+
+        with mock.patch.dict(os.environ, {"GMAIL_WEBHOOK_URL": "https://script.google.com/macros/s/demo/exec", "GMAIL_WEBHOOK_SECRET": "s1"}):
+            with mock.patch("app.mailer.urllib.request.urlopen", side_effect=capture_urlopen):
+                # 1) Create candidate in initial stage -> no email
+                c1 = self.client.post("/api/candidates", json={
+                    "full_name": "Phạm Ứng Viên A",
+                    "phone": "0988111222",
+                    "email": "ungvien.a@gmail.com",
+                    "position": "Nhân viên Kinh doanh",
+                    "department": "CN Mê Linh",
+                    "status": "Đang đánh giá",
+                })
+                self.assertEqual(c1.status_code, 200)
+                self.assertFalse(c1.json()["email_queued"])
+                cid = c1.json()["id"]
+
+                # 2) Mark "Không đến phỏng vấn" -> sends no-show email
+                u1 = self.client.put(f"/api/candidates/{cid}", json={
+                    "full_name": "Phạm Ứng Viên A",
+                    "phone": "0988111222",
+                    "email": "ungvien.a@gmail.com",
+                    "position": "Nhân viên Kinh doanh",
+                    "department": "CN Mê Linh",
+                    "status": "Không đến phỏng vấn",
+                })
+                self.assertTrue(u1.json()["email_queued"])
+
+                # 3) Mark "Không đạt" -> sends rejection email
+                u2 = self.client.put(f"/api/candidates/{cid}", json={
+                    "full_name": "Phạm Ứng Viên A",
+                    "phone": "0988111222",
+                    "email": "ungvien.a@gmail.com",
+                    "position": "Nhân viên Kinh doanh",
+                    "department": "CN Mê Linh",
+                    "status": "Không đạt",
+                })
+                self.assertTrue(u2.json()["email_queued"])
+
+                # 4) Mark "Trúng tuyển" then hire -> sends offer + onboarding emails
+                u3 = self.client.put(f"/api/candidates/{cid}", json={
+                    "full_name": "Phạm Ứng Viên A",
+                    "phone": "0988111222",
+                    "email": "ungvien.a@gmail.com",
+                    "position": "Nhân viên Kinh doanh",
+                    "department": "CN Mê Linh",
+                    "status": "Trúng tuyển",
+                })
+                self.assertTrue(u3.json()["email_queued"])
+                h1 = self.client.post(f"/api/candidates/{cid}/hire", json={"join_date": "2026-12-15"})
+                self.assertEqual(h1.status_code, 200)
+                self.assertTrue(h1.json()["email_queued"])
+
+                # 5) Sync from /tuyen-dung/ sends email for stage change and does not duplicate on re-sync
+                ws1 = self.client.post("/api/tuyen-dung/sync", json={
+                    "data": [{
+                        "id": "UV-SYNC-1",
+                        "name": "Trần Ứng Viên B",
+                        "phone": "0977222333",
+                        "email": "ungvien.b@gmail.com",
+                        "position": "Kế toán",
+                        "stage": "Trúng tuyển",
+                        "updatedAt": "2026-12-04 14:30",
+                    }],
+                })
+                self.assertEqual(ws1.status_code, 200)
+                ws2 = self.client.post("/api/tuyen-dung/sync", json={
+                    "data": [{
+                        "id": "UV-SYNC-1",
+                        "name": "Trần Ứng Viên B",
+                        "phone": "0977222333",
+                        "email": "ungvien.b@gmail.com",
+                        "position": "Kế toán",
+                        "stage": "Trúng tuyển",
+                        "updatedAt": "2026-12-04 14:30",
+                    }],
+                })
+                self.assertEqual(ws2.status_code, 200)
+
+                # 6) Custom interview invitation & offer notice emails match official company forms
+                c2 = self.client.post("/api/candidates", json={
+                    "full_name": "Đoàn Thị Minh Phương",
+                    "phone": "0912345678",
+                    "email": "phuong@gmail.com",
+                    "position": "Kế toán nội bộ",
+                    "department": "Tổ chức Hành chính",
+                    "status": "Đang đánh giá",
+                })
+                self.assertEqual(c2.status_code, 200)
+                c2_id = c2.json()["id"]
+
+                inv_res = self.client.post("/api/candidates/send-custom-email", json={
+                    "candidate_id": c2_id,
+                    "to_email": "phuong@gmail.com",
+                    "full_name": "Đoàn Thị Minh Phương",
+                    "position": "Kế toán nội bộ",
+                    "email_type": "interview",
+                    "interview_time": "14h00, ngày 15/09/2026",
+                    "interview_location": "Mê Linh, Hà Nội (gần Big C Mê Linh)",
+                    "confirm_deadline": "13/09/2026",
+                    "hcns_phone": "0969732966",
+                    "update_status": True,
+                })
+                self.assertEqual(inv_res.status_code, 200)
+                self.assertEqual(inv_res.json()["status"], "Hẹn phỏng vấn")
+
+                offer_res = self.client.post("/api/candidates/send-custom-email", json={
+                    "candidate_id": c2_id,
+                    "to_email": "phuong@gmail.com",
+                    "full_name": "Lê Phương Thảo",
+                    "position": "Nhân viên Hành Chính",
+                    "department": "Tổ chức Hành chính",
+                    "email_type": "offer",
+                    "start_date": "25/11/2026",
+                    "work_location": "Công ty cổ phần đầu tư ô tô Đông Nam",
+                    "work_hours": "Thứ Hai – Thứ Bảy, 08:00 – 17:00",
+                    "official_salary": "12.000.000 VNĐ",
+                    "probation_salary": "2 tháng",
+                    "update_status": True,
+                })
+                self.assertEqual(offer_res.status_code, 200)
+                self.assertEqual(offer_res.json()["status"], "Trúng tuyển")
+
+        self.assertEqual(len(sent_hooks), 7)
+        self.assertIn("vắng mặt", sent_hooks[0]["subject"])
+        self.assertIn("Kết quả ứng tuyển", sent_hooks[1]["subject"])
+        self.assertIn("Thông báo trúng tuyển", sent_hooks[2]["subject"])
+        self.assertIn("Thông báo trúng tuyển", sent_hooks[3]["subject"])
+        self.assertIn("Ngày bắt đầu làm việc: 15/12/2026", sent_hooks[3]["text"])
+        self.assertEqual(sent_hooks[4]["to"], "ungvien.b@gmail.com")
+        self.assertIn("Thông báo trúng tuyển", sent_hooks[4]["subject"])
+        self.assertIn("Thư mời phỏng vấn", sent_hooks[5]["subject"])
+        self.assertIn("CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM", sent_hooks[5]["text"])
+        self.assertIn("Thời gian: 14h00, ngày 15/09/2026", sent_hooks[5]["text"])
+        self.assertIn("Địa điểm: Mê Linh, Hà Nội (gần Big C Mê Linh)", sent_hooks[5]["text"])
+        self.assertIn("0969732966", sent_hooks[5]["text"])
+        self.assertIn("Thông báo trúng tuyển", sent_hooks[6]["subject"])
+        self.assertIn("Thông tin công việc như sau:", sent_hooks[6]["text"])
+        self.assertIn("Chức danh: Nhân viên Hành Chính", sent_hooks[6]["text"])
+        self.assertIn("Phòng ban: Tổ chức Hành chính", sent_hooks[6]["text"])
+        self.assertIn("Ngày bắt đầu làm việc: 25/11/2026", sent_hooks[6]["text"])
+        self.assertIn("Thời gian làm việc: Thứ Hai – Thứ Bảy, 08:00 – 17:00", sent_hooks[6]["text"])
+        self.assertIn("Mức lương chính thức: 12.000.000 VNĐ", sent_hooks[6]["text"])
+        self.assertIn("Lương Thử việc: 2 tháng", sent_hooks[6]["text"])
+
+    def test_19_unified_app_pin_lock(self):
+        from fastapi.testclient import TestClient
+        from app.main import app as fastapi_app
+        from app.security import invalidate_app_pin_cache
+
+        invalidate_app_pin_cache()
+        self.assertFalse(self.client.get("/api/auth/status").json()["pin_enabled"])
+
+        # Enable shared PIN in DB
+        set_res = self.client.post("/api/auth/set-pin", json={"pin": "2468"})
+        self.assertEqual(set_res.status_code, 200)
+        self.assertTrue(set_res.json()["pin_enabled"])
+
+        # A fresh client without cookie is blocked from BOTH HR and Recruitment APIs
+        anon = TestClient(fastapi_app)
+        self.assertFalse(anon.get("/api/auth/status").json()["unlocked"])
+        r_emp = anon.get("/api/employees")
+        self.assertEqual(r_emp.status_code, 401)
+        self.assertTrue(r_emp.json().get("pin_required"))
+        self.assertEqual(anon.get("/api/tuyen-dung/workspace").status_code, 401)
+
+        # Public employee/manager portals remain accessible without PIN
+        self.assertEqual(anon.get("/api/health").status_code, 200)
+        self.assertEqual(anon.get("/nop-don/").status_code, 200)
+        self.assertEqual(anon.get("/quan-ly/").status_code, 200)
+
+        # Wrong PIN fails, correct PIN unlocks both HR & Recruitment via shared cookie
+        self.assertEqual(anon.post("/api/auth/unlock", json={"pin": "0000"}).status_code, 401)
+        ok_res = anon.post("/api/auth/unlock", json={"pin": "2468"})
+        self.assertEqual(ok_res.status_code, 200)
+        self.assertEqual(anon.get("/api/employees").status_code, 200)
+        self.assertEqual(anon.get("/api/tuyen-dung/workspace").status_code, 200)
+
+        # Lock again -> private APIs require PIN once more
+        anon.post("/api/auth/lock")
+        self.assertEqual(anon.get("/api/employees").status_code, 401)
+
+        # Disable DB PIN cleanly (using current_pin)
+        off_res = self.client.post("/api/auth/set-pin", json={"pin": "", "current_pin": "2468"})
+        self.assertEqual(off_res.status_code, 200)
+        self.assertFalse(off_res.json()["pin_enabled"])
+
+        # Also verify HR_ACCESS_PIN env var enforces lock immediately
+        with mock.patch.dict(os.environ, {"HR_ACCESS_PIN": "9988"}):
+            invalidate_app_pin_cache()
+            anon2 = TestClient(fastapi_app)
+            self.assertEqual(anon2.get("/api/candidates").status_code, 401)
+            self.assertEqual(anon2.post("/api/auth/unlock", json={"pin": "9988"}).status_code, 200)
+            self.assertEqual(anon2.get("/api/candidates").status_code, 200)
+        invalidate_app_pin_cache()
+
+    def test_20_employee_contracts_and_resignation_scan_email(self):
+        self.client.delete("/api/system/reset-data")
+        emp_res = self.client.post("/api/employees", json={
+            "full_name": "Nguyễn Văn Scan",
+            "department": "CN Mê Linh",
+            "position": "Nhân viên Kinh doanh",
+            "email": "nv.scan@gmail.com",
+            "cccd": "001234567890",
+            "base_salary": 11000000,
+        })
+        self.assertEqual(emp_res.status_code, 200)
+        emp_id = emp_res.json()["id"]
+
+        con_res = self.client.post("/api/contracts", json={
+            "employee_id": emp_id,
+            "contract_type": "XĐTH 1 năm",
+            "signed_date": "2026-01-01",
+            "start_date": "2026-01-01",
+            "end_date": "2027-01-01",
+            "salary": 11000000,
+        })
+        self.assertEqual(con_res.status_code, 200)
+
+        # Clicking an employee loads full contract details + empty resignation_documents list
+        prof = self.client.get(f"/api/employees/{emp_id}")
+        self.assertEqual(prof.status_code, 200)
+        pdata = prof.json()
+        self.assertEqual(len(pdata["contracts"]), 1)
+        self.assertEqual(pdata["contracts"][0]["full_name"], "Nguyễn Văn Scan")
+        self.assertEqual(pdata["contracts"][0]["cccd"], "001234567890")
+        self.assertIn("days_left", pdata["contracts"][0])
+        self.assertEqual(pdata["resignation_documents"], [])
+
+        # Upload scanned image/PDF only
+        up1 = self.client.post(
+            f"/api/employees/{emp_id}/resignation-documents",
+            files={"file": ("qd_dau_do_1.png", b"\x89PNG\r\n\x1a\nFAKEPNG", "image/png")},
+            data={"doc_no": "071226/QĐTV", "effective_date": "2026-12-07", "reason": "Thỏa thuận"},
+        )
+        self.assertEqual(up1.status_code, 200)
+        doc1_id = up1.json()["id"]
+        dl1 = self.client.get(f"/api/employees/{emp_id}/resignation-documents/{doc1_id}")
+        self.assertEqual(dl1.status_code, 200)
+        self.assertEqual(dl1.content, b"\x89PNG\r\n\x1a\nFAKEPNG")
+
+        # Send resignation decision email with a newly uploaded scanned PDF
+        sent_hooks = []
+
+        class FakeOkResp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def geturl(self):
+                return "https://script.googleusercontent.com/echo"
+            def read(self):
+                return b'{"ok": true}'
+
+        def capture_urlopen(req, timeout=20):
+            sent_hooks.append(json.loads(req.data.decode("utf-8")))
+            return FakeOkResp()
+
+        pdf_bytes = b"%PDF-1.4\n%RED-STAMPED-DECISION\n%%EOF"
+        with mock.patch.dict(os.environ, {"GMAIL_WEBHOOK_URL": "https://script.google.com/macros/s/demo/exec", "GMAIL_WEBHOOK_SECRET": "s1"}):
+            with mock.patch("app.mailer.urllib.request.urlopen", side_effect=capture_urlopen):
+                send_res = self.client.post(
+                    f"/api/employees/{emp_id}/send-resignation-decision",
+                    files={"file": ("quyet_dinh_dau_do.pdf", pdf_bytes, "application/pdf")},
+                    data={
+                        "doc_no": "081226/QĐTV",
+                        "sign_date": "2026-12-07",
+                        "effective_date": "2026-12-10",
+                        "reason": "Xin nghỉ hưởng BHTN",
+                        "to_email": "nv.scan@gmail.com",
+                        "save_to_profile": "true",
+                    },
+                )
+                self.assertEqual(send_res.status_code, 200)
+                self.assertEqual(send_res.json()["attachment"], "quyet_dinh_dau_do.pdf")
+                saved_id = send_res.json()["saved_doc_id"]
+
+                # Re-send using already saved scan id
+                resend_res = self.client.post(
+                    f"/api/employees/{emp_id}/send-resignation-decision",
+                    data={
+                        "doc_no": "081226/QĐTV",
+                        "effective_date": "2026-12-10",
+                        "to_email": "nv.scan@gmail.com",
+                        "saved_doc_id": str(saved_id),
+                    },
+                )
+                self.assertEqual(resend_res.status_code, 200)
+
+        self.assertEqual(len(sent_hooks), 2)
+        self.assertEqual(sent_hooks[0]["attachments"][0]["filename"], "quyet_dinh_dau_do.pdf")
+        self.assertEqual(sent_hooks[0]["attachments"][0]["mimeType"], "application/pdf")
+        self.assertEqual(base64.b64decode(sent_hooks[0]["attachments"][0]["contentBase64"]), pdf_bytes)
+        self.assertIn("trợ cấp thất nghiệp", sent_hooks[0]["html"])
+        self.assertEqual(sent_hooks[1]["attachments"][0]["filename"], "quyet_dinh_dau_do.pdf")
+
+        prof2 = self.client.get(f"/api/employees/{emp_id}").json()
+        self.assertEqual(len(prof2["resignation_documents"]), 2)
+        self.assertEqual(prof2["resignation_documents"][0]["sent_to_email"], "nv.scan@gmail.com")
+
+        del_res = self.client.delete(f"/api/employees/{emp_id}/resignation-documents/{doc1_id}")
+        self.assertEqual(del_res.status_code, 200)
+        self.assertEqual(len(self.client.get(f"/api/employees/{emp_id}").json()["resignation_documents"]), 1)
 
 
 if __name__ == "__main__":
