@@ -497,10 +497,18 @@ def td_merge_lists(
 
 
 def td_save_workspace(conn: Any, state: Dict[str, Any], now_ms: int) -> None:
-    """Differential sync update — upsert active records and prune only removed IDs instead of wiping tables."""
-    existing_cands = {r["id"] for r in conn.execute("SELECT id FROM recruitment_candidates").fetchall()}
-    existing_bank = {r["key"] for r in conn.execute("SELECT key FROM recruitment_bank").fetchall()}
-    existing_del = {r["id"] for r in conn.execute("SELECT id FROM recruitment_deleted").fetchall()}
+    """Differential sync update — batch reads and write only added, modified, or removed rows."""
+    c_cands, c_bank, c_del = exec_batch(
+        conn,
+        [
+            ("SELECT id, payload_json, updated_at_ts FROM recruitment_candidates", ()),
+            ("SELECT key, payload_json, updated_at_ts FROM recruitment_bank", ()),
+            ("SELECT id, deleted_ts FROM recruitment_deleted", ()),
+        ],
+    )
+    existing_cands = {r["id"]: (r["payload_json"], int(r["updated_at_ts"] or 0)) for r in c_cands.fetchall()}
+    existing_bank = {r["key"]: (r["payload_json"], int(r["updated_at_ts"] or 0)) for r in c_bank.fetchall()}
+    existing_del = {r["id"]: int(r["deleted_ts"] or 0) for r in c_del.fetchall()}
 
     stmts: List[tuple] = []
     keep_cands = set()
@@ -510,12 +518,14 @@ def td_save_workspace(conn: Any, state: Dict[str, Any], now_ms: int) -> None:
             continue
         keep_cands.add(rid)
         upd = int(item.get("updatedAtTs") or now_ms)
-        stmts.append((
-            "INSERT INTO recruitment_candidates (id, payload_json, updated_at_ts) VALUES (?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json, updated_at_ts=excluded.updated_at_ts",
-            (rid, json.dumps(item, ensure_ascii=False), upd),
-        ))
-    for stale_id in existing_cands - keep_cands:
+        pjson = json.dumps(item, ensure_ascii=False)
+        if existing_cands.get(rid) != (pjson, upd):
+            stmts.append((
+                "INSERT INTO recruitment_candidates (id, payload_json, updated_at_ts) VALUES (?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json, updated_at_ts=excluded.updated_at_ts",
+                (rid, pjson, upd),
+            ))
+    for stale_id in existing_cands.keys() - keep_cands:
         stmts.append(("DELETE FROM recruitment_candidates WHERE id=?", (stale_id,)))
 
     bank = state.get("customBank") or {}
@@ -539,24 +549,28 @@ def td_save_workspace(conn: Any, state: Dict[str, Any], now_ms: int) -> None:
             full_key = f"{prefix}{rid}"
             keep_bank.add(full_key)
             upd = int(item.get("updatedAtTs") or now_ms)
-            stmts.append((
-                "INSERT INTO recruitment_bank (key, payload_json, updated_at_ts) VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET payload_json=excluded.payload_json, updated_at_ts=excluded.updated_at_ts",
-                (full_key, json.dumps(item, ensure_ascii=False), upd),
-            ))
-    for stale_key in existing_bank - keep_bank:
+            pjson = json.dumps(item, ensure_ascii=False)
+            if existing_bank.get(full_key) != (pjson, upd):
+                stmts.append((
+                    "INSERT INTO recruitment_bank (key, payload_json, updated_at_ts) VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET payload_json=excluded.payload_json, updated_at_ts=excluded.updated_at_ts",
+                    (full_key, pjson, upd),
+                ))
+    for stale_key in existing_bank.keys() - keep_bank:
         stmts.append(("DELETE FROM recruitment_bank WHERE key=?", (stale_key,)))
 
     keep_del = set()
     for del_id, del_ts in (state.get("deletedIds") or {}).items():
         did = str(del_id)
+        dts = int(del_ts or 0)
         keep_del.add(did)
-        stmts.append((
-            "INSERT INTO recruitment_deleted (id, deleted_ts) VALUES (?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET deleted_ts=excluded.deleted_ts",
-            (did, int(del_ts or 0)),
-        ))
-    for stale_del in existing_del - keep_del:
+        if existing_del.get(did) != dts:
+            stmts.append((
+                "INSERT INTO recruitment_deleted (id, deleted_ts) VALUES (?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET deleted_ts=excluded.deleted_ts",
+                (did, dts),
+            ))
+    for stale_del in existing_del.keys() - keep_del:
         stmts.append(("DELETE FROM recruitment_deleted WHERE id=?", (stale_del,)))
 
     if stmts:
@@ -572,7 +586,6 @@ def td_insert_snapshot(
     saved_at: str = "",
 ) -> Dict[str, Any]:
     cutoff = ts_ms - TD_SEVEN_DAYS_MS
-    conn.execute("DELETE FROM recruitment_snapshots WHERE ts < ?", (cutoff,))
     snap_id = f"snap_{ts_ms}"
     saved_str = saved_at or datetime.fromtimestamp(ts_ms / 1000).strftime("%d/%m/%Y %H:%M")
     data = state.get("data") or []
@@ -587,17 +600,24 @@ def td_insert_snapshot(
         "customBank": state.get("customBank") or {},
         "deletedIds": state.get("deletedIds") or {},
     }
-    conn.execute(
-        """
-        INSERT OR REPLACE INTO recruitment_snapshots (id, ts, label, device, count, payload_json)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (snap_id, ts_ms, snap_payload["label"], snap_payload["device"], len(data), json.dumps(snap_payload, ensure_ascii=False)),
-    )
-    conn.execute(
-        """
-        DELETE FROM recruitment_snapshots
-        WHERE id NOT IN (SELECT id FROM recruitment_snapshots ORDER BY ts DESC LIMIT 60)
-        """
+    exec_batch(
+        conn,
+        [
+            ("DELETE FROM recruitment_snapshots WHERE ts < ?", (cutoff,)),
+            (
+                """
+                INSERT OR REPLACE INTO recruitment_snapshots (id, ts, label, device, count, payload_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (snap_id, ts_ms, snap_payload["label"], snap_payload["device"], len(data), json.dumps(snap_payload, ensure_ascii=False)),
+            ),
+            (
+                """
+                DELETE FROM recruitment_snapshots
+                WHERE id NOT IN (SELECT id FROM recruitment_snapshots ORDER BY ts DESC LIMIT 60)
+                """,
+                (),
+            ),
+        ],
     )
     return snap_payload

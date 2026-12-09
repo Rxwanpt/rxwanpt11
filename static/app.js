@@ -38,6 +38,10 @@ const state = {
   kpiMap: {},
   payrollMap: {},
   dashCache: {},
+  apiCache: {},
+  _inFlight: {},
+  _refreshPromise: null,
+  renderToken: 0,
   initialDash: null,
   kpiViewMode: "matrix",
   kpiDeptFilter: "",
@@ -145,24 +149,64 @@ function renderEmptyState(iconName, title, desc, actionsHtml = "") {
   `;
 }
 
+function invalidateApiCache() {
+  state.apiCache = {};
+  state.dashCache = {};
+}
+
 async function api(url, options = {}) {
-  const res = await fetch(url, options);
-  if (!res.ok) {
-    let msg = `Lỗi (${res.status})`;
-    let pinReq = false;
-    try {
-      const data = await res.json();
-      if (data.detail) msg = data.detail;
-      if (data.pin_required) pinReq = true;
-    } catch (_) {}
-    if (res.status === 401 && pinReq) {
-      showHrLockScreen();
+  const method = String(options.method || "GET").toUpperCase();
+  const isCacheableGet =
+    method === "GET" &&
+    !options.noCache &&
+    !url.startsWith("/api/auth/") &&
+    !url.startsWith("/api/system/") &&
+    !url.startsWith("/api/audit-logs");
+
+  if (isCacheableGet) {
+    const hit = state.apiCache[url];
+    if (hit && Date.now() - hit.ts < 20000) {
+      return hit.data;
     }
-    throw new Error(msg);
+    if (state._inFlight[url]) {
+      return state._inFlight[url];
+    }
   }
-  const ct = res.headers.get("content-type") || "";
-  if (ct.includes("application/json")) return res.json();
-  return res.text();
+
+  const reqPromise = (async () => {
+    const res = await fetch(url, options);
+    if (!res.ok) {
+      let msg = `Lỗi (${res.status})`;
+      let pinReq = false;
+      try {
+        const data = await res.json();
+        if (data.detail) msg = data.detail;
+        if (data.pin_required) pinReq = true;
+      } catch (_) {}
+      if (res.status === 401 && pinReq) {
+        showHrLockScreen();
+      }
+      throw new Error(msg);
+    }
+    const ct = res.headers.get("content-type") || "";
+    const out = ct.includes("application/json") ? await res.json() : await res.text();
+    if (method !== "GET") {
+      invalidateApiCache();
+    } else if (isCacheableGet) {
+      state.apiCache[url] = { ts: Date.now(), data: out };
+    }
+    return out;
+  })();
+
+  if (isCacheableGet) {
+    state._inFlight[url] = reqPromise;
+    try {
+      return await reqPromise;
+    } finally {
+      delete state._inFlight[url];
+    }
+  }
+  return reqPromise;
 }
 
 function toast(msg, type = "info") {
@@ -237,44 +281,61 @@ function requireEmployeeOrNotify() {
   return true;
 }
 
+function applyHrPinUiState(st) {
+  if (!st) return;
+  const cfgBtn = document.getElementById("btn-hr-pin-cfg");
+  const lockBtn = document.getElementById("btn-hr-lock-now");
+  if (cfgBtn) cfgBtn.textContent = st.pin_enabled ? "Khóa PIN (Bật)" : "Khóa PIN";
+  if (lockBtn) lockBtn.classList.toggle("hidden", !st.pin_enabled);
+}
+
 async function refreshGlobalState() {
-  const boot = await api(`/api/bootstrap?month=${encodeURIComponent(state.month)}`);
-  const dash = boot.dashboard;
-  state.employees = boot.employees || [];
-  state.employeesLoaded = true;
-  state.kpiMonths = boot.months || dash.available_months || [];
-  state.dashCache = { [state.month]: dash };
+  if (state._refreshPromise) return state._refreshPromise;
+  state._refreshPromise = (async () => {
+    const boot = await api(`/api/bootstrap?month=${encodeURIComponent(state.month)}`, { noCache: true });
+    if (boot.auth) applyHrPinUiState(boot.auth);
+    const dash = boot.dashboard;
+    state.employees = boot.employees || [];
+    state.employeesLoaded = true;
+    state.kpiMonths = boot.months || dash.available_months || [];
+    state.dashCache = { [state.month]: dash };
 
-  const yr = Number(String(state.month || "").slice(0, 4)) || new Date().getFullYear();
-  const baseMonths = Array.from({ length: 12 }, (_, idx) => `${yr}-${String(idx + 1).padStart(2, "0")}`);
-  const allMonths = Array.from(new Set([...baseMonths, ...state.kpiMonths, state.month])).sort();
-  const sel = document.getElementById("global-month");
-  sel.innerHTML = allMonths
-    .map((m) => `<option value="${esc(m)}" ${m === state.month ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`)
-    .join("");
+    const yr = Number(String(state.month || "").slice(0, 4)) || new Date().getFullYear();
+    const baseMonths = Array.from({ length: 12 }, (_, idx) => `${yr}-${String(idx + 1).padStart(2, "0")}`);
+    const allMonths = Array.from(new Set([...baseMonths, ...state.kpiMonths, state.month])).sort();
+    const sel = document.getElementById("global-month");
+    sel.innerHTML = allMonths
+      .map((m) => `<option value="${esc(m)}" ${m === state.month ? "selected" : ""}>${esc(fmtMonthLabel(m))}</option>`)
+      .join("");
 
-  const bReq = document.getElementById("badge-requests");
-  if (dash.stats.pending_requests > 0) {
-    bReq.textContent = dash.stats.pending_requests;
-    bReq.classList.remove("hidden");
-  } else {
-    bReq.classList.add("hidden");
+    const bReq = document.getElementById("badge-requests");
+    if (dash.stats.pending_requests > 0) {
+      bReq.textContent = dash.stats.pending_requests;
+      bReq.classList.remove("hidden");
+    } else {
+      bReq.classList.add("hidden");
+    }
+    const bCon = document.getElementById("badge-contracts");
+    if (dash.stats.expiring_contracts > 0) {
+      bCon.textContent = dash.stats.expiring_contracts;
+      bCon.classList.remove("hidden");
+    } else {
+      bCon.classList.add("hidden");
+    }
+    const bHire = document.getElementById("badge-hired-ready");
+    if (dash.stats.hired_ready_candidates > 0) {
+      bHire.textContent = dash.stats.hired_ready_candidates;
+      bHire.classList.remove("hidden");
+    } else {
+      bHire.classList.add("hidden");
+    }
+    return dash;
+  })();
+  try {
+    return await state._refreshPromise;
+  } finally {
+    state._refreshPromise = null;
   }
-  const bCon = document.getElementById("badge-contracts");
-  if (dash.stats.expiring_contracts > 0) {
-    bCon.textContent = dash.stats.expiring_contracts;
-    bCon.classList.remove("hidden");
-  } else {
-    bCon.classList.add("hidden");
-  }
-  const bHire = document.getElementById("badge-hired-ready");
-  if (dash.stats.hired_ready_candidates > 0) {
-    bHire.textContent = dash.stats.hired_ready_candidates;
-    bHire.classList.remove("hidden");
-  } else {
-    bHire.classList.add("hidden");
-  }
-  return dash;
 }
 
 // ---------- SVG Area + Line Chart ----------
@@ -355,12 +416,12 @@ function switchTab(tab) {
 
 async function renderCurrentTab() {
   const area = document.getElementById("content-area");
-  const hasSyncCache =
-    (state.tab === "dashboard" && (state.initialDash || state.dashCache[state.month])) ||
-    (state.tab === "employees" && state.employeesLoaded);
-  if (!hasSyncCache) {
-    area.innerHTML = `<div class="card"><div class="card-body" style="color:var(--text-muted)">Đang tải dữ liệu...</div></div>`;
-  }
+  const token = ++state.renderToken;
+  const loaderTimer = setTimeout(() => {
+    if (state.renderToken === token) {
+      area.innerHTML = `<div class="card"><div class="card-body" style="color:var(--text-muted)">Đang tải dữ liệu...</div></div>`;
+    }
+  }, 140);
   try {
     switch (state.tab) {
       case "dashboard": return await renderDashboard();
@@ -376,7 +437,11 @@ async function renderCurrentTab() {
       case "reports": return await renderReports();
     }
   } catch (err) {
-    area.innerHTML = `<div class="card"><div class="card-body" style="color:var(--danger)">Lỗi tải dữ liệu: ${esc(err.message)}</div></div>`;
+    if (state.renderToken === token) {
+      area.innerHTML = `<div class="card"><div class="card-body" style="color:var(--danger)">Lỗi tải dữ liệu: ${esc(err.message)}</div></div>`;
+    }
+  } finally {
+    clearTimeout(loaderTimer);
   }
 }
 
@@ -4433,7 +4498,6 @@ async function openHrPinModal() {
 async function loadHrInitialData() {
   state.initialDash = await refreshGlobalState();
   switchTab(state.tab || "dashboard");
-  setTimeout(() => { ensureXlsxLoaded(); }, 1800);
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -4458,6 +4522,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("modal-backdrop").addEventListener("click", (ev) => {
     if (ev.target.id === "modal-backdrop") closeModal();
   });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      const mb = document.getElementById("modal-backdrop");
+      if (mb && !mb.classList.contains("hidden")) closeModal();
+    }
+  });
 
   document.getElementById("btn-quick-request").addEventListener("click", () => openRequestModal());
 
@@ -4476,9 +4546,10 @@ document.addEventListener("DOMContentLoaded", async () => {
           body: JSON.stringify({ pin }),
         });
         hideHrLockScreen();
-        await refreshHrPinUi();
-        if (!state.initialDash) {
+        if (!state.employeesLoaded) {
           await loadHrInitialData();
+        } else {
+          await refreshHrPinUi();
         }
         toast("Đã mở khóa hệ thống", "success");
       } catch (err) {
@@ -4492,10 +4563,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  const pinSt = await refreshHrPinUi();
-  if (pinSt.pin_enabled && !pinSt.unlocked) {
-    showHrLockScreen();
-  } else {
+  try {
     await loadHrInitialData();
+  } catch (_) {
+    const pinSt = await refreshHrPinUi();
+    if (pinSt.pin_enabled && !pinSt.unlocked) {
+      showHrLockScreen();
+    }
   }
 });

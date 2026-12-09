@@ -160,13 +160,13 @@ async def security_and_auth_middleware(request: Request, call_next):
         if path.endswith(".html") or path.endswith("/"):
             resp.headers.setdefault("Cache-Control", "no-cache")
         elif "/vendor/" in path or "v=" in (request.url.query or ""):
-            resp.headers.setdefault("Cache-Control", "public, max-age=86400")
+            resp.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
         else:
             resp.headers.setdefault("Cache-Control", "public, max-age=300")
     return resp
 
 
-app.add_middleware(GZipMiddleware, minimum_size=500)
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=5)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_cors_origins(),
@@ -1269,7 +1269,14 @@ def _build_dashboard_data(conn, month: Optional[str] = None, include_employees: 
 def get_bootstrap(month: Optional[str] = None):
     conn = get_conn()
     try:
-        return _build_dashboard_data(conn, month=month, include_employees=True)
+        out = _build_dashboard_data(conn, month=month, include_employees=True)
+        pin_cfg = get_app_pin_config(get_conn)
+        out["auth"] = {
+            "pin_enabled": pin_cfg["enabled"],
+            "unlocked": True,
+            "source": pin_cfg["source"],
+        }
+        return out
     finally:
         conn.close()
 
@@ -2343,9 +2350,11 @@ def sync_tuyen_dung_workspace(payload: RecruitmentWorkspaceSyncIn, background_ta
                     "deletedIds": merged_deleted,
                 }
                 conflicts = 0
+                pin_hash = None
                 conn.execute("DELETE FROM candidates WHERE source_system='he-thong-tuyen-dung' AND converted_employee_id IS NULL")
             else:
                 server_ws = td_read_workspace(conn, now_ms=now_ms)
+                pin_hash = server_ws.get("pinHash", "")
                 merged_deleted = td_prune_deleted(
                     {**(server_ws.get("deletedIds") or {}), **(payload.deletedIds or {})},
                     now_ms,
@@ -2408,8 +2417,9 @@ def sync_tuyen_dung_workspace(payload: RecruitmentWorkspaceSyncIn, background_ta
             )
             for ev in email_events:
                 _queue_candidate_status_email(conn, background_tasks, ev, ev["status"])
-            pin_row = conn.execute("SELECT value FROM recruitment_settings WHERE key='pin_hash'").fetchone()
-            pin_hash = pin_row["value"] if pin_row and pin_row["value"] else ""
+            if pin_hash is None:
+                pin_row = conn.execute("SELECT value FROM recruitment_settings WHERE key='pin_hash'").fetchone()
+                pin_hash = pin_row["value"] if pin_row and pin_row["value"] else ""
 
             return {
                 "ok": True,
@@ -2428,9 +2438,15 @@ def list_tuyen_dung_snapshots():
     conn = get_conn()
     try:
         cutoff = td_now_ms() - 7 * 24 * 60 * 60 * 1000
-        conn.execute("DELETE FROM recruitment_snapshots WHERE ts < ?", (cutoff,))
+        _, c_rows = exec_batch(
+            conn,
+            [
+                ("DELETE FROM recruitment_snapshots WHERE ts < ?", (cutoff,)),
+                ("SELECT payload_json FROM recruitment_snapshots ORDER BY ts DESC", ()),
+            ],
+        )
         conn.commit()
-        rows = conn.execute("SELECT payload_json FROM recruitment_snapshots ORDER BY ts DESC").fetchall()
+        rows = c_rows.fetchall()
         items = []
         for r in rows:
             try:

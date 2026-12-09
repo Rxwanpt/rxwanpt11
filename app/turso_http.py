@@ -1,4 +1,5 @@
 import base64
+import gzip
 import http.client
 import json
 import queue
@@ -213,6 +214,8 @@ class TursoConnection:
                 conn.request("POST", self._path, body=body, headers=headers)
                 resp = conn.getresponse()
                 raw = resp.read()
+                if "gzip" in (resp.getheader("Content-Encoding") or "").lower() and raw:
+                    raw = gzip.decompress(raw)
                 if resp.status >= 400:
                     err_text = raw.decode("utf-8", errors="ignore")
                     try:
@@ -245,9 +248,10 @@ class TursoConnection:
             reqs.append({"type": "execute", "stmt": stmt_obj})
         reqs.append({"type": "close"})
 
-        body = json.dumps({"requests": reqs}).encode("utf-8")
+        body = json.dumps({"requests": reqs}, separators=(",", ":")).encode("utf-8")
         headers = {
             "Content-Type": "application/json",
+            "Accept-Encoding": "gzip",
             "Connection": "keep-alive",
         }
         if self.auth_token:
@@ -282,6 +286,14 @@ class TursoConnection:
     def execute_batch(self, statements: Sequence[Tuple[str, Iterable[Any]]]) -> List[TursoCursor]:
         if not statements:
             return []
+        all_reads = all(
+            sql.lstrip().upper().startswith(("SELECT", "PRAGMA", "WITH"))
+            for sql, _ in statements
+        )
+        if all_reads:
+            batch = [(sql, tuple(params)) for sql, params in statements]
+            results = self._post_pipeline(batch)
+            return [self._res_to_cursor(r) for r in results]
         batch: List[Tuple[str, Sequence[Any]]] = [("PRAGMA foreign_keys = ON", ())]
         for sql, params in statements:
             batch.append((sql, tuple(params)))

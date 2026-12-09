@@ -30,11 +30,12 @@ def get_conn() -> Any:
         return TursoConnection(turso_url, turso_token)
 
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA temp_store = MEMORY")
     return conn
 
 
@@ -45,6 +46,8 @@ def exec_batch(conn: Any, statements: Any) -> list:
 
 
 def init_schema(conn: Any) -> None:
+    if isinstance(conn, sqlite3.Connection):
+        conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS employees (
@@ -288,6 +291,10 @@ def init_schema(conn: Any) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_employees_dept_status ON employees(department, status);
         CREATE INDEX IF NOT EXISTS idx_contracts_emp_status ON contracts(employee_id, status);
+        CREATE INDEX IF NOT EXISTS idx_contracts_status_end ON contracts(status, end_date);
+        CREATE INDEX IF NOT EXISTS idx_social_insurance_emp ON social_insurance(employee_id);
+        CREATE INDEX IF NOT EXISTS idx_rewards_month_emp ON rewards_discipline(month, employee_id);
+        CREATE INDEX IF NOT EXISTS idx_candidates_ext_id ON candidates(external_id);
         CREATE INDEX IF NOT EXISTS idx_resig_docs_emp ON resignation_documents(employee_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_attendance_month_emp ON attendance(month, employee_id);
         CREATE INDEX IF NOT EXISTS idx_kpi_month_emp ON kpi_evaluations(month, employee_id);

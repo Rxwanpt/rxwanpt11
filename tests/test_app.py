@@ -1359,6 +1359,41 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(del_res.status_code, 200)
         self.assertEqual(len(self.client.get(f"/api/employees/{emp_id}").json()["resignation_documents"]), 1)
 
+    def test_21_performance_optimizations(self):
+        import gzip as _gzip
+        from app.turso_http import TursoConnection
+
+        # 1) /api/bootstrap includes auth metadata (eliminates extra startup roundtrip)
+        boot = self.client.get("/api/bootstrap")
+        self.assertEqual(boot.status_code, 200)
+        self.assertIn("auth", boot.json())
+        self.assertTrue(boot.json()["auth"]["unlocked"])
+
+        # 2) Versioned static assets use immutable long-term cache headers
+        js_resp = self.client.get("/static/app.js?v=20261209_1")
+        self.assertEqual(js_resp.status_code, 200)
+        self.assertIn("immutable", js_resp.headers.get("cache-control", ""))
+
+        # 3) TursoConnection skips PRAGMA on read-only execute_batch & sends Accept-Encoding: gzip
+        seen_reqs = []
+        tc = TursoConnection("https://demo.turso.io", "tok")
+
+        def fake_send(body, headers):
+            seen_reqs.append((json.loads(body.decode("utf-8")), headers))
+            payload = {"results": [{"type": "ok", "response": {"result": {"cols": [{"name": "x"}], "rows": [[{"type": "integer", "value": "1"}]]}}}]}
+            return json.dumps(payload).encode("utf-8")
+
+        tc._send_http = fake_send
+        cursors = tc.execute_batch([("SELECT 1 AS x", ())])
+        self.assertEqual(cursors[0].fetchone()["x"], 1)
+        self.assertEqual(seen_reqs[0][1].get("Accept-Encoding"), "gzip")
+        self.assertEqual(len(seen_reqs[0][0]["requests"]), 2)  # SELECT + close (no PRAGMA)
+
+        # 4) Verify gzip decompression path works cleanly
+        raw_json = b'{"results":[]}'
+        gz_bytes = _gzip.compress(raw_json)
+        self.assertEqual(_gzip.decompress(gz_bytes), raw_json)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -934,20 +934,35 @@ function askConfirm(title, message, onConfirm) {
 /* =====================================================================
    CHUYỂN TAB & RENDER CẨM NANG CHƯƠNG 1-2
    ===================================================================== */
+let currentTabId = "tab-process";
+const tabDirtyState = { "tab-process": true, "tab-bank": true, "tab-candidates": true, "tab-scoring": true };
+
 function switchTab(tabId) {
+    currentTabId = tabId;
     document.querySelectorAll(".tab-panel").forEach(sec => sec.classList.add("hidden"));
     const target = document.getElementById(tabId);
     if (target) target.classList.remove("hidden");
     document.querySelectorAll(".nav-tab").forEach(btn => {
         btn.classList.toggle("active", btn.getAttribute("data-tab") === tabId);
     });
-    if (tabId === "tab-scoring") {
+    if (tabId === "tab-process" && tabDirtyState["tab-process"]) {
+        renderProcessTab();
+        tabDirtyState["tab-process"] = false;
+    } else if (tabId === "tab-bank" && tabDirtyState["tab-bank"]) {
+        renderQuestionsBank();
+        renderTestsBank();
+        tabDirtyState["tab-bank"] = false;
+    } else if (tabId === "tab-candidates" && tabDirtyState["tab-candidates"]) {
+        renderCandidatesList();
+        tabDirtyState["tab-candidates"] = false;
+    } else if (tabId === "tab-scoring") {
         populateEvalSelector();
         if (activeEvalCandidateId && candidatesList.some(c => c.id === activeEvalCandidateId)) {
             selectCandidateForEvaluation(activeEvalCandidateId);
         } else if (candidatesList.length > 0) {
             selectCandidateForEvaluation(candidatesList[0].id);
         }
+        tabDirtyState["tab-scoring"] = false;
     }
 }
 
@@ -2250,7 +2265,22 @@ function parseCsvSimple(text) {
     return rows;
 }
 
-function handleExcelImport(event) {
+let tdXlsxPromise = null;
+function ensureTdXlsxLoaded() {
+    if (typeof XLSX !== "undefined") return Promise.resolve(true);
+    if (tdXlsxPromise) return tdXlsxPromise;
+    tdXlsxPromise = new Promise(resolve => {
+        const s = document.createElement("script");
+        s.src = "vendor/xlsx.full.min.js?v=20261202_8";
+        s.async = true;
+        s.onload = () => resolve(typeof XLSX !== "undefined");
+        s.onerror = () => resolve(false);
+        document.head.appendChild(s);
+    });
+    return tdXlsxPromise;
+}
+
+async function handleExcelImport(event) {
     const file = event.target.files[0];
     if (!file) return;
 
@@ -2338,6 +2368,10 @@ function handleExcelImport(event) {
     };
 
     const isCsv = file.name.toLowerCase().endsWith(".csv");
+    if (!isCsv && typeof XLSX === "undefined") {
+        notify("Đang tải bộ đọc Excel...");
+        await ensureTdXlsxLoaded();
+    }
     if (typeof XLSX === "undefined") {
         if (!isCsv) {
             notify("Thư viện đọc .xlsx chưa sẵn sàng. Bạn có thể dùng tệp .csv.", "error");
@@ -2369,13 +2403,14 @@ function handleExcelImport(event) {
     reader.readAsArrayBuffer(file);
 }
 
-function downloadSampleExcel() {
+async function downloadSampleExcel() {
     const sampleRows = [
         ["STT", "Họ tên", "Năm sinh", "Địa chỉ", "Số điện thoại", "Giai đoạn", "Vị trí", "Người phỏng vấn", "Kênh tuyển dụng", "Ghi chú"],
         [1, "Nguyễn Thị Minh Anh", "1998", "Hà Nội", "0912345678", "Đang đánh giá", "Nhân viên HCNS", "Xuyến", "TopCV", "Hồ sơ mẫu"],
         [2, "Trần Văn Bình", "1996", "TP.HCM", "0987654321", "Đang đánh giá", "Kế toán NB", "Sơn", "Giới thiệu nội bộ", ""],
         [3, "Lê Hoàng Nam", "1999", "Đà Nẵng", "0901122334", "Đang đánh giá", "Content MKT", "Hùng", "Facebook cá nhân", ""]
     ];
+    await ensureTdXlsxLoaded();
     if (typeof XLSX === "undefined") {
         const csv = sampleRows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
         downloadBlob(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }), "Bieu_Mau_Ung_Vien_10_Cot.csv");
@@ -2387,11 +2422,12 @@ function downloadSampleExcel() {
     XLSX.writeFile(wb, "Bieu_Mau_Ung_Vien_10_Cot.xlsx");
 }
 
-function exportCandidatesExcel() {
+async function exportCandidatesExcel() {
     if (candidatesList.length === 0) {
         notify("Danh sách ứng viên đang trống.", "error");
         return;
     }
+    await ensureTdXlsxLoaded();
     const allProfiles = getAllRoleProfiles();
     const allQuestions = getAllInterviewQuestions();
     const allTests = getAllPracticalTests();
@@ -2961,14 +2997,29 @@ function applyRestorePoint(index) {
 function refreshAllViewsAfterSync() {
     updateRoleCountStat();
     populateRoleDropdowns();
-    renderPortraitsTable();
-    renderQuestionsBank();
-    renderTestsBank();
-    renderCandidatesList();
     refreshCandidateCounter();
-    populateEvalSelector();
-    if (activeEvalCandidateId && candidatesList.some(c => c.id === activeEvalCandidateId)) {
-        selectCandidateForEvaluation(activeEvalCandidateId);
+    tabDirtyState["tab-process"] = true;
+    tabDirtyState["tab-bank"] = true;
+    tabDirtyState["tab-candidates"] = true;
+    tabDirtyState["tab-scoring"] = true;
+    if (currentTabId === "tab-process") {
+        renderPortraitsTable();
+        tabDirtyState["tab-process"] = false;
+    } else if (currentTabId === "tab-bank") {
+        renderQuestionsBank();
+        renderTestsBank();
+        tabDirtyState["tab-bank"] = false;
+    } else if (currentTabId === "tab-candidates") {
+        renderCandidatesList();
+        tabDirtyState["tab-candidates"] = false;
+    } else if (currentTabId === "tab-scoring") {
+        populateEvalSelector();
+        if (activeEvalCandidateId && candidatesList.some(c => c.id === activeEvalCandidateId)) {
+            selectCandidateForEvaluation(activeEvalCandidateId);
+        } else if (candidatesList.length > 0) {
+            selectCandidateForEvaluation(candidatesList[0].id);
+        }
+        tabDirtyState["tab-scoring"] = false;
     }
 }
 
@@ -3054,10 +3105,17 @@ function bindEvents() {
     document.getElementById("portrait-dept-filter").addEventListener("change", renderPortraitsTable);
     document.getElementById("subtab-btn-questions").addEventListener("click", () => switchBankSubtab("questions"));
     document.getElementById("subtab-btn-tests").addEventListener("click", () => switchBankSubtab("tests"));
-    document.getElementById("q-search-input").addEventListener("input", renderQuestionsBank);
+    const debounceFn = (fn, ms = 120) => {
+        let timer = null;
+        return (...args) => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => fn(...args), ms);
+        };
+    };
+    document.getElementById("q-search-input").addEventListener("input", debounceFn(renderQuestionsBank, 120));
     document.getElementById("q-role-select").addEventListener("change", renderQuestionsBank);
     document.getElementById("q-round-select").addEventListener("change", renderQuestionsBank);
-    document.getElementById("t-search-input").addEventListener("input", renderTestsBank);
+    document.getElementById("t-search-input").addEventListener("input", debounceFn(renderTestsBank, 120));
     document.getElementById("t-role-select").addEventListener("change", renderTestsBank);
 
     document.getElementById("builder-form-ROLE").addEventListener("submit", handleSaveCustomRole);
@@ -3124,7 +3182,17 @@ function bindEvents() {
             : "Ẩn chi tiết phân tích";
     });
 
-    document.getElementById("cand-filter-text").addEventListener("input", () => { tableState.page = 1; renderCandidatesList(); });
+    let candFilterTimer = null;
+    document.getElementById("cand-filter-text").addEventListener("input", () => {
+        if (candFilterTimer) clearTimeout(candFilterTimer);
+        candFilterTimer = setTimeout(() => { tableState.page = 1; renderCandidatesList(); }, 120);
+    });
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape") {
+            const modals = Array.from(document.querySelectorAll(".modal-backdrop:not(.hidden)"));
+            if (modals.length > 0) closeModal(modals[modals.length - 1].id);
+        }
+    });
     document.getElementById("cand-filter-stage").addEventListener("change", () => { tableState.page = 1; renderCandidatesList(); });
     document.getElementById("cand-page-size").addEventListener("change", () => { tableState.page = 1; renderCandidatesList(); });
     document.getElementById("btn-clear-all").addEventListener("click", () => {
@@ -3519,12 +3587,9 @@ async function initApp() {
     updateRoleCountStat();
     populateRoleDropdowns();
     renderProcessTab();
-    renderQuestionsBank();
-    renderTestsBank();
-    renderCandidatesList();
+    tabDirtyState["tab-process"] = false;
     refreshCandidateCounter();
     populateEvalSelector();
-    if (candidatesList.length > 0) selectCandidateForEvaluation(candidatesList[0].id);
 
     if (hasRemoteSync(getCloudConfig())) {
         if (!serverPinState.pin_enabled || serverPinState.unlocked) {
