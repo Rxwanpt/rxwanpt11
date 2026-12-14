@@ -12,7 +12,7 @@ const DELETED_MAP_KEY = "tuyen_dung_cty_deleted_v2";
 const SNAPSHOTS_KEY = "tuyen_dung_cty_snapshots_v2";
 const CLOUD_CFG_KEY = "tuyen_dung_cty_cloud_cfg_v2";
 const LAST_SYNC_TS_KEY = "tuyen_dung_cty_last_sync_ts_v2";
-const PIN_HASH_KEY = "tuyen_dung_cty_pin_hash_v2";
+const LEGACY_PIN_HASH_KEY = "tuyen_dung_cty_pin_hash_v2";
 
 const SCORE_LIMITS = {
     attitude: { max: 30, minPass: 20, label: "Thái độ & Văn hóa" },
@@ -33,8 +33,7 @@ let activeEvalCandidateId = null;
 let cloudSyncTimer = null;
 let hasUnsavedCloudChanges = false;
 let isSyncInFlight = false;
-let serverPinState = { pin_enabled: false, unlocked: true, source: "none" };
-let isUnlockedSession = false;
+let serverAuthState = { authenticated: false, username: "", source: "default" };
 let nextSyncForceRestore = false;
 let hasPrunedCloudOnce = false;
 let cachedRestorePoints = [];
@@ -356,31 +355,6 @@ function applyMergedWorkspaceState(merged) {
     saveAllLocalOnly();
 }
 
-function applyRemotePinHash(remotePinHash) {
-    if (typeof remotePinHash !== "string") return;
-    const current = localStorage.getItem(PIN_HASH_KEY) || "";
-    if (remotePinHash && remotePinHash !== current) {
-        localStorage.setItem(PIN_HASH_KEY, remotePinHash);
-        updatePinButtonUI();
-        if (!isUnlockedSession) lockScreenIfConfigured();
-    } else if (!remotePinHash && current) {
-        localStorage.removeItem(PIN_HASH_KEY);
-        updatePinButtonUI();
-    }
-}
-
-async function syncPinToPythonBackend(pinHash) {
-    const cfg = getCloudConfig();
-    if (cfg.mode !== "python") return;
-    try {
-        await fetch(`${cfg.endpoint}/api/tuyen-dung/pin`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ pinHash: pinHash || "" })
-        });
-    } catch (_) {}
-}
-
 async function pruneOldCloudSnapshots(cfg) {
     if (hasPrunedCloudOnce || cfg.mode !== "firebase") return;
     hasPrunedCloudOnce = true;
@@ -408,11 +382,14 @@ async function syncWithPythonBackend({ pushLocal = true, createCloudSnapshot = f
     if (!pushLocal && !useForceRestore) {
         const res = await fetch(`${base}/api/tuyen-dung/workspace`, { credentials: "same-origin" });
         if (!res.ok) {
+            if (res.status === 401) {
+                serverAuthState.authenticated = false;
+                showTdLoginScreen();
+            }
             setSyncStatus("err", `Lỗi SQLite Python (${res.status})`);
             return { ok: false, reason: `Backend Python báo lỗi HTTP ${res.status}.` };
         }
         const remotePlain = await res.json();
-        applyRemotePinHash(remotePlain.pinHash);
 
         const mergedRes = SyncPin.mergeWorkspaces(localState, {
             data: Array.isArray(remotePlain.data) ? remotePlain.data : [],
@@ -455,16 +432,14 @@ async function syncWithPythonBackend({ pushLocal = true, createCloudSnapshot = f
     });
     if (!res.ok) {
         if (res.status === 401) {
-            serverPinState.pin_enabled = true;
-            serverPinState.unlocked = false;
-            lockScreenIfConfigured();
+            serverAuthState.authenticated = false;
+            showTdLoginScreen();
         }
         setSyncStatus("err", "Không ghi được SQLite");
         return { ok: false, reason: `Backend Python từ chối ghi dữ liệu (HTTP ${res.status}).` };
     }
     const result = await res.json();
     nextSyncForceRestore = false;
-    applyRemotePinHash(result.pinHash);
     applyMergedWorkspaceState({
         data: result.data || [],
         customBank: result.customBank || {},
@@ -792,123 +767,119 @@ function migrateLegacyStorageIfNeeded() {
 }
 
 /* =====================================================================
-   KHÓA MÀN HÌNH BẰNG MÃ PIN (1 LỚP ĐƠN GIẢN)
+   ĐĂNG NHẬP TÀI KHOẢN (DÙNG CHUNG WEB NHÂN SỰ & TUYỂN DỤNG)
    ===================================================================== */
-async function checkServerPinStatus() {
+async function checkServerAuthStatus() {
+    if (window.location.protocol === "file:") {
+        serverAuthState = { authenticated: true, username: "local", source: "local" };
+        return serverAuthState;
+    }
     try {
         const res = await fetch("/api/auth/status", { credentials: "same-origin" });
         if (res.ok) {
-            serverPinState = await res.json();
+            const data = await res.json();
+            serverAuthState = {
+                authenticated: Boolean(data.authenticated),
+                username: data.username || "",
+                source: data.source || "default",
+            };
+        } else {
+            serverAuthState.authenticated = false;
         }
-    } catch (_) {}
-    return serverPinState;
-}
-
-function updatePinButtonUI() {
-    const hasPin = Boolean(serverPinState.pin_enabled || localStorage.getItem(PIN_HASH_KEY));
-    const isEnvPin = serverPinState.source === "env";
-    const btn = document.getElementById("btn-pin-lock");
-    const rmBtn = document.getElementById("btn-remove-pin");
-    const lockNowBtn = document.getElementById("btn-lock-now");
-    if (btn) btn.textContent = hasPin ? "Khóa PIN (Đang bật)" : "Khóa PIN";
-    if (rmBtn) rmBtn.classList.toggle("hidden", !hasPin || isEnvPin);
-    if (lockNowBtn) lockNowBtn.classList.toggle("hidden", !hasPin);
-}
-
-function lockScreenIfConfigured() {
-    const needsServer = Boolean(serverPinState.pin_enabled && !serverPinState.unlocked);
-    const needsLocal = Boolean(localStorage.getItem(PIN_HASH_KEY) && !isUnlockedSession);
-    if (needsServer || needsLocal) {
-        document.getElementById("lock-screen").classList.remove("hidden");
-        const inp = document.getElementById("unlock-pin-input");
-        inp.value = "";
-        document.getElementById("unlock-error-msg").classList.add("hidden");
-        setTimeout(() => inp.focus(), 60);
+    } catch (_) {
+        serverAuthState.authenticated = false;
     }
+    return serverAuthState;
 }
 
-async function handleUnlockSubmit(e) {
-    e.preventDefault();
-    const input = document.getElementById("unlock-pin-input").value.trim();
+function showTdLoginScreen() {
+    const scr = document.getElementById("lock-screen");
+    const userInp = document.getElementById("login-username-input");
+    const passInp = document.getElementById("login-password-input");
     const errEl = document.getElementById("unlock-error-msg");
-    if (serverPinState.pin_enabled) {
-        try {
-            const res = await fetch("/api/auth/unlock", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ pin: input }),
-            });
-            if (!res.ok) {
-                const errJson = await res.json().catch(() => ({}));
-                errEl.textContent = errJson.detail || "Mã PIN không chính xác.";
-                errEl.classList.remove("hidden");
-                return;
-            }
-            serverPinState.unlocked = true;
-            isUnlockedSession = true;
-            document.getElementById("lock-screen").classList.add("hidden");
-            document.getElementById("unlock-pin-input").value = "";
-            notify("Đã mở khóa hệ thống.");
-            if (hasRemoteSync(getCloudConfig())) {
-                syncWithCloud({ pushLocal: false });
-            }
-            return;
-        } catch (_) {}
+    if (errEl) {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
     }
-
-    const expectedHash = localStorage.getItem(PIN_HASH_KEY) || "";
-    const actualHash = await SyncPin.hashPin(input);
-    if (expectedHash && actualHash === expectedHash) {
-        isUnlockedSession = true;
-        document.getElementById("lock-screen").classList.add("hidden");
-        document.getElementById("unlock-pin-input").value = "";
-        notify("Đã mở khóa hệ thống.");
-    } else {
-        errEl.textContent = "Mã PIN không chính xác.";
-        errEl.classList.remove("hidden");
-    }
+    if (passInp) passInp.value = "";
+    if (scr) scr.classList.remove("hidden");
+    setTimeout(() => {
+        if (userInp && !userInp.value.trim()) userInp.focus();
+        else if (passInp) passInp.focus();
+    }, 60);
 }
 
-async function handlePinSetupSubmit(e) {
+function hideTdLoginScreen() {
+    const scr = document.getElementById("lock-screen");
+    if (scr) scr.classList.add("hidden");
+}
+
+async function handleTdLoginSubmit(e) {
     e.preventDefault();
-    if (serverPinState.source === "env") {
-        notify("Mã PIN đang được cố định qua biến môi trường HR_ACCESS_PIN trên Render.", "error");
-        return;
+    const userInp = document.getElementById("login-username-input");
+    const passInp = document.getElementById("login-password-input");
+    const errEl = document.getElementById("unlock-error-msg");
+    const btn = document.getElementById("btn-td-login");
+    const username = userInp ? userInp.value.trim() : "";
+    const password = passInp ? passInp.value : "";
+    if (errEl) {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
     }
-    const p1 = document.getElementById("setup-pin-input").value.trim();
-    const p2 = document.getElementById("setup-pin-confirm").value.trim();
-    if (p1.length < 4) {
-        notify("Mã PIN cần ít nhất 4 ký tự.", "error");
-        return;
-    }
-    if (p1 !== p2) {
-        notify("Hai lần nhập mã PIN không khớp.", "error");
-        return;
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Đang đăng nhập...";
     }
     try {
-        const res = await fetch("/api/auth/set-pin", {
+        const res = await fetch("/api/auth/login", {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ pin: p1 }),
+            body: JSON.stringify({ username, password }),
         });
         if (!res.ok) {
             const errJson = await res.json().catch(() => ({}));
-            notify(errJson.detail || "Không lưu được mã PIN lên hệ thống.", "error");
+            if (errEl) {
+                errEl.textContent = errJson.detail || "Tài khoản hoặc mật khẩu không chính xác.";
+                errEl.classList.remove("hidden");
+            }
             return;
         }
-        serverPinState = { pin_enabled: true, unlocked: true, source: "db" };
-    } catch (_) {}
+        const data = await res.json();
+        serverAuthState = {
+            authenticated: true,
+            username: data.username || username,
+            source: data.source || "default",
+        };
+        if (passInp) passInp.value = "";
+        hideTdLoginScreen();
+        notify(`Đăng nhập thành công (${serverAuthState.username}).`);
+        if (hasRemoteSync(getCloudConfig())) {
+            await syncWithCloud({ pushLocal: false });
+        } else {
+            refreshAllViewsAfterSync();
+        }
+    } catch (_) {
+        if (errEl) {
+            errEl.textContent = "Không kết nối được máy chủ để đăng nhập.";
+            errEl.classList.remove("hidden");
+        }
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Đăng nhập";
+        }
+    }
+}
 
-    const hash = await SyncPin.hashPin(p1);
-    localStorage.setItem(PIN_HASH_KEY, hash);
-    isUnlockedSession = true;
-    await syncPinToPythonBackend(hash);
-    document.getElementById("pin-setup-form").reset();
-    closeModal("pin-setup-modal");
-    updatePinButtonUI();
-    notify("Đã bật khóa PIN chung cho cả Web Tuyển dụng & Nhân sự.");
+async function handleTdLogout() {
+    try {
+        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    } catch (_) {}
+    serverAuthState.authenticated = false;
+    serverAuthState.username = "";
+    showTdLoginScreen();
+    notify("Đã đăng xuất tài khoản.");
 }
 
 /* =====================================================================
@@ -3035,40 +3006,10 @@ function bindEvents() {
     });
 
     document.getElementById("btn-open-restore").addEventListener("click", openRestoreModal);
-    document.getElementById("btn-pin-lock").addEventListener("click", () => {
-        updatePinButtonUI();
-        openModal("pin-setup-modal");
-    });
+    const logoutBtn = document.getElementById("btn-td-logout");
+    if (logoutBtn) logoutBtn.addEventListener("click", handleTdLogout);
 
-    document.getElementById("unlock-form").addEventListener("submit", handleUnlockSubmit);
-    document.getElementById("pin-setup-form").addEventListener("submit", handlePinSetupSubmit);
-    document.getElementById("btn-remove-pin").addEventListener("click", async () => {
-        if (serverPinState.source === "env") {
-            notify("Mã PIN đang cố định qua HR_ACCESS_PIN trên Render.", "error");
-            return;
-        }
-        try {
-            await fetch("/api/auth/set-pin", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ pin: "" }),
-            });
-            serverPinState = { pin_enabled: false, unlocked: true, source: "none" };
-        } catch (_) {}
-        localStorage.removeItem(PIN_HASH_KEY);
-        await syncPinToPythonBackend("");
-        updatePinButtonUI();
-        closeModal("pin-setup-modal");
-        notify("Đã tắt khóa PIN.");
-    });
-    document.getElementById("btn-lock-now").addEventListener("click", async () => {
-        try { await fetch("/api/auth/lock", { method: "POST", credentials: "same-origin" }); } catch (_) {}
-        serverPinState.unlocked = false;
-        isUnlockedSession = false;
-        closeModal("pin-setup-modal");
-        lockScreenIfConfigured();
-    });
+    document.getElementById("unlock-form").addEventListener("submit", handleTdLoginSubmit);
 
     document.querySelectorAll("[data-open-builder]").forEach(btn => {
         btn.addEventListener("click", () => openCustomBuilderModal(btn.getAttribute("data-open-builder")));
@@ -3579,10 +3520,17 @@ async function initApp() {
         if (document.visibilityState === "hidden") flushCloudKeepaliveIfDirty();
     });
 
+    try {
+        localStorage.removeItem(LEGACY_PIN_HASH_KEY);
+    } catch (_) {}
+
     bindEvents();
-    await checkServerPinStatus();
-    updatePinButtonUI();
-    lockScreenIfConfigured();
+    await checkServerAuthStatus();
+    if (serverAuthState.authenticated) {
+        hideTdLoginScreen();
+    } else {
+        showTdLoginScreen();
+    }
 
     updateRoleCountStat();
     populateRoleDropdowns();
@@ -3592,11 +3540,11 @@ async function initApp() {
     populateEvalSelector();
 
     if (hasRemoteSync(getCloudConfig())) {
-        if (!serverPinState.pin_enabled || serverPinState.unlocked) {
+        if (serverAuthState.authenticated) {
             await syncWithCloud({ pushLocal: false });
         }
         setInterval(() => {
-            if (hasUnsavedCloudChanges && (!serverPinState.pin_enabled || serverPinState.unlocked)) {
+            if (hasUnsavedCloudChanges && serverAuthState.authenticated) {
                 syncWithCloud({ pushLocal: true, createCloudSnapshot: false, snapshotLabel: "Tự động sao lưu định kỳ" });
             }
         }, 5 * 60 * 1000);

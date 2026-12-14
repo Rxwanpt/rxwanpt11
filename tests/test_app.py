@@ -26,7 +26,15 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         conn = db_mod.get_conn()
         db_mod.init_schema(conn)
         conn.close()
+        from app.security import DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USER, invalidate_auth_cache
+
+        invalidate_auth_cache()
         cls.client = TestClient(app)
+        login_res = cls.client.post(
+            "/api/auth/login",
+            json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD},
+        )
+        assert login_res.status_code == 200, f"Default test login failed: {login_res.text}"
 
     @classmethod
     def tearDownClass(cls):
@@ -224,14 +232,17 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertFalse(clear_pin["hasPin"])
 
     def test_06_optional_basic_auth(self):
+        from app.security import invalidate_auth_cache
+
         os.environ["HR_ACCESS_USER"] = "admin"
         os.environ["HR_ACCESS_PASSWORD"] = "adn2026!"
+        invalidate_auth_cache()
         try:
             # Health check stays accessible without password
             h = self.client.get("/api/health")
             self.assertEqual(h.status_code, 200)
 
-            # Protected endpoints require Basic Auth
+            # Protected endpoints reject old default-password cookie & require new credentials
             unauth = self.client.get("/api/dashboard?month=2026-12")
             self.assertEqual(unauth.status_code, 401)
 
@@ -241,6 +252,7 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         finally:
             os.environ.pop("HR_ACCESS_USER", None)
             os.environ.pop("HR_ACCESS_PASSWORD", None)
+            invalidate_auth_cache()
 
     def test_07_turso_http_adapter_roundtrip(self):
         from app.turso_http import _normalize_turso_url
@@ -313,6 +325,11 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
 
         os.environ["TURSO_DATABASE_URL"] = "libsql://demo-adn.turso.io"
         os.environ["TURSO_AUTH_TOKEN"] = "tok_test_123"
+        from app.security import DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USER, invalidate_auth_cache
+
+        turso_basic = base64.b64encode(f"{DEFAULT_ADMIN_USER}:{DEFAULT_ADMIN_PASSWORD}".encode("utf-8")).decode("ascii")
+        turso_hdrs = {"Authorization": f"Basic {turso_basic}"}
+        invalidate_auth_cache()
         try:
             with mock.patch("app.turso_http.TursoConnection._send_http", autospec=True, side_effect=fake_send_http):
                 conn = db_mod.get_conn()
@@ -324,7 +341,7 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
                     "department": "CN Long Biên",
                     "position": "Nhân viên Kinh doanh",
                     "base_salary": 9000000,
-                })
+                }, headers=turso_hdrs)
                 self.assertEqual(emp.status_code, 200)
                 emp_data = emp.json()
                 self.assertEqual(emp_data["code"], "ADN-001")
@@ -334,16 +351,17 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
                     "customBank": {},
                     "deletedIds": {},
                     "lastSyncTs": 0,
-                })
+                }, headers=turso_hdrs)
                 self.assertEqual(td_sync.status_code, 200)
                 self.assertEqual(td_sync.json()["data"][0]["id"], "UV-T1")
 
-                dash = self.client.get("/api/dashboard?month=2026-12").json()
+                dash = self.client.get("/api/dashboard?month=2026-12", headers=turso_hdrs).json()
                 self.assertEqual(dash["stats"]["active_employees"], 1)
                 self.assertEqual(dash["stats"]["open_candidates"], 1)
         finally:
             os.environ.pop("TURSO_DATABASE_URL", None)
             os.environ.pop("TURSO_AUTH_TOKEN", None)
+            invalidate_auth_cache()
             mem_db.close()
 
     def test_08_employee_bulk_import_managers_and_contacts(self):
@@ -395,8 +413,11 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(skp["skipped"], 1)
 
     def test_09_public_request_portal_isolation_and_submit(self):
+        from app.security import invalidate_auth_cache
+
         os.environ["HR_ACCESS_USER"] = "admin"
         os.environ["HR_ACCESS_PASSWORD"] = "lock2026"
+        invalidate_auth_cache()
         token = base64.b64encode(b"admin:lock2026").decode("ascii")
         hdrs = {"Authorization": f"Basic {token}"}
         try:
@@ -417,10 +438,13 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
                 "phone": "0944555666",
             }, headers=hdrs).json()
 
-            # Both public portals stay open, while Admin HR & Employees API stay locked (401)
+            # Both public portals stay open; HTML shell loads login screen while private APIs stay locked (401)
             self.assertEqual(self.client.get("/nop-don/").status_code, 200)
             self.assertEqual(self.client.get("/quan-ly/").status_code, 200)
-            self.assertEqual(self.client.get("/").status_code, 401)
+            root_html = self.client.get("/")
+            self.assertEqual(root_html.status_code, 200)
+            self.assertIn("hr-login-screen", root_html.text)
+            self.assertEqual(self.client.get("/api/bootstrap").status_code, 401)
             self.assertEqual(self.client.get("/api/employees").status_code, 401)
             self.assertEqual(self.client.get("/api/requests").status_code, 401)
 
@@ -500,6 +524,7 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         finally:
             os.environ.pop("HR_ACCESS_USER", None)
             os.environ.pop("HR_ACCESS_PASSWORD", None)
+            invalidate_auth_cache()
 
     def test_10_cv_extraction_docx_and_text(self):
         # Build minimal .docx CV in memory
@@ -1199,56 +1224,104 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertIn("Mức lương chính thức: 12.000.000 VNĐ", sent_hooks[6]["text"])
         self.assertIn("Lương Thử việc: 2 tháng", sent_hooks[6]["text"])
 
-    def test_19_unified_app_pin_lock(self):
+    def test_19_unified_account_login(self):
         from fastapi.testclient import TestClient
         from app.main import app as fastapi_app
-        from app.security import invalidate_app_pin_cache
+        from app.security import DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USER, invalidate_auth_cache
 
-        invalidate_app_pin_cache()
-        self.assertFalse(self.client.get("/api/auth/status").json()["pin_enabled"])
+        invalidate_auth_cache()
+        try:
+            # A fresh client without cookie is blocked from BOTH HR and Recruitment APIs
+            anon = TestClient(fastapi_app)
+            st0 = anon.get("/api/auth/status").json()
+            self.assertFalse(st0["authenticated"])
+            self.assertEqual(st0["username"], "")
+            self.assertEqual(st0["source"], "default")
 
-        # Enable shared PIN in DB
-        set_res = self.client.post("/api/auth/set-pin", json={"pin": "2468"})
-        self.assertEqual(set_res.status_code, 200)
-        self.assertTrue(set_res.json()["pin_enabled"])
+            r_emp = anon.get("/api/employees")
+            self.assertEqual(r_emp.status_code, 401)
+            self.assertTrue(r_emp.json().get("auth_required"))
+            self.assertEqual(anon.get("/api/tuyen-dung/workspace").status_code, 401)
 
-        # A fresh client without cookie is blocked from BOTH HR and Recruitment APIs
-        anon = TestClient(fastapi_app)
-        self.assertFalse(anon.get("/api/auth/status").json()["unlocked"])
-        r_emp = anon.get("/api/employees")
-        self.assertEqual(r_emp.status_code, 401)
-        self.assertTrue(r_emp.json().get("pin_required"))
-        self.assertEqual(anon.get("/api/tuyen-dung/workspace").status_code, 401)
+            # Public employee/manager portals remain accessible without account login
+            self.assertEqual(anon.get("/api/health").status_code, 200)
+            self.assertEqual(anon.get("/nop-don/").status_code, 200)
+            self.assertEqual(anon.get("/quan-ly/").status_code, 200)
 
-        # Public employee/manager portals remain accessible without PIN
-        self.assertEqual(anon.get("/api/health").status_code, 200)
-        self.assertEqual(anon.get("/nop-don/").status_code, 200)
-        self.assertEqual(anon.get("/quan-ly/").status_code, 200)
+            # Wrong password fails; default account unlocks both HR & Recruitment via shared cookie
+            self.assertEqual(
+                anon.post("/api/auth/login", json={"username": DEFAULT_ADMIN_USER, "password": "wrong"}).status_code,
+                401,
+            )
+            ok_res = anon.post(
+                "/api/auth/login",
+                json={"username": DEFAULT_ADMIN_USER.capitalize(), "password": DEFAULT_ADMIN_PASSWORD},
+            )
+            self.assertEqual(ok_res.status_code, 200)
+            self.assertEqual(ok_res.json()["username"], DEFAULT_ADMIN_USER)
+            self.assertEqual(anon.get("/api/employees").status_code, 200)
+            self.assertEqual(anon.get("/api/tuyen-dung/workspace").status_code, 200)
 
-        # Wrong PIN fails, correct PIN unlocks both HR & Recruitment via shared cookie
-        self.assertEqual(anon.post("/api/auth/unlock", json={"pin": "0000"}).status_code, 401)
-        ok_res = anon.post("/api/auth/unlock", json={"pin": "2468"})
-        self.assertEqual(ok_res.status_code, 200)
-        self.assertEqual(anon.get("/api/employees").status_code, 200)
-        self.assertEqual(anon.get("/api/tuyen-dung/workspace").status_code, 200)
+            # Change username & password in DB -> invalidates old sessions and enforces new credentials
+            chg = anon.post(
+                "/api/auth/change-password",
+                json={
+                    "current_password": DEFAULT_ADMIN_PASSWORD,
+                    "new_username": "hradmin",
+                    "new_password": "NewPass2026!",
+                },
+            )
+            self.assertEqual(chg.status_code, 200)
+            self.assertEqual(chg.json()["username"], "hradmin")
+            self.assertEqual(chg.json()["source"], "db")
+            self.assertEqual(anon.get("/api/employees").status_code, 200)
 
-        # Lock again -> private APIs require PIN once more
-        anon.post("/api/auth/lock")
-        self.assertEqual(anon.get("/api/employees").status_code, 401)
+            # Old cookie from self.client is immediately invalidated after password change
+            self.assertEqual(self.client.get("/api/employees").status_code, 401)
 
-        # Disable DB PIN cleanly (using current_pin)
-        off_res = self.client.post("/api/auth/set-pin", json={"pin": "", "current_pin": "2468"})
-        self.assertEqual(off_res.status_code, 200)
-        self.assertFalse(off_res.json()["pin_enabled"])
+            # Logout clears cookie -> private APIs require login again
+            anon.post("/api/auth/logout")
+            self.assertEqual(anon.get("/api/employees").status_code, 401)
+            self.assertEqual(
+                anon.post("/api/auth/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD}).status_code,
+                401,
+            )
+            self.assertEqual(
+                anon.post("/api/auth/login", json={"username": "hradmin", "password": "NewPass2026!"}).status_code,
+                200,
+            )
+            self.assertEqual(anon.get("/api/employees").status_code, 200)
 
-        # Also verify HR_ACCESS_PIN env var enforces lock immediately
-        with mock.patch.dict(os.environ, {"HR_ACCESS_PIN": "9988"}):
-            invalidate_app_pin_cache()
-            anon2 = TestClient(fastapi_app)
-            self.assertEqual(anon2.get("/api/candidates").status_code, 401)
-            self.assertEqual(anon2.post("/api/auth/unlock", json={"pin": "9988"}).status_code, 200)
-            self.assertEqual(anon2.get("/api/candidates").status_code, 200)
-        invalidate_app_pin_cache()
+            # Verify HR_ACCESS_USER / HR_ACCESS_PASSWORD env override enforces immediately
+            with mock.patch.dict(os.environ, {"HR_ACCESS_USER": "ceo", "HR_ACCESS_PASSWORD": "EnvPass2026!"}):
+                invalidate_auth_cache()
+                anon2 = TestClient(fastapi_app)
+                self.assertEqual(anon2.get("/api/candidates").status_code, 401)
+                self.assertEqual(
+                    anon2.post("/api/auth/login", json={"username": "ceo", "password": "EnvPass2026!"}).status_code,
+                    200,
+                )
+                self.assertEqual(anon2.get("/api/candidates").status_code, 200)
+                # Cannot overwrite env-managed credentials via web API
+                env_chg = anon2.post(
+                    "/api/auth/change-password",
+                    json={"current_password": "EnvPass2026!", "new_username": "ceo", "new_password": "Other2026!"},
+                )
+                self.assertEqual(env_chg.status_code, 400)
+        finally:
+            conn = db_mod.get_conn()
+            try:
+                conn.execute("DELETE FROM sync_meta WHERE key IN ('admin_username', 'admin_password_hash')")
+                conn.commit()
+            finally:
+                conn.close()
+            invalidate_auth_cache()
+            # Re-authenticate shared test client with default credentials for subsequent tests
+            relogin = self.client.post(
+                "/api/auth/login",
+                json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD},
+            )
+            self.assertEqual(relogin.status_code, 200)
 
     def test_20_employee_contracts_and_resignation_scan_email(self):
         self.client.delete("/api/system/reset-data")
@@ -1367,7 +1440,8 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         boot = self.client.get("/api/bootstrap")
         self.assertEqual(boot.status_code, 200)
         self.assertIn("auth", boot.json())
-        self.assertTrue(boot.json()["auth"]["unlocked"])
+        self.assertTrue(boot.json()["auth"]["authenticated"])
+        self.assertEqual(boot.json()["auth"]["username"], "admin")
 
         # 2) Versioned static assets use immutable long-term cache headers
         js_resp = self.client.get("/static/app.js?v=20261209_1")

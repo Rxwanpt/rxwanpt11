@@ -9,30 +9,34 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="styles.css?v=20261209_1">
+    <link rel="stylesheet" href="styles.css?v=20261214_2">
     <script src="config.js?v=20261202_8" defer></script>
     <script src="data.js?v=20261202_8" defer></script>
     <script src="sync_pin.js?v=20261202_8" defer></script>
-    <script src="app.js?v=20261209_1" defer></script>
+    <script src="app.js?v=20261214_2" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
 
-    <!-- Màn hình khóa PIN (1 lớp khóa đơn giản) -->
-    <div id="lock-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="lock-screen-title">
+    <!-- Màn hình đăng nhập tài khoản (dùng chung Web Nhân sự & Tuyển dụng) -->
+    <div id="lock-screen" class="lock-overlay no-print" role="dialog" aria-modal="true" aria-labelledby="lock-screen-title">
         <div class="card card-lg modal-box-sm stack-md" style="width:100%;">
             <div class="stack-xs">
-                <span class="pill pill-navy">Khóa truy cập</span>
-                <h2 id="lock-screen-title" class="h2-title">Nhập mã PIN để tiếp tục</h2>
-                <p class="text-xs text-muted">Hệ thống đang được khóa bằng mã PIN. Nhập mã PIN để xem danh sách ứng viên và phiếu đánh giá.</p>
+                <span class="pill pill-navy">Auto Đông Nam • Đăng nhập</span>
+                <h2 id="lock-screen-title" class="h2-title">Đăng nhập hệ thống</h2>
+                <p class="text-xs text-muted">Dùng chung tài khoản quản trị với Web Quản trị Nhân sự để xem danh sách ứng viên và phiếu đánh giá.</p>
             </div>
             <form id="unlock-form" class="stack-sm">
                 <div>
-                    <label for="unlock-pin-input" class="field-label">Mã PIN</label>
-                    <input type="password" id="unlock-pin-input" class="input input-white" autocomplete="current-password" required placeholder="Nhập mã PIN...">
+                    <label for="login-username-input" class="field-label">Tài khoản</label>
+                    <input type="text" id="login-username-input" class="input input-white" autocomplete="username" required placeholder="Nhập tên đăng nhập...">
+                </div>
+                <div>
+                    <label for="login-password-input" class="field-label">Mật khẩu</label>
+                    <input type="password" id="login-password-input" class="input input-white" autocomplete="current-password" required placeholder="Nhập mật khẩu...">
                 </div>
                 <p id="unlock-error-msg" class="text-xs hidden" style="color:#BE123C;font-weight:600;"></p>
-                <button type="submit" class="btn btn-primary btn-lg btn-full">Mở khóa</button>
+                <button type="submit" id="btn-td-login" class="btn btn-primary btn-lg btn-full">Đăng nhập</button>
             </form>
         </div>
     </div>
@@ -46,8 +50,8 @@
 
             <div class="header-actions">
                 <a href="/" id="btn-back-hr" class="btn btn-primary btn-pill">Quản trị Nhân sự</a>
-                <button type="button" id="btn-pin-lock" class="btn btn-subtle btn-pill">Khóa PIN</button>
                 <button type="button" id="btn-open-restore" class="btn btn-subtle btn-pill">Khôi phục</button>
+                <button type="button" id="btn-td-logout" class="btn btn-subtle btn-pill">Đăng xuất</button>
             </div>
         </div>
 
@@ -861,38 +865,6 @@
                     </div>
                     <div id="restore-modal-list" class="stack-xs" style="max-height:19rem;overflow-y:auto;"></div>
                 </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- =================================================================== -->
-    <!-- MODAL 4: CÀI ĐẶT KHÓA MÃ PIN                                        -->
-    <!-- =================================================================== -->
-    <div id="pin-setup-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="pin-setup-title">
-        <div class="modal-box modal-box-sm">
-            <div class="modal-header">
-                <h3 id="pin-setup-title" class="h4-title">Khóa hệ thống bằng mã PIN</h3>
-                <button type="button" data-close-modal="pin-setup-modal" class="btn btn-subtle btn-sm">Đóng</button>
-            </div>
-            <div class="modal-body stack-md">
-                <p class="text-xs text-muted">Đặt mã PIN (tối thiểu 4 ký tự) để yêu cầu nhập mã khi mở lại trang hoặc khi bấm Khóa ngay.</p>
-                <form id="pin-setup-form" class="stack-sm">
-                    <div>
-                        <label for="setup-pin-input" class="field-label">Mã PIN mới *</label>
-                        <input type="password" id="setup-pin-input" minlength="4" required placeholder="Nhập ít nhất 4 ký tự..." class="input">
-                    </div>
-                    <div>
-                        <label for="setup-pin-confirm" class="field-label">Nhập lại mã PIN *</label>
-                        <input type="password" id="setup-pin-confirm" minlength="4" required placeholder="Xác nhận mã PIN..." class="input">
-                    </div>
-                    <div class="flex-row-wrap" style="justify-content:space-between;">
-                        <button type="button" id="btn-remove-pin" class="btn btn-danger btn-sm hidden">Tắt khóa PIN</button>
-                        <div class="flex-row-wrap" style="margin-left:auto;">
-                            <button type="button" id="btn-lock-now" class="btn btn-subtle btn-sm hidden">Khóa ngay</button>
-                            <button type="submit" class="btn btn-primary btn-sm">Lưu &amp; Bật PIN</button>
-                        </div>
-                    </div>
-                </form>
             </div>
         </div>
     </div>

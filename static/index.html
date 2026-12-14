@@ -13,25 +13,29 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261214_1" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261214_2" />
 </head>
 <body>
-  <div id="hr-lock-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="hr-lock-title">
+  <div id="hr-login-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="hr-login-title">
     <div class="lock-card">
       <div style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:#f1f5f9;color:#0f172a;font-size:11.5px;font-weight:600;margin-bottom:10px;">
-        Bảo mật hệ thống
+        Auto Đông Nam • Đăng nhập
       </div>
-      <h2 id="hr-lock-title" style="margin:0 0 6px;font-size:20px;font-weight:700;color:#0f172a;">Nhập mã PIN để tiếp tục</h2>
+      <h2 id="hr-login-title" style="margin:0 0 6px;font-size:20px;font-weight:700;color:#0f172a;">Đăng nhập hệ thống</h2>
       <p style="margin:0 0 16px;font-size:13px;color:#64748b;line-height:1.5;">
-        Dữ liệu Nhân sự, Lương, KPI &amp; Tuyển dụng đang được khóa bảo vệ. Nhập mã PIN dùng chung để mở khóa.
+        Sử dụng tài khoản quản trị dùng chung cho cả <strong>Web Nhân sự</strong> và <strong>Web Tuyển dụng</strong>.
       </p>
-      <form id="hr-unlock-form" style="display:flex;flex-direction:column;gap:12px;">
+      <form id="hr-login-form" style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <label for="hr-unlock-pin" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Mã PIN</label>
-          <input type="password" id="hr-unlock-pin" inputmode="numeric" autocomplete="current-password" required placeholder="Nhập mã PIN..." class="text-input" style="width:100%;height:40px;font-size:16px;letter-spacing:0.15em;" />
+          <label for="hr-login-user" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tài khoản</label>
+          <input type="text" id="hr-login-user" autocomplete="username" required placeholder="Nhập tên đăng nhập..." class="text-input" style="width:100%;height:40px;font-size:14.5px;" />
         </div>
-        <div id="hr-unlock-error" class="hidden" style="font-size:12.5px;color:#b91c1c;font-weight:600;"></div>
-        <button type="submit" id="btn-hr-unlock" class="btn btn-primary" style="width:100%;height:40px;">Mở khóa hệ thống</button>
+        <div>
+          <label for="hr-login-pass" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Mật khẩu</label>
+          <input type="password" id="hr-login-pass" autocomplete="current-password" required placeholder="Nhập mật khẩu..." class="text-input" style="width:100%;height:40px;font-size:14.5px;" />
+        </div>
+        <div id="hr-login-error" class="hidden" style="font-size:12.5px;color:#b91c1c;font-weight:600;"></div>
+        <button type="submit" id="btn-hr-login" class="btn btn-primary" style="width:100%;height:40px;">Đăng nhập</button>
       </form>
     </div>
   </div>
@@ -113,8 +117,8 @@
             <span>Web Tuyển dụng</span>
             <span class="btn-icon" data-icon="external"></span>
           </a>
-          <button class="btn btn-sm" id="btn-hr-pin-cfg" onclick="openHrPinModal()">Khóa PIN</button>
-          <button class="btn btn-sm hidden" id="btn-hr-lock-now" onclick="lockHrAppNow()">Khóa ngay</button>
+          <button class="btn btn-sm" id="btn-hr-account" onclick="openHrAccountModal()">Tài khoản</button>
+          <button class="btn btn-sm" id="btn-hr-logout" onclick="logoutHrApp()">Đăng xuất</button>
           <div class="month-picker-wrap">
             <label for="global-month">Kỳ</label>
             <select id="global-month" class="select-input"></select>
@@ -144,6 +148,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/static/app.js?v=20261214_1"></script>
+  <script src="/static/app.js?v=20261214_2"></script>
 </body>
 </html>

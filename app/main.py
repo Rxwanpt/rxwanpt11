@@ -53,19 +53,19 @@ from app.normalizer import normalize_employee_fields, strip_accents_key
 from app.security import (
     check_rate_limit,
     get_allowed_cors_origins,
-    get_app_pin_config,
+    get_app_auth_config,
+    get_authenticated_app_user,
     get_client_ip,
     hash_pin_pbkdf2,
-    invalidate_app_pin_cache,
+    invalidate_auth_cache,
     is_manager_employee,
     is_subordinate_for_manager,
     resolve_manager_employee,
     resolve_manager_label,
-    sign_app_pin_token,
+    sign_app_session_token,
     sign_manager_magic_token,
     sign_manager_token,
-    verify_app_pin_input,
-    verify_app_pin_token,
+    verify_app_credentials,
     verify_manager_magic_token,
     verify_manager_token,
     verify_pin_pbkdf2,
@@ -112,46 +112,20 @@ app = FastAPI(title="Auto Đông Nam — HR, KPI & Recruitment Bridge", lifespan
 
 @app.middleware("http")
 async def security_and_auth_middleware(request: Request, call_next):
-    access_password = os.environ.get("HR_ACCESS_PASSWORD", "")
     path = request.url.path
-    is_public_path = (
-        path == "/api/health"
-        or path in ("/nop-don", "/nop-don/", "/quan-ly", "/quan-ly/")
-        or path.startswith("/api/public/")
-    )
-    if access_password and not is_public_path and request.method != "OPTIONS":
-        expected_user = os.environ.get("HR_ACCESS_USER", "admin")
-        auth_header = request.headers.get("Authorization", "")
-        authorized = False
-        if auth_header.startswith("Basic "):
-            try:
-                decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
-                user_part, sep, pass_part = decoded.partition(":")
-                if sep and hmac.compare_digest(user_part, expected_user) and hmac.compare_digest(pass_part, access_password):
-                    authorized = True
-            except Exception:
-                authorized = False
-        if not authorized:
-            return Response(
-                content="Vui lòng đăng nhập để truy cập hệ thống Auto Đông Nam.",
-                status_code=401,
-                headers={"WWW-Authenticate": 'Basic realm="Auto Dong Nam"'},
-            )
-
-    is_pin_exempt = (
+    is_auth_exempt = (
         path == "/api/health"
         or path.startswith("/api/public/")
         or path.startswith("/api/auth/")
     )
-    if path.startswith("/api/") and not is_pin_exempt and request.method != "OPTIONS":
-        pin_cfg = get_app_pin_config(get_conn)
-        if pin_cfg["enabled"]:
-            pin_tok = request.cookies.get("hr_pin_session", "") or request.headers.get("X-Pin-Token", "")
-            if not verify_app_pin_token(pin_cfg["secret"], pin_tok):
-                return JSONResponse(
-                    status_code=401,
-                    content={"detail": "Vui lòng nhập mã PIN để mở khóa hệ thống", "pin_required": True},
-                )
+    if path.startswith("/api/") and not is_auth_exempt and request.method != "OPTIONS":
+        auth_cfg = get_app_auth_config(get_conn)
+        if not get_authenticated_app_user(request, auth_cfg):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Vui lòng đăng nhập để tiếp tục", "auth_required": True},
+            )
+
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -171,7 +145,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_cors_origins(),
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Manager-Token", "X-Pin-Token"],
+    allow_headers=["Authorization", "Content-Type", "X-Manager-Token", "X-Auth-Token"],
 )
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 if RECRUITMENT_DIR.exists():
@@ -183,104 +157,119 @@ def health_check():
     return {"ok": True, "recruitment_mounted": RECRUITMENT_DIR.exists()}
 
 
-class PinUnlockIn(BaseModel):
-    pin: str
+class LoginIn(BaseModel):
+    username: str
+    password: str
 
 
-class PinSetIn(BaseModel):
-    pin: str = ""
-    current_pin: str = ""
+class ChangePasswordIn(BaseModel):
+    current_password: str
+    new_username: str = ""
+    new_password: str
 
 
-def _set_pin_cookie(response: Response, token: str) -> None:
+def _set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
-        key="hr_pin_session",
+        key="hr_session",
         value=token,
-        max_age=86400,
+        max_age=7 * 86400,
         path="/",
         httponly=True,
         samesite="lax",
     )
+    response.delete_cookie(key="hr_pin_session", path="/")
 
 
 @app.get("/api/auth/status")
-def auth_pin_status(request: Request):
-    pin_cfg = get_app_pin_config(get_conn)
-    if not pin_cfg["enabled"]:
-        return {"pin_enabled": False, "unlocked": True, "source": "none"}
-    pin_tok = request.cookies.get("hr_pin_session", "") or request.headers.get("X-Pin-Token", "")
-    unlocked = verify_app_pin_token(pin_cfg["secret"], pin_tok)
-    return {"pin_enabled": True, "unlocked": unlocked, "source": pin_cfg["source"]}
+def auth_status(request: Request):
+    auth_cfg = get_app_auth_config(get_conn)
+    authed_user = get_authenticated_app_user(request, auth_cfg)
+    return {
+        "authenticated": bool(authed_user),
+        "username": authed_user or "",
+        "source": auth_cfg["source"],
+    }
 
 
-@app.post("/api/auth/unlock")
-def auth_pin_unlock(payload: PinUnlockIn, request: Request, response: Response):
-    check_rate_limit(f"app_pin_unlock:{get_client_ip(request)}", max_requests=15, window_seconds=300)
-    pin_cfg = get_app_pin_config(get_conn)
-    if not pin_cfg["enabled"]:
-        return {"ok": True, "pin_enabled": False}
+@app.post("/api/auth/login")
+def auth_login(payload: LoginIn, request: Request, response: Response):
+    check_rate_limit(f"app_login:{get_client_ip(request)}", max_requests=20, window_seconds=300)
+    auth_cfg = get_app_auth_config(get_conn)
     conn = get_conn()
     try:
-        if not verify_app_pin_input(conn, payload.pin):
-            log_audit(conn, get_client_ip(request), "pin_unlock_failed", "auth", "", "Sai mã PIN truy cập")
+        if not verify_app_credentials(auth_cfg, payload.username, payload.password):
+            log_audit(conn, get_client_ip(request), "login_failed", "auth", payload.username.strip()[:40], "Sai tài khoản hoặc mật khẩu")
             conn.commit()
-            raise HTTPException(status_code=401, detail="Mã PIN không chính xác")
-        tok = sign_app_pin_token(pin_cfg["secret"])
-        _set_pin_cookie(response, tok)
-        log_audit(conn, "admin", "pin_unlock", "auth", "", "Mở khóa hệ thống bằng mã PIN")
+            raise HTTPException(status_code=401, detail="Tài khoản hoặc mật khẩu không chính xác")
+        tok = sign_app_session_token(auth_cfg)
+        _set_session_cookie(response, tok)
+        log_audit(conn, auth_cfg["username"], "login_success", "auth", "", "Đăng nhập hệ thống thành công")
         conn.commit()
-        return {"ok": True, "token": tok}
+        return {
+            "ok": True,
+            "username": auth_cfg["username"],
+            "source": auth_cfg["source"],
+            "token": tok,
+        }
     finally:
         conn.close()
 
 
-@app.post("/api/auth/lock")
-def auth_pin_lock(response: Response):
+@app.post("/api/auth/logout")
+def auth_logout(response: Response):
+    response.delete_cookie(key="hr_session", path="/")
     response.delete_cookie(key="hr_pin_session", path="/")
     return {"ok": True}
 
 
-@app.post("/api/auth/set-pin")
-def auth_pin_set(payload: PinSetIn, request: Request, response: Response):
-    pin_cfg = get_app_pin_config(get_conn)
-    if pin_cfg["source"] == "env":
+@app.post("/api/auth/change-password")
+def auth_change_password(payload: ChangePasswordIn, request: Request, response: Response):
+    auth_cfg = get_app_auth_config(get_conn)
+    authed_user = get_authenticated_app_user(request, auth_cfg)
+    if not authed_user:
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập trước khi đổi thông tin tài khoản")
+    if auth_cfg["source"] == "env":
         raise HTTPException(
             status_code=400,
-            detail="Mã PIN đang được cố định qua biến môi trường HR_ACCESS_PIN trên Render — hãy đổi trực tiếp trên Render Environment.",
+            detail="Tài khoản đang được cố định qua biến môi trường HR_ACCESS_USER / HR_ACCESS_PASSWORD trên Render — hãy đổi trực tiếp trên Render Environment.",
         )
+    if not verify_app_credentials(auth_cfg, auth_cfg["username"], payload.current_password):
+        raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác")
+
+    new_user = (payload.new_username or auth_cfg["username"]).strip()
+    if len(new_user) < 3 or any(ch.isspace() for ch in new_user):
+        raise HTTPException(status_code=400, detail="Tên đăng nhập phải có ít nhất 3 ký tự và không chứa khoảng trắng")
+    new_pw = str(payload.new_password or "")
+    if len(new_pw) < 6:
+        raise HTTPException(status_code=400, detail="Mật khẩu mới phải có ít nhất 6 ký tự")
+
     conn = get_conn()
     try:
-        if pin_cfg["enabled"]:
-            pin_tok = request.cookies.get("hr_pin_session", "") or request.headers.get("X-Pin-Token", "")
-            tok_ok = verify_app_pin_token(pin_cfg["secret"], pin_tok)
-            cur_ok = bool(payload.current_pin.strip()) and verify_app_pin_input(conn, payload.current_pin)
-            if not (tok_ok or cur_ok):
-                raise HTTPException(status_code=401, detail="Vui lòng mở khóa hoặc nhập mã PIN hiện tại trước khi thay đổi")
-
-        new_pin = (payload.pin or "").strip()
-        if not new_pin:
-            conn.execute("DELETE FROM sync_meta WHERE key='admin_pin_hash'")
-            invalidate_app_pin_cache()
-            response.delete_cookie(key="hr_pin_session", path="/")
-            log_audit(conn, "admin", "pin_disabled", "auth", "", "Đã tắt khóa mã PIN")
-            conn.commit()
-            return {"ok": True, "pin_enabled": False}
-
-        if len(new_pin) < 4:
-            raise HTTPException(status_code=400, detail="Mã PIN phải có ít nhất 4 ký tự")
-        hashed = hash_pin_pbkdf2(new_pin)
-        conn.execute(
-            "INSERT INTO sync_meta (key, value) VALUES ('admin_pin_hash', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (hashed,),
+        hashed = hash_pin_pbkdf2(new_pw)
+        exec_batch(
+            conn,
+            [
+                (
+                    "INSERT INTO sync_meta (key, value) VALUES ('admin_username', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (new_user,),
+                ),
+                (
+                    "INSERT INTO sync_meta (key, value) VALUES ('admin_password_hash', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (hashed,),
+                ),
+                ("DELETE FROM sync_meta WHERE key='admin_pin_hash'", ()),
+            ],
         )
-        invalidate_app_pin_cache()
-        tok = sign_app_pin_token(pin_cfg["secret"])
-        _set_pin_cookie(response, tok)
-        log_audit(conn, "admin", "pin_updated", "auth", "", "Đã cập nhật mã PIN bảo vệ hệ thống")
+        log_audit(conn, new_user, "password_changed", "auth", "", f"Đổi tài khoản / mật khẩu đăng nhập ({new_user})")
         conn.commit()
-        return {"ok": True, "pin_enabled": True, "token": tok}
     finally:
         conn.close()
+
+    invalidate_auth_cache()
+    new_cfg = get_app_auth_config(get_conn)
+    tok = sign_app_session_token(new_cfg)
+    _set_session_cookie(response, tok)
+    return {"ok": True, "username": new_cfg["username"], "source": "db", "token": tok}
 
 
 # ---------- Pydantic Models ----------
@@ -1270,11 +1259,11 @@ def get_bootstrap(month: Optional[str] = None):
     conn = get_conn()
     try:
         out = _build_dashboard_data(conn, month=month, include_employees=True)
-        pin_cfg = get_app_pin_config(get_conn)
+        auth_cfg = get_app_auth_config(get_conn)
         out["auth"] = {
-            "pin_enabled": pin_cfg["enabled"],
-            "unlocked": True,
-            "source": pin_cfg["source"],
+            "authenticated": True,
+            "username": auth_cfg["username"],
+            "source": auth_cfg["source"],
         }
         return out
     finally:
@@ -1730,10 +1719,10 @@ def reset_all_system_data():
                 ("DELETE FROM recruitment_deleted", ()),
                 ("DELETE FROM recruitment_snapshots", ()),
                 ("DELETE FROM recruitment_settings", ()),
-                ("DELETE FROM sync_meta WHERE key NOT IN ('public_token_secret', 'admin_pin_hash')", ()),
+                ("DELETE FROM sync_meta WHERE key NOT IN ('public_token_secret', 'admin_username', 'admin_password_hash')", ()),
             ],
         )
-        invalidate_app_pin_cache()
+        invalidate_auth_cache()
         log_audit(conn, "admin", "system_reset", "system", "", "Xóa sạch toàn bộ dữ liệu hệ thống")
         conn.commit()
         return {"ok": True}

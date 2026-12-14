@@ -231,84 +231,162 @@ def get_allowed_cors_origins() -> list[str]:
     return ["http://127.0.0.1:8090", "http://localhost:8090"]
 
 
-_PIN_CACHE: Dict[str, Any] = {"ts": 0.0, "key": None, "admin_hash": "", "secret": ""}
+DEFAULT_ADMIN_USER = "admin"
+DEFAULT_ADMIN_PASSWORD = "autodongnam2026"
+
+_AUTH_CACHE: Dict[str, Any] = {
+    "ts": 0.0,
+    "key": None,
+    "db_user": "",
+    "db_pass_hash": "",
+    "secret": "",
+}
 
 
-def invalidate_app_pin_cache() -> None:
+def invalidate_auth_cache() -> None:
     with _RL_LOCK:
-        _PIN_CACHE["ts"] = 0.0
-        _PIN_CACHE["admin_hash"] = ""
-        _PIN_CACHE["secret"] = ""
+        _AUTH_CACHE["ts"] = 0.0
+        _AUTH_CACHE["db_user"] = ""
+        _AUTH_CACHE["db_pass_hash"] = ""
+        _AUTH_CACHE["secret"] = ""
 
 
-def get_cached_app_pin_state(conn_factory: Any) -> Dict[str, str]:
-    """Read admin_pin_hash & signing secret with a 5s cache keyed by active DB target."""
+def _get_cached_auth_db_state(conn_factory: Any) -> Dict[str, str]:
+    """Read admin_username, admin_password_hash & signing secret with a 5s cache keyed by active DB target."""
     import app.db as _db_mod
 
     db_key = (str(getattr(_db_mod, "DB_PATH", "")), str(getattr(_db_mod, "TURSO_DATABASE_URL", "")))
     now = time.monotonic()
     with _RL_LOCK:
-        if _PIN_CACHE["key"] == db_key and (now - float(_PIN_CACHE["ts"])) < 5.0 and _PIN_CACHE["secret"]:
-            return {"admin_hash": str(_PIN_CACHE["admin_hash"]), "secret": str(_PIN_CACHE["secret"])}
+        if _AUTH_CACHE["key"] == db_key and (now - float(_AUTH_CACHE["ts"])) < 5.0 and _AUTH_CACHE["secret"]:
+            return {
+                "db_user": str(_AUTH_CACHE["db_user"]),
+                "db_pass_hash": str(_AUTH_CACHE["db_pass_hash"]),
+                "secret": str(_AUTH_CACHE["secret"]),
+            }
 
     conn = conn_factory()
     try:
-        rows = conn.execute("SELECT key, value FROM sync_meta WHERE key IN ('admin_pin_hash', 'public_token_secret')").fetchall()
+        rows = conn.execute(
+            "SELECT key, value FROM sync_meta WHERE key IN ('admin_username', 'admin_password_hash', 'public_token_secret')"
+        ).fetchall()
         meta = {str(r["key"]): str(r["value"] or "") for r in rows}
         sec = meta.get("public_token_secret") or get_or_create_token_secret(conn)
-        admin_hash = meta.get("admin_pin_hash", "")
+        db_user = meta.get("admin_username", "").strip()
+        db_pass_hash = meta.get("admin_password_hash", "").strip()
     finally:
         conn.close()
 
     with _RL_LOCK:
-        _PIN_CACHE["ts"] = time.monotonic()
-        _PIN_CACHE["key"] = db_key
-        _PIN_CACHE["admin_hash"] = admin_hash
-        _PIN_CACHE["secret"] = sec
-    return {"admin_hash": admin_hash, "secret": sec}
+        _AUTH_CACHE["ts"] = time.monotonic()
+        _AUTH_CACHE["key"] = db_key
+        _AUTH_CACHE["db_user"] = db_user
+        _AUTH_CACHE["db_pass_hash"] = db_pass_hash
+        _AUTH_CACHE["secret"] = sec
+    return {"db_user": db_user, "db_pass_hash": db_pass_hash, "secret": sec}
 
 
-def get_app_pin_config(conn_factory: Any) -> Dict[str, Any]:
-    env_pin = os.environ.get("HR_ACCESS_PIN", "").strip()
-    if env_pin:
-        state = get_cached_app_pin_state(conn_factory)
-        return {"enabled": True, "source": "env", "secret": state["secret"], "hash": ""}
-    state = get_cached_app_pin_state(conn_factory)
-    if state["admin_hash"]:
-        return {"enabled": True, "source": "db", "secret": state["secret"], "hash": state["admin_hash"]}
-    return {"enabled": False, "source": "none", "secret": state["secret"], "hash": ""}
+def get_app_auth_config(conn_factory: Any) -> Dict[str, str]:
+    """Resolve active admin account credentials (env > DB > default) plus signing secret & version fingerprint."""
+    state = _get_cached_auth_db_state(conn_factory)
+    env_pass = os.environ.get("HR_ACCESS_PASSWORD", "").strip()
+    env_user = os.environ.get("HR_ACCESS_USER", "").strip()
+    if env_pass:
+        uname = env_user or DEFAULT_ADMIN_USER
+        cred_ver = hashlib.sha256(f"env:{uname.lower()}:{env_pass}".encode("utf-8")).hexdigest()[:12]
+        return {
+            "username": uname,
+            "source": "env",
+            "secret": state["secret"],
+            "cred_ver": cred_ver,
+            "password_plain": env_pass,
+            "password_hash": "",
+        }
+    if state["db_pass_hash"]:
+        uname = state["db_user"] or env_user or DEFAULT_ADMIN_USER
+        cred_ver = hashlib.sha256(f"db:{uname.lower()}:{state['db_pass_hash']}".encode("utf-8")).hexdigest()[:12]
+        return {
+            "username": uname,
+            "source": "db",
+            "secret": state["secret"],
+            "cred_ver": cred_ver,
+            "password_plain": "",
+            "password_hash": state["db_pass_hash"],
+        }
+    uname = env_user or DEFAULT_ADMIN_USER
+    cred_ver = hashlib.sha256(f"default:{uname.lower()}:{DEFAULT_ADMIN_PASSWORD}".encode("utf-8")).hexdigest()[:12]
+    return {
+        "username": uname,
+        "source": "default",
+        "secret": state["secret"],
+        "cred_ver": cred_ver,
+        "password_plain": DEFAULT_ADMIN_PASSWORD,
+        "password_hash": "",
+    }
 
 
-def verify_app_pin_input(conn: Any, pin_input: str) -> bool:
-    pin = str(pin_input or "").strip()
-    if not pin:
+def verify_app_credentials(cfg: Dict[str, str], username_input: str, password_input: str) -> bool:
+    u = str(username_input or "").strip().lower()
+    p = str(password_input or "")
+    expected_u = str(cfg.get("username") or "").strip().lower()
+    if not u or not p or not expected_u:
         return False
-    env_pin = os.environ.get("HR_ACCESS_PIN", "").strip()
-    if env_pin:
-        return hmac.compare_digest(pin, env_pin)
-    row = conn.execute("SELECT value FROM sync_meta WHERE key='admin_pin_hash'").fetchone()
-    if row and row["value"]:
-        return verify_pin_pbkdf2(pin, str(row["value"]))
-    return False
+    user_ok = hmac.compare_digest(u, expected_u)
+    if cfg.get("source") == "db":
+        pass_ok = verify_pin_pbkdf2(p, cfg.get("password_hash", ""))
+    else:
+        pass_ok = hmac.compare_digest(p, cfg.get("password_plain", ""))
+    return bool(user_ok and pass_ok)
 
 
-def sign_app_pin_token(secret: str, ttl_seconds: int = 86400) -> str:
+def sign_app_session_token(cfg: Dict[str, str], ttl_seconds: int = 7 * 86400) -> str:
     exp = int(time.time()) + ttl_seconds
-    msg = f"apppin:{exp}"
-    sig = hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
+    uname = cfg["username"]
+    cred_ver = cfg["cred_ver"]
+    msg = f"appsess:{uname}:{cred_ver}:{exp}"
+    sig = hmac.new(cfg["secret"].encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{msg}:{sig}"
 
 
-def verify_app_pin_token(secret: str, token: str) -> bool:
+def verify_app_session_token(cfg: Dict[str, str], token: str) -> Optional[str]:
     parts = str(token or "").strip().split(":")
-    if len(parts) != 3 or parts[0] != "apppin" or not secret:
-        return False
-    _, exp_str, sig = parts
+    if len(parts) != 5 or parts[0] != "appsess" or not cfg.get("secret"):
+        return None
+    _, uname, cred_ver, exp_str, sig = parts
     try:
         exp = int(exp_str)
     except ValueError:
-        return False
+        return None
     if exp < int(time.time()):
-        return False
-    expected = hmac.new(secret.encode("utf-8"), f"apppin:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(sig, expected)
+        return None
+    if not hmac.compare_digest(cred_ver, cfg.get("cred_ver", "")):
+        return None
+    msg = f"appsess:{uname}:{cred_ver}:{exp}"
+    expected = hmac.new(cfg["secret"].encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return uname
+
+
+def verify_basic_auth_header(cfg: Dict[str, str], auth_header: str) -> Optional[str]:
+    if not auth_header or not auth_header.startswith("Basic "):
+        return None
+    try:
+        import base64 as _b64
+
+        decoded = _b64.b64decode(auth_header[6:].strip()).decode("utf-8")
+        user_part, sep, pass_part = decoded.partition(":")
+        if sep and verify_app_credentials(cfg, user_part, pass_part):
+            return cfg["username"]
+    except Exception:
+        return None
+    return None
+
+
+def get_authenticated_app_user(request: Request, cfg: Dict[str, str]) -> Optional[str]:
+    tok = request.cookies.get("hr_session", "") or request.headers.get("X-Auth-Token", "")
+    if tok:
+        u = verify_app_session_token(cfg, tok)
+        if u:
+            return u
+    return verify_basic_auth_header(cfg, request.headers.get("Authorization", ""))
