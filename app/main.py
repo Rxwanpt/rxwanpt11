@@ -66,6 +66,7 @@ from app.security import (
     sign_manager_magic_token,
     sign_manager_token,
     verify_app_credentials,
+    verify_app_password,
     verify_manager_magic_token,
     verify_manager_token,
     verify_pin_pbkdf2,
@@ -158,7 +159,7 @@ def health_check():
 
 
 class LoginIn(BaseModel):
-    username: str
+    username: str = ""
     password: str
 
 
@@ -197,10 +198,17 @@ def auth_login(payload: LoginIn, request: Request, response: Response):
     auth_cfg = get_app_auth_config(get_conn)
     conn = get_conn()
     try:
-        if not verify_app_credentials(auth_cfg, payload.username, payload.password):
-            log_audit(conn, get_client_ip(request), "login_failed", "auth", payload.username.strip()[:40], "Sai tài khoản hoặc mật khẩu")
+        has_user = bool((payload.username or "").strip())
+        ok = (
+            verify_app_credentials(auth_cfg, payload.username, payload.password)
+            if has_user
+            else verify_app_password(auth_cfg, payload.password)
+        )
+        if not ok:
+            log_audit(conn, get_client_ip(request), "login_failed", "auth", "", "Sai mật khẩu đăng nhập")
             conn.commit()
-            raise HTTPException(status_code=401, detail="Tài khoản hoặc mật khẩu không chính xác")
+            err_msg = "Tài khoản hoặc mật khẩu không chính xác" if has_user else "Mật khẩu không chính xác"
+            raise HTTPException(status_code=401, detail=err_msg)
         tok = sign_app_session_token(auth_cfg)
         _set_session_cookie(response, tok)
         log_audit(conn, auth_cfg["username"], "login_success", "auth", "", "Đăng nhập hệ thống thành công")
@@ -227,13 +235,13 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
     auth_cfg = get_app_auth_config(get_conn)
     authed_user = get_authenticated_app_user(request, auth_cfg)
     if not authed_user:
-        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập trước khi đổi thông tin tài khoản")
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập trước khi đổi mật khẩu")
     if auth_cfg["source"] == "env":
         raise HTTPException(
             status_code=400,
-            detail="Tài khoản đang được cố định qua biến môi trường HR_ACCESS_USER / HR_ACCESS_PASSWORD trên Render — hãy đổi trực tiếp trên Render Environment.",
+            detail="Mật khẩu đang được cố định qua biến môi trường HR_ACCESS_PASSWORD trên Render — hãy đổi trực tiếp trên Render Environment.",
         )
-    if not verify_app_credentials(auth_cfg, auth_cfg["username"], payload.current_password):
+    if not verify_app_password(auth_cfg, payload.current_password):
         raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác")
 
     new_user = (payload.new_username or auth_cfg["username"]).strip()
@@ -260,7 +268,7 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
                 ("DELETE FROM sync_meta WHERE key='admin_pin_hash'", ()),
             ],
         )
-        log_audit(conn, new_user, "password_changed", "auth", "", f"Đổi tài khoản / mật khẩu đăng nhập ({new_user})")
+        log_audit(conn, new_user, "password_changed", "auth", "", "Đổi mật khẩu đăng nhập hệ thống")
         conn.commit()
     finally:
         conn.close()

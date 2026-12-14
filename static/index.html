@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261214_2" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261214_3" />
 </head>
 <body>
   <div id="hr-login-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="hr-login-title">
@@ -23,13 +23,9 @@
       </div>
       <h2 id="hr-login-title" style="margin:0 0 6px;font-size:20px;font-weight:700;color:#0f172a;">Đăng nhập hệ thống</h2>
       <p style="margin:0 0 16px;font-size:13px;color:#64748b;line-height:1.5;">
-        Sử dụng tài khoản quản trị dùng chung cho cả <strong>Web Nhân sự</strong> và <strong>Web Tuyển dụng</strong>.
+        Nhập mật khẩu để truy cập hệ thống.
       </p>
       <form id="hr-login-form" style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <label for="hr-login-user" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tài khoản</label>
-          <input type="text" id="hr-login-user" autocomplete="username" required placeholder="Nhập tên đăng nhập..." class="text-input" style="width:100%;height:40px;font-size:14.5px;" />
-        </div>
         <div>
           <label for="hr-login-pass" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Mật khẩu</label>
           <input type="password" id="hr-login-pass" autocomplete="current-password" required placeholder="Nhập mật khẩu..." class="text-input" style="width:100%;height:40px;font-size:14.5px;" />
@@ -117,7 +113,7 @@
             <span>Web Tuyển dụng</span>
             <span class="btn-icon" data-icon="external"></span>
           </a>
-          <button class="btn btn-sm" id="btn-hr-account" onclick="openHrAccountModal()">Tài khoản</button>
+          <button class="btn btn-sm" id="btn-hr-account" onclick="openHrAccountModal()">Đổi mật khẩu</button>
           <button class="btn btn-sm" id="btn-hr-logout" onclick="logoutHrApp()">Đăng xuất</button>
           <div class="month-picker-wrap">
             <label for="global-month">Kỳ</label>
@@ -148,6 +144,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/static/app.js?v=20261214_2"></script>
+  <script src="/static/app.js?v=20261214_3"></script>
 </body>
 </html>

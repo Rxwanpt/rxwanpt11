@@ -1248,31 +1248,28 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
             self.assertEqual(anon.get("/nop-don/").status_code, 200)
             self.assertEqual(anon.get("/quan-ly/").status_code, 200)
 
-            # Wrong password fails; default account unlocks both HR & Recruitment via shared cookie
+            # Wrong password fails; password-only login unlocks both HR & Recruitment via shared cookie
             self.assertEqual(
-                anon.post("/api/auth/login", json={"username": DEFAULT_ADMIN_USER, "password": "wrong"}).status_code,
+                anon.post("/api/auth/login", json={"password": "wrong"}).status_code,
                 401,
             )
             ok_res = anon.post(
                 "/api/auth/login",
-                json={"username": DEFAULT_ADMIN_USER.capitalize(), "password": DEFAULT_ADMIN_PASSWORD},
+                json={"password": DEFAULT_ADMIN_PASSWORD},
             )
             self.assertEqual(ok_res.status_code, 200)
-            self.assertEqual(ok_res.json()["username"], DEFAULT_ADMIN_USER)
             self.assertEqual(anon.get("/api/employees").status_code, 200)
             self.assertEqual(anon.get("/api/tuyen-dung/workspace").status_code, 200)
 
-            # Change username & password in DB -> invalidates old sessions and enforces new credentials
+            # Change password in DB (password-only) -> invalidates old sessions and enforces new password
             chg = anon.post(
                 "/api/auth/change-password",
                 json={
                     "current_password": DEFAULT_ADMIN_PASSWORD,
-                    "new_username": "hradmin",
                     "new_password": "NewPass2026!",
                 },
             )
             self.assertEqual(chg.status_code, 200)
-            self.assertEqual(chg.json()["username"], "hradmin")
             self.assertEqual(chg.json()["source"], "db")
             self.assertEqual(anon.get("/api/employees").status_code, 200)
 
@@ -1283,29 +1280,29 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
             anon.post("/api/auth/logout")
             self.assertEqual(anon.get("/api/employees").status_code, 401)
             self.assertEqual(
-                anon.post("/api/auth/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD}).status_code,
+                anon.post("/api/auth/login", json={"password": DEFAULT_ADMIN_PASSWORD}).status_code,
                 401,
             )
             self.assertEqual(
-                anon.post("/api/auth/login", json={"username": "hradmin", "password": "NewPass2026!"}).status_code,
+                anon.post("/api/auth/login", json={"password": "NewPass2026!"}).status_code,
                 200,
             )
             self.assertEqual(anon.get("/api/employees").status_code, 200)
 
-            # Verify HR_ACCESS_USER / HR_ACCESS_PASSWORD env override enforces immediately
+            # Verify HR_ACCESS_PASSWORD env override enforces immediately (password-only login)
             with mock.patch.dict(os.environ, {"HR_ACCESS_USER": "ceo", "HR_ACCESS_PASSWORD": "EnvPass2026!"}):
                 invalidate_auth_cache()
                 anon2 = TestClient(fastapi_app)
                 self.assertEqual(anon2.get("/api/candidates").status_code, 401)
                 self.assertEqual(
-                    anon2.post("/api/auth/login", json={"username": "ceo", "password": "EnvPass2026!"}).status_code,
+                    anon2.post("/api/auth/login", json={"password": "EnvPass2026!"}).status_code,
                     200,
                 )
                 self.assertEqual(anon2.get("/api/candidates").status_code, 200)
                 # Cannot overwrite env-managed credentials via web API
                 env_chg = anon2.post(
                     "/api/auth/change-password",
-                    json={"current_password": "EnvPass2026!", "new_username": "ceo", "new_password": "Other2026!"},
+                    json={"current_password": "EnvPass2026!", "new_password": "Other2026!"},
                 )
                 self.assertEqual(env_chg.status_code, 400)
         finally:

@@ -289,10 +289,6 @@ function applyHrAuthUiState(st) {
     username: st.username || "",
     source: st.source || "default",
   };
-  const accBtn = document.getElementById("btn-hr-account");
-  if (accBtn) {
-    accBtn.textContent = state.auth.username ? `Tài khoản (${state.auth.username})` : "Tài khoản";
-  }
 }
 
 async function refreshGlobalState() {
@@ -4697,15 +4693,13 @@ function setReportTab(t) {
 
 function showHrLoginScreen() {
   const scr = document.getElementById("hr-login-screen");
-  const userInp = document.getElementById("hr-login-user");
   const passInp = document.getElementById("hr-login-pass");
   const err = document.getElementById("hr-login-error");
   if (err) { err.textContent = ""; err.classList.add("hidden"); }
   if (passInp) passInp.value = "";
   if (scr) scr.classList.remove("hidden");
   setTimeout(() => {
-    if (userInp && !userInp.value.trim()) userInp.focus();
-    else if (passInp) passInp.focus();
+    if (passInp) passInp.focus();
   }, 60);
 }
 
@@ -4736,31 +4730,17 @@ async function logoutHrApp() {
   const content = document.getElementById("content-area");
   if (content) content.innerHTML = "";
   showHrLoginScreen();
-  toast("Đã đăng xuất tài khoản", "info");
+  toast("Đã đăng xuất", "info");
 }
 
 async function openHrAccountModal() {
   const st = await refreshHrAuthUi();
   const isEnv = st.source === "env";
-  const srcLabel =
-    st.source === "env"
-      ? "Biến môi trường Render (HR_ACCESS_USER / HR_ACCESS_PASSWORD)"
-      : st.source === "db"
-      ? "Tài khoản đã đổi & lưu trong cơ sở dữ liệu"
-      : "Tài khoản mặc định (khuyến nghị đổi mật khẩu mới)";
 
-  openModal("Tài khoản đăng nhập hệ thống", `
-    <div style="padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:14px;font-size:13px;line-height:1.6;">
-      <div><strong>Tài khoản hiện tại:</strong> <code>${esc(st.username || "admin")}</code></div>
-      <div><strong>Nguồn cấu hình:</strong> ${esc(srcLabel)}</div>
-      <div style="color:#64748b;font-size:12px;margin-top:4px;">
-        Dùng chung cho cả <strong>Web Quản trị Nhân sự</strong> và <strong>Web Tuyển dụng</strong>.
-        <em>(Cổng <code>/nop-don/</code> và <code>/quan-ly/</code> vẫn truy cập riêng bình thường.)</em>
-      </div>
-    </div>
+  openModal("Đổi mật khẩu", `
     ${isEnv ? `
       <div style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:13px;color:#3730a3;line-height:1.5;">
-        Tài khoản đang được cố định qua biến môi trường <strong>HR_ACCESS_USER</strong> và <strong>HR_ACCESS_PASSWORD</strong> trên Render. Để đổi tài khoản hoặc mật khẩu, bạn sửa trực tiếp trong mục Environment của Render.
+        Mật khẩu đang được cố định qua biến môi trường <strong>HR_ACCESS_PASSWORD</strong> trên Render. Để đổi mật khẩu, bạn sửa trực tiếp trong mục Environment của Render.
       </div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Đóng</button>
@@ -4773,10 +4753,6 @@ async function openHrAccountModal() {
           <input type="password" name="current_password" class="text-input" autocomplete="current-password" placeholder="Nhập mật khẩu đang dùng..." required />
         </div>
         <div class="form-field">
-          <label>Tên đăng nhập mới</label>
-          <input type="text" name="new_username" class="text-input" value="${esc(st.username || "admin")}" minlength="3" required />
-        </div>
-        <div class="form-field">
           <label>Mật khẩu mới (tối thiểu 6 ký tự) *</label>
           <input type="password" name="new_password" class="text-input" autocomplete="new-password" placeholder="Nhập mật khẩu mới..." minlength="6" required />
         </div>
@@ -4786,11 +4762,11 @@ async function openHrAccountModal() {
         </div>
         <div class="form-actions">
           <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-          <button type="submit" class="btn btn-primary">Lưu thông tin đăng nhập</button>
+          <button type="submit" class="btn btn-primary">Lưu mật khẩu mới</button>
         </div>
       </form>
     `}
-  `, 500);
+  `, 460);
 
   const form = document.getElementById("hr-account-form");
   if (!form) return;
@@ -4798,13 +4774,8 @@ async function openHrAccountModal() {
     ev.preventDefault();
     const fd = new FormData(form);
     const cur = String(fd.get("current_password") || "");
-    const newUser = String(fd.get("new_username") || "").trim();
     const p1 = String(fd.get("new_password") || "");
     const p2 = String(fd.get("confirm_password") || "");
-    if (newUser.length < 3 || /\s/.test(newUser)) {
-      toast("Tên đăng nhập cần ít nhất 3 ký tự và không chứa khoảng trắng", "error");
-      return;
-    }
     if (p1.length < 6) {
       toast("Mật khẩu mới cần ít nhất 6 ký tự", "error");
       return;
@@ -4819,13 +4790,12 @@ async function openHrAccountModal() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           current_password: cur,
-          new_username: newUser,
           new_password: p1,
         }),
       });
       applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source });
       closeModal();
-      toast(`Đã cập nhật tài khoản (${res.username}) cho cả Web Nhân sự & Tuyển dụng`, "success");
+      toast("Đã đổi mật khẩu đăng nhập thành công", "success");
     } catch (err) {
       toast(err.message || "Không đổi được mật khẩu", "error");
     }
@@ -4873,7 +4843,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (loginForm) {
     loginForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      const username = document.getElementById("hr-login-user").value.trim();
       const password = document.getElementById("hr-login-pass").value;
       const errEl = document.getElementById("hr-login-error");
       const btn = document.getElementById("btn-hr-login");
@@ -4883,15 +4852,15 @@ document.addEventListener("DOMContentLoaded", async () => {
         const res = await api("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, password }),
+          body: JSON.stringify({ password }),
         });
         applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source });
         hideHrLoginScreen();
         await loadHrInitialData();
-        toast(`Đăng nhập thành công (${res.username})`, "success");
+        toast("Đăng nhập thành công", "success");
       } catch (err) {
         if (errEl) {
-          errEl.textContent = err.message || "Tài khoản hoặc mật khẩu không chính xác";
+          errEl.textContent = err.message || "Mật khẩu không chính xác";
           errEl.classList.remove("hidden");
         }
       } finally {

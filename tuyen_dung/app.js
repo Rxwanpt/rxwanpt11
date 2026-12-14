@@ -794,7 +794,6 @@ async function checkServerAuthStatus() {
 
 function showTdLoginScreen() {
     const scr = document.getElementById("lock-screen");
-    const userInp = document.getElementById("login-username-input");
     const passInp = document.getElementById("login-password-input");
     const errEl = document.getElementById("unlock-error-msg");
     if (errEl) {
@@ -804,8 +803,7 @@ function showTdLoginScreen() {
     if (passInp) passInp.value = "";
     if (scr) scr.classList.remove("hidden");
     setTimeout(() => {
-        if (userInp && !userInp.value.trim()) userInp.focus();
-        else if (passInp) passInp.focus();
+        if (passInp) passInp.focus();
     }, 60);
 }
 
@@ -816,11 +814,9 @@ function hideTdLoginScreen() {
 
 async function handleTdLoginSubmit(e) {
     e.preventDefault();
-    const userInp = document.getElementById("login-username-input");
     const passInp = document.getElementById("login-password-input");
     const errEl = document.getElementById("unlock-error-msg");
     const btn = document.getElementById("btn-td-login");
-    const username = userInp ? userInp.value.trim() : "";
     const password = passInp ? passInp.value : "";
     if (errEl) {
         errEl.textContent = "";
@@ -835,12 +831,12 @@ async function handleTdLoginSubmit(e) {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username, password }),
+            body: JSON.stringify({ password }),
         });
         if (!res.ok) {
             const errJson = await res.json().catch(() => ({}));
             if (errEl) {
-                errEl.textContent = errJson.detail || "Tài khoản hoặc mật khẩu không chính xác.";
+                errEl.textContent = errJson.detail || "Mật khẩu không chính xác.";
                 errEl.classList.remove("hidden");
             }
             return;
@@ -848,12 +844,12 @@ async function handleTdLoginSubmit(e) {
         const data = await res.json();
         serverAuthState = {
             authenticated: true,
-            username: data.username || username,
+            username: data.username || "",
             source: data.source || "default",
         };
         if (passInp) passInp.value = "";
         hideTdLoginScreen();
-        notify(`Đăng nhập thành công (${serverAuthState.username}).`);
+        notify("Đăng nhập thành công.");
         if (hasRemoteSync(getCloudConfig())) {
             await syncWithCloud({ pushLocal: false });
         } else {
@@ -879,7 +875,7 @@ async function handleTdLogout() {
     serverAuthState.authenticated = false;
     serverAuthState.username = "";
     showTdLoginScreen();
-    notify("Đã đăng xuất tài khoản.");
+    notify("Đã đăng xuất.");
 }
 
 /* =====================================================================

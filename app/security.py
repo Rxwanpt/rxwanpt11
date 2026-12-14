@@ -325,17 +325,24 @@ def get_app_auth_config(conn_factory: Any) -> Dict[str, str]:
     }
 
 
+def verify_app_password(cfg: Dict[str, str], password_input: str) -> bool:
+    p = str(password_input or "")
+    if not p:
+        return False
+    if cfg.get("source") == "db":
+        return verify_pin_pbkdf2(p, cfg.get("password_hash", ""))
+    return hmac.compare_digest(p, cfg.get("password_plain", ""))
+
+
 def verify_app_credentials(cfg: Dict[str, str], username_input: str, password_input: str) -> bool:
     u = str(username_input or "").strip().lower()
-    p = str(password_input or "")
+    pass_ok = verify_app_password(cfg, password_input)
+    if not u:
+        return pass_ok
     expected_u = str(cfg.get("username") or "").strip().lower()
-    if not u or not p or not expected_u:
+    if not expected_u:
         return False
     user_ok = hmac.compare_digest(u, expected_u)
-    if cfg.get("source") == "db":
-        pass_ok = verify_pin_pbkdf2(p, cfg.get("password_hash", ""))
-    else:
-        pass_ok = hmac.compare_digest(p, cfg.get("password_plain", ""))
     return bool(user_ok and pass_ok)
 
 
