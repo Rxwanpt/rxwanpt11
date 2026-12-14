@@ -784,6 +784,7 @@ async function renderEmployees() {
                 <td class="num col-salary">${fmtMoney(e.base_salary)}</td>
                 <td class="col-status">${statusBadge(e.status)}</td>
                 <td class="center col-actions">
+                  ${e.status === "Đã nghỉ việc" ? `<button class="btn btn-xs btn-primary" onclick="openPrintResignationByEmpId(${e.id})">QĐ thôi việc</button>` : ""}
                   <button class="btn btn-xs" onclick="openEmployeeProfile(${e.id})">Chi tiết</button>
                   <button class="btn btn-xs" onclick="openEmployeeForm(${e.id})">Sửa</button>
                   <button class="btn btn-xs btn-danger" onclick="deleteEmployeeById(${e.id})">Xóa</button>
@@ -1164,6 +1165,20 @@ async function openEmployeeProfile(empId) {
         <div><div class="k">Tài khoản ngân hàng</div><div class="v">${esc(e.bank_name)} ${e.bank_account ? `— ${esc(e.bank_account)}` : ""}</div></div>
       </div>
 
+      <div style="margin:14px 0 4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 12px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
+        <span style="font-size:12.5px;font-weight:600;color:var(--text-secondary);margin-right:auto">Biểu mẫu in nhanh (tự điền thông tin NV):</span>
+        <button type="button" class="btn btn-xs" onclick="openPrintContractForEmployee(${e.id}, 'hdld')">
+          <span class="btn-icon">${icon("fileText")}</span>
+          <span>In Hợp đồng LĐ</span>
+        </button>
+        <button type="button" class="btn btn-xs" onclick="openPrintContractForEmployee(${e.id}, 'thu_viec')">In Thỏa thuận Thử việc</button>
+        <button type="button" class="btn btn-xs" onclick="openPrintContractForEmployee(${e.id}, 'dao_tao')">In HĐ Đào tạo nghề</button>
+        <button type="button" class="btn btn-xs btn-primary" onclick="openPrintResignationByEmpId(${e.id})">
+          <span class="btn-icon">${icon("printer")}</span>
+          <span>Quyết định thôi việc</span>
+        </button>
+      </div>
+
       <div style="margin:16px 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <h4 style="margin:0;font-size:13.5px;font-weight:700;color:var(--text-primary)">Thông tin Hợp đồng lao động (${(data.contracts || []).length})</h4>
         <button type="button" class="btn btn-xs btn-primary" onclick="openContractForm(${e.id}, () => openEmployeeProfile(${e.id}))">+ Ký hợp đồng mới</button>
@@ -1273,7 +1288,7 @@ async function openEmployeeProfile(empId) {
       <div class="form-actions" style="margin-top:16px">
         <button type="button" class="btn btn-sm" onclick="openPrintResignationByEmpId(${e.id})">
           <span class="btn-icon">${icon("printer")}</span>
-          <span>Quyết định nghỉ việc (Scan dấu đỏ / Gửi mail)</span>
+          <span>Quyết định thôi việc (Tự điền &amp; In)</span>
         </button>
         <button type="button" class="btn btn-primary btn-sm" onclick="closeModal()">Đóng</button>
       </div>
@@ -2380,46 +2395,181 @@ function openPrintContractById(contractId) {
   if (c) openPrintContractModal(c);
 }
 
-function openPrintContractModal(c) {
-  const ctLow = String(c.contract_type || "").toLowerCase();
-  const defaultKind = ctLow.includes("đào tạo") ? "dao_tao" : (ctLow.includes("thử việc") ? "thu_viec" : "hdld");
-  const companyAddr = "Km 9, Đường Võ Văn Kiệt, KCN Quang Minh, Thị Trấn Quang Minh, Huyện Mê Linh, TP Hà Nội";
+async function openPrintContractForEmployee(empId, forcedKind = "hdld") {
+  let det = null;
+  try {
+    det = await api(`/api/employees/${empId}`);
+  } catch (err) {
+    toast(err.message || "Không tải được thông tin nhân viên", "error");
+    return;
+  }
+  const e = det.employee;
+  const contracts = det.contracts || [];
+  const matchByKind = (c) => {
+    const low = String(c.contract_type || "").toLowerCase();
+    if (forcedKind === "dao_tao") return low.includes("đào tạo");
+    if (forcedKind === "thu_viec") return low.includes("thử việc");
+    return !low.includes("đào tạo") && !low.includes("thử việc");
+  };
+  const found = contracts.find(matchByKind) || contracts[0];
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const startIso = (found && found.start_date) || e.join_date || todayIso;
+  let defaultEnd = (found && found.end_date) || "";
+  if (!defaultEnd && startIso && forcedKind !== "dao_tao") {
+    const d = new Date(startIso);
+    if (!Number.isNaN(d.getTime())) {
+      if (forcedKind === "thu_viec") d.setMonth(d.getMonth() + 2);
+      else d.setFullYear(d.getFullYear() + 1);
+      d.setDate(d.getDate() - 1);
+      defaultEnd = d.toISOString().slice(0, 10);
+    }
+  }
+  const cObj = found
+    ? { ...found }
+    : {
+        contract_no: e.code || "",
+        contract_type: forcedKind === "dao_tao" ? "Đào tạo nghề" : (forcedKind === "thu_viec" ? "Thử việc" : "01 năm"),
+        signed_date: startIso,
+        start_date: startIso,
+        end_date: defaultEnd,
+        salary: e.base_salary || 4730000,
+        full_name: e.full_name || "",
+        emp_code: e.code || "",
+        department: e.department || "",
+        position: e.position || "Nhân viên kinh doanh",
+        dob: e.dob || "",
+        address: e.address || "",
+        cccd: e.cccd || "",
+        cccd_date: e.cccd_date || "",
+        cccd_place: e.cccd_place || "",
+        gender: e.gender || "",
+      };
+  openPrintContractModal(cObj, forcedKind);
+}
 
-  function buildContractHtml(kind) {
-    const numStr = fmtMoney(c.salary || 0).replace(" ₫", "");
+function fmtContractTermLabel(rawType) {
+  const s = String(rawType || "").trim();
+  const low = s.toLowerCase();
+  if (!s) return "01 năm";
+  if (low === "xđth 1 năm" || low === "1 năm") return "01 năm";
+  if (low === "xđth 2 năm" || low === "2 năm") return "02 năm";
+  if (low === "xđth 3 năm" || low === "3 năm") return "03 năm";
+  return s;
+}
+
+function openPrintContractModal(c, forcedKind = null) {
+  const ctLow = String(c.contract_type || "").toLowerCase();
+  const defaultKind = forcedKind || (ctLow.includes("đào tạo") ? "dao_tao" : (ctLow.includes("thử việc") ? "thu_viec" : "hdld"));
+  const companyAddr = "Km 9, Đường Võ Văn Kiệt, KCN Quang Minh, Thị Trấn Quang Minh, Huyện Mê Linh, TP Hà Nội";
+  const initNo = c.emp_code || c.contract_no || "";
+  const initTerm = fmtContractTermLabel(c.contract_type || (defaultKind === "thu_viec" ? "Thử việc" : "01 năm"));
+  const initPos = c.position || "Nhân viên kinh doanh";
+  const initSal = Number(c.salary || 0);
+  const initStart = c.start_date || "";
+  const initEnd = c.end_date || "";
+  const initSign = c.signed_date || c.start_date || new Date().toISOString().slice(0, 10);
+
+  function buildContractHtml(opts) {
+    const { kind, docNo, termLabel, startIso, endIso, signIso, salaryNum, posName } = opts;
+    const numStr = fmtMoney(salaryNum || 0).replace(" ₫", "");
     const title = kind === "dao_tao"
       ? "HỢP ĐỒNG ĐÀO TẠO NGHỀ"
       : (kind === "thu_viec" ? "THỎA THUẬN THỬ VIỆC" : "HỢP ĐỒNG LAO ĐỘNG");
-    const subB = kind === "dao_tao" ? "NGƯỜI ĐƯỢC ĐÀO TẠO" : "";
+    const isDaoTao = kind === "dao_tao";
+    const isThuViec = kind === "thu_viec";
+
+    const headerAndParties = `
+      <div style="text-align:center;margin-bottom:6px">
+        <div style="font-weight:700;font-size:14px">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+        <div style="font-weight:700;text-decoration:underline;font-size:13.5px">Độc lập – Tự do – Hạnh phúc</div>
+        <h2 style="margin:12px 0 4px;font-size:17px;font-weight:700">${esc(title)}</h2>
+        <div style="font-size:13px;font-style:italic">Căn cứ Bộ luật lao động năm 2019</div>
+        <div style="font-size:13px;font-style:italic">Căn cứ vào các văn bản hướng dẫn thi hành của Bộ luật lao động hiện hành;</div>
+        <div style="text-align:right;margin-top:4px;font-size:13.5px">Số: &nbsp;<strong>${esc(docNo || "............")}</strong></div>
+      </div>
+
+      <table class="doc-kv-table">
+        <tr>
+          <td style="width:130px"><strong>BÊN A</strong></td>
+          <td style="width:14px">:</td>
+          <td colspan="3"><strong>CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM</strong></td>
+        </tr>
+        <tr>
+          <td>Địa chỉ</td>
+          <td>:</td>
+          <td colspan="3">${esc(companyAddr)}</td>
+        </tr>
+        <tr>
+          <td>Đại diện</td>
+          <td>:</td>
+          <td colspan="3"><strong>NGUYỄN QUANG TRUNG</strong></td>
+        </tr>
+        <tr>
+          <td>Chức vụ</td>
+          <td>:</td>
+          <td colspan="3">Tổng Giám đốc</td>
+        </tr>
+        <tr>
+          <td><strong>BÊN B</strong></td>
+          <td>:</td>
+          <td colspan="3">${isDaoTao ? "<strong>NGƯỜI ĐƯỢC ĐÀO TẠO</strong>" : ""}</td>
+        </tr>
+        <tr>
+          <td>Họ và Tên</td>
+          <td>:</td>
+          <td style="width:45%">ÔNG/BÀ : <strong>${esc(c.full_name || "")}</strong></td>
+          <td colspan="2">Mã nhân viên: <strong>${esc(c.emp_code || docNo || "")}</strong></td>
+        </tr>
+        <tr>
+          <td>Sinh ngày</td>
+          <td>:</td>
+          <td colspan="3">${esc(fmtDocDateVn(c.dob))}</td>
+        </tr>
+        <tr>
+          <td>HKTT</td>
+          <td>:</td>
+          <td colspan="3">${esc(c.address || "...........................................................................")}</td>
+        </tr>
+        <tr>
+          <td>CCCD số</td>
+          <td>:</td>
+          <td>${esc(c.cccd || "......................")}</td>
+          <td>Nơi cấp: ${esc(c.cccd_place || "....................")}</td>
+          <td>Cấp ngày: ${esc(fmtDocDateVn(c.cccd_date))}</td>
+        </tr>
+      </table>
+    `;
 
     let bodyClauses = "";
-    if (kind === "dao_tao") {
+    if (isDaoTao) {
       bodyClauses = `
-        <p>Hai bên thống nhất ký kết Hợp đồng đào tạo nghề với các điều khoản sau đây:</p>
+        <p style="margin-top:8px">Hai bên thống nhất ký kết Hợp đồng đào tạo nghề với các điều khoản sau đây:</p>
         <p><strong>Điều 1: NGHỀ ĐÀO TẠO VÀ MỤC TIÊU</strong></p>
-        <p>1.1 Nghề/vị trí đào tạo: <strong>${esc(c.position || "Nhân viên kinh doanh")}</strong></p>
-        <p>1.2 Thời gian: Từ ngày <strong>${esc(fmtDocDateVn(c.start_date))}</strong> đến ngày <strong>${esc(fmtDocDateVn(c.end_date))}</strong></p>
-        <p>1.3 Địa điểm: Địa điểm đào tạo: Trụ sở, chi nhánh, showroom hoặc địa điểm khác do Bên A bố trí phù hợp với chương trình đào tạo.</p>
-        <p>1.4 Mục tiêu: Trang bị kiến thức sản phẩm, quy trình bán hàng và kỹ năng nghiệp vụ cần thiết để Bên B có thể đáp ứng yêu cầu của vị trí ${esc(c.position || "nhân viên kinh doanh ô tô")}.</p>
-        <p>1.5 Nội dung đào tạo gồm:<br/>
+        <p>1.1 Nghề/vị trí đào tạo: &nbsp;<strong>${esc(posName || "Nhân viên kinh doanh")}</strong><br/>
+          1.2 Thời gian: Từ ngày &nbsp;<strong>${esc(fmtDocDateVn(startIso))}</strong> &nbsp;&nbsp;đến ngày: &nbsp;<strong>${esc(fmtDocDateVn(endIso))}</strong><br/>
+          1.3 Địa điểm: Địa điểm đào tạo: Trụ sở, chi nhánh, showroom hoặc địa điểm khác do Bên A bố trí phù hợp với chương trình đào tạo.<br/>
+          1.4 Mục tiêu: Trang bị kiến thức sản phẩm, quy trình bán hàng và kỹ năng nghiệp vụ cần thiết để Bên B có thể đáp ứng yêu cầu của vị trí ${esc(posName || "nhân viên kinh doanh ô tô")}.<br/>
+          1.5 Nội dung đào tạo gồm:<br/>
           - Kiến thức về Công ty, cơ cấu tổ chức, quy định nội bộ và quy trình phối hợp công việc;<br/>
           - Kiến thức về dòng xe, thông số kỹ thuật, giá bán, chính sách bán hàng và chương trình khuyến mại;<br/>
           - Kỹ năng tìm kiếm, tiếp cận, tư vấn và chăm sóc khách hàng;<br/>
           - Quy trình lập báo giá, theo dõi giao dịch, phối hợp với các bộ phận liên quan và xử lý hồ sơ bán hàng;<br/>
           - Kỹ năng giao tiếp, đàm phán, xử lý tình huống và quản lý dữ liệu khách hàng;<br/>
-          - Thực hành theo kế hoạch đào tạo, dưới sự hướng dẫn và giám sát của người phụ trách.</p>
-        <p>1.6 Kế hoạch đào tạo chi tiết và kết quả đánh giá từng giai đoạn được lập thành phụ lục kèm theo hợp đồng.</p>
+          - Thực hành theo kế hoạch đào tạo, dưới sự hướng dẫn và giám sát của người phụ trách.<br/>
+          1.6 Kế hoạch đào tạo chi tiết và kết quả đánh giá từng giai đoạn được lập thành phụ lục kèm theo hợp đồng.</p>
+
         <p><strong>Điều 2: KHOẢN HỖ TRỢ VÀ CHI PHÍ ĐÀO TẠO</strong></p>
-        <p>2.1. Quyền lợi:<br/>
-          2.1.1 Bên A hỗ trợ Bên B trong thời gian đào tạo với mức: <strong>${esc(numStr)} VNĐ/Tháng</strong><br/>
-          2.1.2 Hình thức trả: Trả qua tài khoản Ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng</p>
-        <p>2.2. QUYỀN VÀ NGHĨA VỤ CỦA BÊN B:<br/>
+        <p><strong>2.1. Quyền lợi:</strong><br/>
+          2.1.1 Bên A hỗ trợ Bên B trong thời gian đào tạo với mức: &nbsp;<strong>${esc(numStr)} VNĐ/Tháng</strong><br/>
+          2.1.2 Hình thức trả : Trả qua tài khoản Ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng</p>
+        <p><strong>2.2. QUYỀN VÀ NGHĨA VỤ CỦA BÊN B</strong><br/>
           2.2.1 Tham gia chương trình đào tạo đầy đủ, chủ động học tập và thực hành theo hướng dẫn.<br/>
           2.2.2 Chấp hành các quy định hợp pháp liên quan đến chương trình đào tạo và an toàn tại nơi đào tạo.<br/>
           2.2.3 Bảo quản tài sản, thiết bị, tài liệu được giao; hoàn trả tài sản, tài liệu theo yêu cầu hợp lý khi kết thúc đào tạo.<br/>
           2.2.4 Bảo mật thông tin khách hàng, dữ liệu kinh doanh, giá bán, chính sách kinh doanh và thông tin nội bộ mà Bên B được tiếp cận.<br/>
           2.2.5 Tham gia đánh giá kết quả đào tạo và phản hồi kịp thời các khó khăn phát sinh.<br/>
           2.2.6 Thực hiện các nghĩa vụ khác theo hợp đồng và quy định pháp luật.</p>
+
         <p><strong>Điều 3: QUYỀN VÀ NGHĨA VỤ CỦA BÊN A</strong></p>
         <p>3.1 Tổ chức đào tạo theo mục tiêu, nội dung và kế hoạch đã thống nhất; bố trí người hướng dẫn phù hợp.<br/>
           3.2 Cung cấp tài liệu và điều kiện cần thiết cho việc học tập, thực hành theo chương trình.<br/>
@@ -2427,83 +2577,104 @@ function openPrintContractModal(c) {
           3.4 Theo dõi, đánh giá kết quả đào tạo và thông báo cho Bên B về những nội dung cần cải thiện.<br/>
           3.5 Hướng dẫn Bên B tuân thủ quy định về an toàn, bảo mật thông tin và bảo vệ dữ liệu khách hàng.<br/>
           3.6 Thực hiện các nghĩa vụ khác theo hợp đồng và quy định pháp luật.</p>
+
         <p><strong>Điều 4: CHẤM DỨT HỢP ĐỒNG</strong></p>
         <p>4.1 Hợp đồng chấm dứt khi hoàn thành chương trình đào tạo, theo thỏa thuận bằng văn bản của hai bên, theo căn cứ pháp luật hoặc trong các trường hợp khác theo quy định pháp luật.<br/>
           4.2 Khi chấm dứt hợp đồng, hai bên phối hợp đối chiếu các khoản còn tồn đọng, hoàn trả tài sản và tài liệu đã nhận (nếu có), giải quyết các nghĩa vụ theo thỏa thuận hợp pháp và quy định pháp luật.</p>
-        <p><strong>Điều 5: ĐIỀU KHOẢN THI HÀNH</strong></p>
+
+        <p><strong>Điều 5. ĐIỀU KHOẢN THI HÀNH</strong></p>
         <p>1. Hai bên cam kết thực hiện đúng các nội dung đã thỏa thuận. Mọi sửa đổi, bổ sung phải được lập thành văn bản và có xác nhận của hai bên.<br/>
           2. Tranh chấp phát sinh được ưu tiên giải quyết thông qua thương lượng; nếu không đạt được thỏa thuận, các bên có quyền yêu cầu cơ quan có thẩm quyền giải quyết theo quy định pháp luật.<br/>
           3. Hợp đồng được lập thành 02 bản có giá trị như nhau, mỗi bên giữ 01 bản.<br/>
-          4. Hợp đồng có hiệu lực từ ngày ký.</p>
+          4. Hợp đồng có hiệu lực từ ngày kí</p>
       `;
     } else {
-      const salLabel = kind === "thu_viec" ? "Mức lương thử việc" : "Mức lương chính";
-      const termLine = kind === "thu_viec"
-        ? `- Loại hợp đồng: Thử việc`
-        : `- Loại hợp đồng lao động: ${esc(c.contract_type)}`;
-      const endClause = kind === "thu_viec"
-        ? `<p>- Chấm dứt thỏa thuận thử việc: Mỗi bên có quyền hủy bỏ thỏa thuận thử việc mà không cần báo trước và không phải bồi thường.</p>`
-        : `<p>- Khi tiến hành đơn phương chấm dứt hợp đồng lao động, người lao động phải tuân thủ đúng quy định của pháp luật về thời hạn báo trước: ít nhất 30 ngày đối với HĐLĐ xác định thời hạn và 45 ngày đối với HĐLĐ không xác định thời hạn.</p>`;
+      const salLabel = isThuViec ? "Mức lương thử việc" : "Mức lương chính";
+      const termLine = isThuViec
+        ? `- Loại hợp đồng: &nbsp;Thử việc`
+        : `- Loại hợp đồng lao động: &nbsp;<strong>${esc(termLabel)}</strong>`;
+      const endDateHtml = endIso
+        ? `&nbsp;&nbsp;đến ngày: &nbsp;<strong>${esc(fmtDocDateVn(endIso))}</strong>`
+        : `&nbsp;&nbsp;(Không xác định thời hạn)`;
+      const terminationBlock = isThuViec
+        ? `- Chấm dứt thỏa thuận thử việc: Mỗi bên có quyền hủy bỏ thỏa thuận thử việc mà không cần báo trước và không phải bồi thường`
+        : `- Khi tiến hành đơn phương chấm dứt hợp đồng lao động, người lao động phải tuân thủ đúng quy định của pháp luật về thời hạn báo trước như sau:<br/>
+          + Thời hạn chấm dứt HĐLĐ theo Điều 36 Bộ luật lao động do hai bên thỏa thuận và theo quy định của pháp luật :<br/>
+          + Trường hợp còn lại khi người lao động muốn chấm dứt HĐLĐ thì phải báo trước cho người sử dụng lao động ít nhất 30 ngày đối với HĐLĐ xác định thời hạn và 45 ngày đối với HĐLĐ không xác định thời hạn. Nếu vi phạm quy định này, người lao động sẽ phải bồi thường cho người sử dụng lao động nửa tháng tiền lương theo HĐLĐ ; nếu vi phạm về thời hạn báo trước thì người lao động sẽ phải bồi thường cả tiền lương những ngày không báo trước; ngoài ra phải hoàn trả chi phí đào tạo (nếu có).`;
+
       bodyClauses = `
-        <p>Thỏa thuận ký kết ${kind === "thu_viec" ? "Thỏa thuận thử việc" : "Hợp đồng lao động"} và cam kết làm đúng những điều khoản sau đây:</p>
+        <p style="margin-top:8px">Thoả thuận ký kết Hợp đồng lao động và cam kết làm đúng những điều khoản sau đây:</p>
+
         <p><strong>Điều 1: Thời hạn và công việc theo hợp đồng</strong></p>
         <p>${termLine}<br/>
-          - Từ ngày: <strong>${esc(fmtDocDateVn(c.start_date))}</strong>${c.end_date ? ` đến ngày: <strong>${esc(fmtDocDateVn(c.end_date))}</strong>` : " (Không xác định thời hạn)"}<br/>
-          - Địa điểm làm việc: ${esc(companyAddr)}<br/>
-          * Chức danh công việc: <strong>${esc(c.position || "Nhân viên")}</strong><br/>
-          * Công việc phải làm: Theo sự phân công của Công ty.</p>
+          - Từ ngày : &nbsp;<strong>${esc(fmtDocDateVn(startIso))}</strong>${endDateHtml}<br/>
+          - Địa điểm làm việc (4): ${esc(companyAddr)}<br/>
+          * Chức danh công việc: &nbsp;<strong>${esc(posName || "Nhân viên")}</strong><br/>
+          * Công việc phải làm: theo sự phân công của Công ty</p>
+
         <p><strong>Điều 2: Chế độ làm việc</strong></p>
-        <p>- Thời giờ làm việc: 48 giờ/tuần (theo lịch điều động của công ty): Sáng 08h00–12h00, Chiều 13h00–17h00 (Thứ 7: 13h00–16h00).<br/>
-          - Được cấp phát đồng phục, đồ bảo hộ lao động theo quy định.<br/>
-          - Phụ nữ mang thai từ tháng thứ 7 trở đi hoặc đang nuôi con dưới 12 tháng tuổi được rút ngắn 1 giờ làm việc vẫn hưởng nguyên lương và không phải tăng ca.<br/>
+        <p>- Thời giờ làm việc: 48 giờ/tuần ( theo lịch điều động của công ty )<br/>
+          - Sáng làm việc từ: 08h00 đến 12h00.<br/>
+          - Chiều làm việc từ: 13h00 đến 17h00<br/>
+          - Chiều thứ 7 hàng tuần làm việc từ: 13h00 -16h00<br/>
+          * Được cấp phát đồng phục, đồ bảo hộ lao động:<br/>
+          * Phụ nữ mang thai từ tháng thứ 7 trở đi hoặc phụ nữ đang nuôi con dưới 12 tháng tuổi, thời gian làm việc sẽ được rút ngắn 1 giờ nhưng vẫn được hưởng nguyên lương và không phải tăng ca;<br/>
           - Điều kiện an toàn và vệ sinh lao động tại nơi làm việc theo quy định hiện hành của Nhà nước.</p>
+
         <p><strong>Điều 3: Nghĩa vụ và quyền lợi của người lao động</strong></p>
-        <p>1. Quyền lợi:<br/>
-          - ${salLabel}: <strong>${esc(numStr)} VNĐ/Tháng</strong><br/>
-          - Hình thức trả lương: Trả lương qua tài khoản Ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng.<br/>
-          - Tiền lương của mỗi cá nhân phải được bảo mật; tiền thưởng, chế độ phúc lợi, nâng lương theo quy định của công ty.<br/>
-          - Nghỉ hàng tuần, phép năm, lễ, tết, BHXH, BHYT, BHTN, chế độ đào tạo theo quy định hiện hành của pháp luật và công ty.</p>
-        <p>2. Nghĩa vụ:<br/>
-          - Hoàn thành những công việc đã cam kết trong hợp đồng; chấp hành lệnh điều hành sản xuất – kinh doanh, nội quy kỷ luật lao động, an toàn lao động.<br/>
-          - Bồi thường vi phạm và vật chất theo quy định của công ty.</p>
-        ${endClause}
+        <p><strong>1. Quyền lợi:</strong><br/>
+          - ${salLabel} : &nbsp;<strong>${esc(numStr)} VNĐ/Tháng</strong><br/>
+          - Hình thức trả lương: Trả lương qua tài khoản Ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng<br/>
+          - Tiền lương của mỗi cá nhân phải được bảo mật, nếu không cá nhân phải tự chịu trách nhiệm.<br/>
+          - Tiền thưởng, chế độ phúc lợi: Theo quy định của công ty<br/>
+          - Chế độ nâng lương: Theo quy định của công ty<br/>
+          - Được trang các dụng cụ lao động gồm: Các dụng cụ cần thiết để làm việc<br/>
+          - Chế độ nghỉ ngơi:<br/>
+          * Nghỉ trong thời gian làm việc:<br/>
+          - Thời gian nghỉ: Nghỉ giữa giờ từ 12h00 đến 13h00, nghỉ giải lao từ 10h đến 10h10’ và 15h đến 15h10<br/>
+          * Nghỉ hàng tuần, phép năm, lễ, tết … : Theo quy định hiện hành của pháp luật lao động và theo quy định của công ty.<br/>
+          - Bảo hiểm xã hội , bảo hiểm y tế , bảo hiểm thất nghiệp (10): Theo quy định của nhà nước<br/>
+          - Chế độ đào tạo (11): Theo quy định của công ty.<br/>
+          - Những thỏa thuận khác (12): Theo quy định của công ty.</p>
+
+        <p><strong>2. Nghĩa vụ:</strong><br/>
+          - Hoàn thành những công việc đã cam kết trong hợp đồng lao động.<br/>
+          - Chấp hành lệnh điều hành sản xuất – kinh doanh, nội quy kỷ luật lao động, an toàn lao động …<br/>
+          - Bồi thường vi phạm và vật chất (13): Theo quy định của công ty.<br/>
+          ${terminationBlock}</p>
+
         <p><strong>Điều 4: Nghĩa vụ và quyền hạn của người sử dụng lao động</strong></p>
-        <p>1. Nghĩa vụ: Bảo đảm việc làm và thanh toán đầy đủ, đúng thời hạn các chế độ, quyền lợi cho người lao động.<br/>
-          2. Quyền hạn: Điều hành người lao động hoàn thành công việc (bố trí, điều chuyển, tạm ngừng việc); tạm hoãn, chấm dứt HĐLĐ, kỷ luật theo quy định pháp luật và nội quy doanh nghiệp.</p>
+        <p><strong>1. Nghĩa vụ:</strong><br/>
+          - Bảo đảm việc làm và thực hiện đầy đủ những điều đã cam kết trong hợp đồng lao động.<br/>
+          - Thanh toán đầy đủ, đúng thời hạn các chế độ, quyền lợi cho người lao động theo hợp đồng lao động, thỏa ước lao động tập thể</p>
+        <p><strong>2. Quyền hạn:</strong><br/>
+          - Điều hành người lao động hoàn thành công việc theo hợp đồng (bố trí, điều chuyển, tạm ngừng việc … )<br/>
+          - Tạm hoãn, chấm dứt hợp đồng lao động, kỷ luật người lao động theo quy định của pháp luật, thỏa ước lao động tập thể và nội quy của doanh nghiệp</p>
+
         <p><strong>Điều 5: Điều khoản thi hành</strong></p>
-        <p>- Những vấn đề không ghi trong hợp đồng này áp dụng theo thỏa ước tập thể hoặc pháp luật lao động.<br/>
-          - Hợp đồng lập thành 02 bản có giá trị ngang nhau, mỗi bên giữ 01 bản và có hiệu lực từ ngày ký kết.</p>
+        <p>- Những vấn đề về lao động không ghi trong hợp đồng lao động này thì áp dụng quy định của thỏa ước tập thể, trường hợp chưa có thỏa ước tập thể thì áp dung quy định của pháp luật lao động.<br/>
+          - Hợp đồng lao động làm thành 02 bản có giá trị ngang nhau, mỗi bên giữ 01 bản và có hiệu lực từ ngày ký kết<br/>
+          - Khi hai bên ký kết phụ lục hợp đồng lao động thì nội dung của phụ lục hợp đồng lao động cũng có giá trị như các nội dung của bản hợp đồng lao động này.<br/>
+          - Khi hết thời hạn hợp đồng, nếu hai bên không có thỏa thuận chấm dứt quan hệ lao động và người lao động tiếp tục làm việc thì hai bên tiếp tục thực hiện quan hệ lao động theo quy định của pháp luật hiện hành.</p>
       `;
     }
 
     return `
       <div class="doc-print-sheet" id="print-area">
-        <div style="text-align:center;margin-bottom:8px">
-          <div style="font-weight:700">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
-          <div style="font-weight:700;text-decoration:underline">Độc lập – Tự do – Hạnh phúc</div>
-          <h2 style="margin-top:12px;font-size:17px">${esc(title)}</h2>
-          <div style="font-size:12.5px;font-style:italic">(Căn cứ Bộ luật Lao động năm 2019 và các văn bản hướng dẫn thi hành)</div>
-          <div style="text-align:right;margin-top:6px;font-size:13px">Số: <strong>${esc(c.contract_no || "")}</strong></div>
-        </div>
-        <p><strong>BÊN A: CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM</strong><br/>
-          Địa chỉ: ${esc(companyAddr)}<br/>
-          Đại diện: <strong>NGUYỄN QUANG TRUNG</strong> &nbsp;•&nbsp; Chức vụ: <strong>Tổng Giám đốc</strong></p>
-        <p><strong>BÊN B${subB ? ` (${esc(subB)})` : ""}: ÔNG/BÀ ${esc(c.full_name)}</strong> &nbsp;•&nbsp; Mã nhân viên: <strong>${esc(c.emp_code || "")}</strong><br/>
-          Sinh ngày: <strong>${esc(fmtDocDateVn(c.dob))}</strong> &nbsp;•&nbsp; HKTT: ${esc(c.address || "...........................................................")}<br/>
-          CCCD số: <strong>${esc(c.cccd || "....................")}</strong> &nbsp;•&nbsp; Nơi cấp: ${esc(c.cccd_place || "....................")} &nbsp;•&nbsp; Cấp ngày: ${esc(fmtDocDateVn(c.cccd_date))}</p>
+        ${headerAndParties}
         ${bodyClauses}
-        <p style="text-align:right;margin-top:12px"><em>Hợp đồng này làm tại Công ty Cổ phần Đầu tư Ô tô Đông Nam, vào ngày ${esc(fmtDocDateVn(c.signed_date || c.start_date))}.</em></p>
+        <p style="margin-top:12px">Hợp đồng này làm tại Công ty CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM, vào ngày: &nbsp;<strong>${esc(fmtDocDateVn(signIso))}</strong></p>
         <div class="doc-print-sign">
           <div>
             <strong>NGƯỜI LAO ĐỘNG</strong><br/>
-            <span style="font-size:12px"><em>(Ký, ghi rõ họ tên)</em></span>
-            <div style="height:56px"></div>
-            <strong>${esc(c.full_name)}</strong>
+            <span style="font-size:12.5px">(Ký tên)</span>
+            <div style="height:64px"></div>
+            <strong>${esc(c.full_name || "")}</strong>
           </div>
           <div>
             <strong>NGƯỜI SỬ DỤNG LAO ĐỘNG</strong><br/>
-            <span style="font-size:12px"><em>(Ký tên, đóng dấu)</em></span>
-            <div style="height:56px"></div>
+            <span style="font-size:12.5px">(Ký tên, đóng dấu)</span>
+            <div style="height:64px"></div>
             <strong>Nguyễn Quang Trung</strong>
           </div>
         </div>
@@ -2511,43 +2682,95 @@ function openPrintContractModal(c) {
     `;
   }
 
+  const getOpts = () => ({
+    kind: document.getElementById("print-contract-kind").value,
+    docNo: document.getElementById("pc-no").value.trim(),
+    termLabel: document.getElementById("pc-term").value.trim(),
+    startIso: document.getElementById("pc-start").value.trim(),
+    endIso: document.getElementById("pc-end").value.trim(),
+    signIso: document.getElementById("pc-sign").value.trim(),
+    salaryNum: Number(document.getElementById("pc-salary").value || 0),
+    posName: document.getElementById("pc-pos").value.trim(),
+  });
+
   openModal(
     `In Hợp đồng — ${c.full_name}`,
     `
-      <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
-        <div style="display:flex;align-items:center;gap:8px">
-          <label style="font-size:13px;font-weight:600">Mẫu hợp đồng:</label>
-          <select id="print-contract-kind" class="select-input" style="height:34px">
+      <div class="no-print form-grid" style="margin-bottom:12px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
+        <div class="form-field">
+          <label>Mẫu hợp đồng chuẩn</label>
+          <select id="print-contract-kind" class="select-input">
             <option value="hdld" ${defaultKind === "hdld" ? "selected" : ""}>Hợp đồng Lao động</option>
             <option value="thu_viec" ${defaultKind === "thu_viec" ? "selected" : ""}>Thỏa thuận Thử việc</option>
             <option value="dao_tao" ${defaultKind === "dao_tao" ? "selected" : ""}>Hợp đồng Đào tạo nghề</option>
           </select>
         </div>
+        <div class="form-field"><label>Số HĐ / Mã NV</label><input id="pc-no" class="text-input" value="${esc(initNo)}"/></div>
+        <div class="form-field"><label>Loại / Thời hạn HĐ</label><input id="pc-term" class="text-input" value="${esc(initTerm)}" placeholder="01 năm, 02 năm, Không xác định thời hạn"/></div>
+        <div class="form-field"><label>Chức danh công việc</label><input id="pc-pos" class="text-input" value="${esc(initPos)}"/></div>
+        <div class="form-field"><label>Từ ngày</label><input id="pc-start" type="date" class="text-input" value="${esc(initStart)}"/></div>
+        <div class="form-field"><label>Đến ngày (trống nếu KTH)</label><input id="pc-end" type="date" class="text-input" value="${esc(initEnd)}"/></div>
+        <div class="form-field"><label>Mức lương / Hỗ trợ (VNĐ)</label><input id="pc-salary" type="number" class="text-input" value="${initSal}"/></div>
+        <div class="form-field"><label>Ngày ký hợp đồng</label><input id="pc-sign" type="date" class="text-input" value="${esc(initSign)}"/></div>
+        <div class="form-field full" style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
+          <button type="button" class="btn btn-primary btn-sm" onclick="printPayslip()">
+            <span class="btn-icon">${icon("printer")}</span>
+            <span>In Hợp đồng / Lưu PDF</span>
+          </button>
+        </div>
       </div>
-      <div id="print-contract-preview">${buildContractHtml(defaultKind)}</div>
+      <div id="print-contract-preview">${buildContractHtml({
+        kind: defaultKind,
+        docNo: initNo,
+        termLabel: initTerm,
+        startIso: initStart,
+        endIso: initEnd,
+        signIso: initSign,
+        salaryNum: initSal,
+        posName: initPos,
+      })}</div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Đóng</button>
         <button type="button" class="btn btn-primary" onclick="printPayslip()">
           <span class="btn-icon">${icon("printer")}</span>
-          <span>In / Lưu PDF</span>
+          <span>In Hợp đồng / Lưu PDF</span>
         </button>
       </div>
     `,
-    860
+    900
   );
 
-  document.getElementById("print-contract-kind").onchange = (ev) => {
-    document.getElementById("print-contract-preview").innerHTML = buildContractHtml(ev.target.value);
-  };
+  ["print-contract-kind", "pc-no", "pc-term", "pc-pos", "pc-start", "pc-end", "pc-salary", "pc-sign"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener(id === "print-contract-kind" ? "change" : "input", () => {
+      document.getElementById("print-contract-preview").innerHTML = buildContractHtml(getOpts());
+    });
+  });
 }
 
-function openPrintResignationByEmpId(empId, opts = {}) {
-  const e = (state.employees || []).find((x) => x.id === empId);
-  if (!e) {
-    toast("Không tìm thấy thông tin nhân viên", "error");
+async function openPrintResignationByEmpId(empId, opts = {}) {
+  let det = null;
+  try {
+    det = await api(`/api/employees/${empId}`);
+  } catch (err) {
+    const fallback = (state.employees || []).find((x) => x.id === empId);
+    if (!fallback) {
+      toast(err.message || "Không tìm thấy thông tin nhân viên", "error");
+      return;
+    }
+    openPrintResignationModal(fallback, opts);
     return;
   }
-  openPrintResignationModal(e, opts);
+  const emp = det.employee;
+  const resignReq = (det.requests || []).find((r) => String(r.request_type || "").toLowerCase().includes("nghỉ việc"));
+  const mergedOpts = {
+    ...opts,
+    effectiveDate: opts.effectiveDate || (resignReq ? (resignReq.end_date || resignReq.start_date) : ""),
+    reason: opts.reason || (resignReq && resignReq.reason ? resignReq.reason : ""),
+    savedDocs: det.resignation_documents || [],
+  };
+  openPrintResignationModal(emp, mergedOpts);
 }
 
 function openPrintResignationByRequestId(reqId) {
@@ -2562,21 +2785,29 @@ function openPrintResignationByRequestId(reqId) {
 async function openPrintResignationModal(emp, opts = {}) {
   const todayIso = new Date().toISOString().slice(0, 10);
   const effIso = opts.effectiveDate || todayIso;
-  const m = effIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const defaultNo = m ? `${m[3]}${m[2]}${m[1].slice(2)}/QĐTV` : "010126/QĐTV";
+  const signInitIso = opts.signDate || effIso || todayIso;
+  const makeDocNo = (iso) => {
+    const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}${m[2]}${m[1].slice(2)}/QĐTV` : "010126/QĐTV";
+  };
+  const defaultNo = makeDocNo(effIso);
   const defaultReason = opts.reason || "Chấm dứt hợp đồng lao động";
 
-  let savedDocs = [];
-  try {
-    const det = await api(`/api/employees/${emp.id}`);
-    savedDocs = det.resignation_documents || [];
-  } catch (_) {}
+  let savedDocs = Array.isArray(opts.savedDocs) ? opts.savedDocs : [];
+  if (!Array.isArray(opts.savedDocs)) {
+    try {
+      const det = await api(`/api/employees/${emp.id}`);
+      savedDocs = det.resignation_documents || [];
+    } catch (_) {}
+  }
 
   let selectedFile = null;
   let previewObjectUrl = null;
   let selectedSavedDocId = opts.preselectDocId ? Number(opts.preselectDocId) : (savedDocs[0] ? savedDocs[0].id : null);
+  let manualDocNo = false;
 
-  function renderDecHtml(docNo, signIso, effDateIso, reasonTxt) {
+  function renderDecHtml(fields) {
+    const { docNo, signIso, effDateIso, reasonTxt, fullName, dobVal, cccdVal, posVal, deptVal } = fields;
     const sm = String(signIso || todayIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     const signLine = sm ? `Hà Nội, ngày ${sm[3]} tháng ${sm[2]} năm ${sm[1]}.` : "Hà Nội, ngày ..... tháng ..... năm .......";
     return `
@@ -2584,54 +2815,68 @@ async function openPrintResignationModal(emp, opts = {}) {
         <div class="doc-print-header">
           <div>
             <strong>CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM</strong><br/>
-            <span>Số: <strong>${esc(docNo)}</strong></span>
+            <div style="margin-top:18px">Số: &nbsp;<strong>${esc(docNo)}</strong></div>
           </div>
           <div>
             <strong>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</strong><br/>
             <span style="font-size:12px">SOCIALIST REPUBLIC OF VIETNAM</span><br/>
             <strong>Độc lập - Tự do - Hạnh phúc</strong><br/>
-            <span style="font-size:12px">Independence – Freedom – Happiness</span><br/>
+            <span style="font-size:12px">Independence – Freedom-Happiness</span><br/>
             <span>-------------------------</span><br/>
             <em>${esc(signLine)}</em>
           </div>
         </div>
 
-        <div style="text-align:center;margin:14px 0">
-          <h2 style="font-size:17px">QUYẾT ĐỊNH / DECISION</h2>
+        <div style="text-align:center;margin:16px 0 14px">
+          <h2 style="font-size:17px;font-weight:700">QUYẾT ĐỊNH/ DECISION</h2>
           <div><strong>V/v: Nghỉ việc của nhân viên</strong></div>
           <div style="font-style:italic;font-size:12.5px">Rev: Resignation of employees</div>
         </div>
 
-        <p>- Căn cứ chức năng nhiệm vụ và quyền hạn của Tổng Giám đốc Công ty Cổ phần Đầu tư ô tô Đông Nam<br/>
+        <p style="margin:6px 0">- Căn cứ chức năng nhiệm vụ và quyền hạn của Tổng Giám đốc Công ty Cổ phần Đầu tư ô tô Đông Nam<br/>
           <em style="padding-left:14px">Pursuant to the functions and duties of Director;</em><br/>
           - Căn cứ quy trình nghỉ việc của công ty;<br/>
           <em style="padding-left:14px">Based on the regulation process;</em><br/>
           - Căn cứ vào đơn xin nghỉ việc;<br/>
           <em style="padding-left:14px">Based on the resignation dossier;</em></p>
 
-        <div style="text-align:center;margin:10px 0"><strong>QUYẾT ĐỊNH / DECIDES</strong></div>
+        <div style="text-align:center;margin:12px 0;font-weight:700;font-size:14.5px">QUYẾT ĐỊNH/ DECIDES</div>
 
-        <p><strong>Điều 1:</strong> Nay quyết định cho Ông/bà: <strong>${esc(emp.full_name)}</strong> &nbsp;•&nbsp; Ngày sinh/Date of birth: <strong>${esc(fmtDocDateVn(emp.dob))}</strong><br/>
-          <em>Article 1. Approve for: ${esc(emp.full_name)} &nbsp;•&nbsp; CMTND/CCCD/ID: ${esc(emp.cccd || "....................")}</em><br/>
-          Chức danh/Position: <strong>${esc(emp.position || "")}</strong> &nbsp;•&nbsp; Bộ phận/Department: <strong>${esc(emp.department || "")}</strong><br/>
-          Được nghỉ việc kể từ ngày/Shall be terminated from: <strong>${esc(fmtDocDateVn(effDateIso))}</strong> &nbsp;•&nbsp; Lý do: <strong>${esc(reasonTxt)}</strong></p>
+        <table class="doc-kv-table" style="margin-bottom:10px">
+          <tr>
+            <td style="width:54%"><strong>Điều 1:</strong> Nay quyết định cho Ông/bà: &nbsp;<strong>${esc(fullName)}</strong></td>
+            <td style="width:46%">Ngày sinh/Date of birth: &nbsp;<strong>${esc(fmtDocDateVn(dobVal))}</strong></td>
+          </tr>
+          <tr>
+            <td><em>Article 1. Approve for: &nbsp;${esc(fullName)}</em></td>
+            <td>CMTND/ID: &nbsp;<strong>${esc(cccdVal || "....................")}</strong></td>
+          </tr>
+          <tr>
+            <td>Chức danh/Position: &nbsp;<strong>${esc(posVal || "")}</strong></td>
+            <td>Bộ phận/Department: &nbsp;<strong>${esc(deptVal || "")}</strong></td>
+          </tr>
+          <tr>
+            <td>Được nghỉ việc kể từ ngày/Shall be terminated from: &nbsp;<strong>${esc(fmtDocDateVn(effDateIso))}</strong></td>
+            <td>Lí do: &nbsp;<strong>${esc(reasonTxt)}</strong></td>
+          </tr>
+        </table>
 
-        <p><strong>Điều 2:</strong> Quyết định này có hiệu lực kể từ ngày ký.<br/>
-          <em>Article 2. This Decision shall be enforced from the date of signing.</em></p>
+        <p><strong>Điều 2:</strong> Quyết định này có hiệu lực kể từ ngày ký<br/>
+          <em>Article 2. This Decision shall be enforced from the date of signing</em></p>
 
         <p><strong>Điều 3:</strong> Các ông/bà Phòng Nhân sự, Phòng Tài chính Kế toán căn cứ quyết định thi hành.<br/>
           <em>Article 3. Mr/Ms The Human Resource Department and Finance – Accounting Office shall be responsible to implement this Decision.</em></p>
 
-        <div class="doc-print-sign" style="margin-top:20px">
+        <div class="doc-print-sign" style="margin-top:26px">
           <div style="text-align:left;font-size:12.5px">
             <strong>Nơi nhận:</strong><br/>
-            - Như điều 3 / As Article 3;<br/>
-            - Lưu VT / Save VT.
+            - Như điều 3/As Article 3;<br/>
+            - Lưu VT/Save VT
           </div>
           <div>
             <strong>TỔNG GIÁM ĐỐC</strong><br/>
             <span style="font-size:12px">DIRECTOR</span>
-            <div style="height:56px"></div>
+            <div style="height:64px"></div>
             <strong>Nguyễn Quang Trung</strong>
           </div>
         </div>
@@ -2639,65 +2884,113 @@ async function openPrintResignationModal(emp, opts = {}) {
     `;
   }
 
+  const initFields = {
+    docNo: defaultNo,
+    signIso: signInitIso,
+    effDateIso: effIso,
+    reasonTxt: defaultReason,
+    fullName: emp.full_name || "",
+    dobVal: emp.dob || "",
+    cccdVal: emp.cccd || "",
+    posVal: emp.position || "",
+    deptVal: emp.department || "",
+  };
+
   openModal(
-    `Quyết định nghỉ việc — ${emp.full_name}`,
+    `Quyết định thôi việc — ${emp.full_name}`,
     `
+      <div class="no-print" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
+        <div style="font-size:12.5px;color:var(--text-secondary)">
+          Thông tin nhân viên <strong>${esc(emp.full_name)}</strong> đã được tự động điền đầy đủ theo mẫu chuẩn. Kiểm tra nhanh và bấm nút in.
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="printPayslip()">
+          <span class="btn-icon">${icon("printer")}</span>
+          <span>In Quyết định thôi việc</span>
+        </button>
+      </div>
+
       <div class="no-print form-grid" style="margin-bottom:12px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
         <div class="form-field"><label>Số Quyết định</label><input id="qdtv-no" class="text-input" value="${esc(defaultNo)}"/></div>
-        <div class="form-field"><label>Ngày ký</label><input id="qdtv-sign" type="date" class="text-input" value="${esc(todayIso)}"/></div>
+        <div class="form-field"><label>Ngày ký</label><input id="qdtv-sign" type="date" class="text-input" value="${esc(signInitIso)}"/></div>
         <div class="form-field"><label>Nghỉ việc từ ngày</label><input id="qdtv-eff" type="date" class="text-input" value="${esc(effIso)}"/></div>
         <div class="form-field"><label>Lý do nghỉ việc</label><input id="qdtv-reason" class="text-input" value="${esc(defaultReason)}"/></div>
-        <div class="form-field full"><label>Email nhân viên nhận quyết định</label><input id="qdtv-email" type="email" class="text-input" placeholder="Nhập email nhân viên..." value="${esc(emp.email || "")}"/></div>
+        <div class="form-field"><label>Ngày sinh</label><input id="qdtv-dob" class="text-input" value="${esc(emp.dob || "")}" placeholder="VD: 1995-08-12 hoặc 12/08/1995"/></div>
+        <div class="form-field"><label>CMTND / CCCD</label><input id="qdtv-cccd" class="text-input" value="${esc(emp.cccd || "")}"/></div>
+        <div class="form-field"><label>Chức danh</label><input id="qdtv-pos" class="text-input" value="${esc(emp.position || "")}"/></div>
+        <div class="form-field"><label>Bộ phận</label><input id="qdtv-dept" class="text-input" value="${esc(emp.department || "")}"/></div>
+      </div>
 
-        <div class="form-field full" style="border-top:1px solid var(--border);padding-top:10px;margin-top:2px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-            <label style="margin:0;font-weight:700;color:#0f172a">Tải lên bản Scan Quyết định có dấu đỏ (PDF / Ảnh chụp — dùng làm BH thất nghiệp)</label>
-            <span style="font-size:11.5px;color:var(--text-muted)">Hỗ trợ PDF, PNG, JPG, WEBP, DOC/DOCX (tối đa 8MB)</span>
-          </div>
-          <div id="qdtv-dropzone" style="border:1.5px dashed #cbd5e1;border-radius:10px;padding:12px;background:#ffffff;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <label for="qdtv-scan-file" class="btn btn-sm" style="cursor:pointer;margin:0">
-                <span class="btn-icon">${icon("upload")}</span>
-                <span>Chọn file PDF / Ảnh scan</span>
-              </label>
-              <input id="qdtv-scan-file" type="file" accept=".pdf,image/*,.doc,.docx" class="hidden"/>
-              <button type="button" id="btn-save-qdtv-scan" class="btn btn-sm hidden">Chỉ lưu bản scan vào hồ sơ</button>
+      <div id="qdtv-preview">${renderDecHtml(initFields)}</div>
+
+      <details class="no-print" ${opts.preselectDocId ? "open" : ""} style="margin-top:14px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
+        <summary style="cursor:pointer;font-weight:700;font-size:13px;color:#0f172a">Upload bản Scan dấu đỏ (PDF / Ảnh) &amp; Gửi Email cho nhân viên (làm BH thất nghiệp)</summary>
+        <div class="form-grid" style="margin-top:10px">
+          <div class="form-field full"><label>Email nhân viên nhận quyết định</label><input id="qdtv-email" type="email" class="text-input" placeholder="Nhập email nhân viên..." value="${esc(emp.email || "")}"/></div>
+          <div class="form-field full">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+              <label style="margin:0;font-weight:600;color:#0f172a">Đính kèm file Scan Quyết định có dấu đỏ</label>
+              <span style="font-size:11.5px;color:var(--text-muted)">Hỗ trợ PDF, PNG, JPG, WEBP, DOC/DOCX (tối đa 8MB)</span>
             </div>
-            <label style="font-size:12px;color:#475569;display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0">
-              <input type="checkbox" id="qdtv-save-profile" checked/>
-              <span>Lưu file scan vào hồ sơ NV</span>
-            </label>
-          </div>
-          <div id="qdtv-scan-preview" style="margin-top:8px"></div>
-          <div id="qdtv-saved-wrap" style="margin-top:8px"></div>
-          <details style="margin-top:6px;font-size:11.5px;color:var(--text-muted)">
-            <summary style="cursor:pointer">Ghi chú nếu dùng Gmail Webhook (Google Apps Script) để đính kèm file</summary>
-            <div style="margin-top:4px;background:#ffffff;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:monospace;font-size:11px;white-space:pre-wrap;color:#334155">const opts = { htmlBody: data.html };
+            <div id="qdtv-dropzone" style="border:1.5px dashed #cbd5e1;border-radius:10px;padding:12px;background:#ffffff;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <label for="qdtv-scan-file" class="btn btn-sm" style="cursor:pointer;margin:0">
+                  <span class="btn-icon">${icon("upload")}</span>
+                  <span>Chọn file PDF / Ảnh scan</span>
+                </label>
+                <input id="qdtv-scan-file" type="file" accept=".pdf,image/*,.doc,.docx" class="hidden"/>
+                <button type="button" id="btn-save-qdtv-scan" class="btn btn-sm hidden">Chỉ lưu bản scan vào hồ sơ</button>
+              </div>
+              <label style="font-size:12px;color:#475569;display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0">
+                <input type="checkbox" id="qdtv-save-profile" checked/>
+                <span>Lưu file scan vào hồ sơ NV</span>
+              </label>
+            </div>
+            <div id="qdtv-scan-preview" style="margin-top:8px"></div>
+            <div id="qdtv-saved-wrap" style="margin-top:8px"></div>
+            <div style="margin-top:10px;display:flex;justify-content:flex-end">
+              <button type="button" class="btn btn-sm" id="btn-send-qdtv-email">
+                <span class="btn-icon">${icon("send")}</span>
+                <span id="btn-send-qdtv-label">Gửi Email cho NV</span>
+              </button>
+            </div>
+            <details style="margin-top:6px;font-size:11.5px;color:var(--text-muted)">
+              <summary style="cursor:pointer">Ghi chú nếu dùng Gmail Webhook (Google Apps Script) để đính kèm file</summary>
+              <div style="margin-top:4px;background:#ffffff;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:monospace;font-size:11px;white-space:pre-wrap;color:#334155">const opts = { htmlBody: data.html };
 if (Array.isArray(data.attachments) && data.attachments.length) {
   opts.attachments = data.attachments.map(a =>
     Utilities.newBlob(Utilities.base64Decode(a.contentBase64), a.mimeType, a.filename)
   );
 }
 GmailApp.sendEmail(data.to, data.subject, data.text || "", opts);</div>
-          </details>
+            </details>
+          </div>
         </div>
-      </div>
+      </details>
 
-      <div id="qdtv-preview">${renderDecHtml(defaultNo, todayIso, effIso, defaultReason)}</div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Đóng</button>
-        <button type="button" class="btn btn-primary" id="btn-send-qdtv-email">
-          <span class="btn-icon">${icon("send")}</span>
-          <span id="btn-send-qdtv-label">Gửi Email cho NV</span>
-        </button>
-        <button type="button" class="btn" onclick="printPayslip()">
+        <button type="button" class="btn btn-primary" onclick="printPayslip()">
           <span class="btn-icon">${icon("printer")}</span>
-          <span>In mẫu / Lưu PDF</span>
+          <span>In Quyết định / Lưu PDF</span>
         </button>
       </div>
     `,
     880
   );
+
+  function readResigFields() {
+    return {
+      docNo: document.getElementById("qdtv-no").value,
+      signIso: document.getElementById("qdtv-sign").value,
+      effDateIso: document.getElementById("qdtv-eff").value,
+      reasonTxt: document.getElementById("qdtv-reason").value,
+      fullName: emp.full_name || "",
+      dobVal: document.getElementById("qdtv-dob").value,
+      cccdVal: document.getElementById("qdtv-cccd").value,
+      posVal: document.getElementById("qdtv-pos").value,
+      deptVal: document.getElementById("qdtv-dept").value,
+    };
+  }
 
   function refreshScanUi() {
     const prevEl = document.getElementById("qdtv-scan-preview");
@@ -2830,14 +3123,20 @@ GmailApp.sendEmail(data.to, data.subject, data.text || "", opts);</div>
     }
   };
 
-  ["qdtv-no", "qdtv-sign", "qdtv-eff", "qdtv-reason"].forEach((id) => {
+  document.getElementById("qdtv-no").addEventListener("input", () => {
+    manualDocNo = true;
+    document.getElementById("qdtv-preview").innerHTML = renderDecHtml(readResigFields());
+  });
+  document.getElementById("qdtv-eff").addEventListener("input", () => {
+    const effV = document.getElementById("qdtv-eff").value;
+    if (!manualDocNo && effV) {
+      document.getElementById("qdtv-no").value = makeDocNo(effV);
+    }
+    document.getElementById("qdtv-preview").innerHTML = renderDecHtml(readResigFields());
+  });
+  ["qdtv-sign", "qdtv-reason", "qdtv-dob", "qdtv-cccd", "qdtv-pos", "qdtv-dept"].forEach((id) => {
     document.getElementById(id).addEventListener("input", () => {
-      document.getElementById("qdtv-preview").innerHTML = renderDecHtml(
-        document.getElementById("qdtv-no").value,
-        document.getElementById("qdtv-sign").value,
-        document.getElementById("qdtv-eff").value,
-        document.getElementById("qdtv-reason").value
-      );
+      document.getElementById("qdtv-preview").innerHTML = renderDecHtml(readResigFields());
     });
   });
 

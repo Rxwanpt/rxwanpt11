@@ -1263,14 +1263,42 @@ tbody tr:last-child td { border-bottom: none; }
   .topbar { padding: 10px 16px; }
 }
 
+@page {
+  size: A4;
+  margin: 12mm 14mm;
+}
+
 @media print {
   .sidebar, .topbar, .toast-container, .no-print { display: none !important; }
-  body { background: #fff; }
+  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
   .content-area { padding: 0; max-width: 100%; }
   body.printing-modal .app-shell { display: none !important; }
-  body.printing-modal .modal-backdrop { position: static; background: #fff; padding: 0; }
-  body.printing-modal .modal-box { box-shadow: none; border: none; max-height: none; max-width: 100% !important; width: 100% !important; }
-  body.printing-modal .modal-body { overflow: visible !important; max-height: none !important; padding: 0 !important; }
+  body.printing-modal .modal-backdrop {
+    position: static !important;
+    display: block !important;
+    background: #fff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+  body.printing-modal .modal-box {
+    display: block !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    max-height: none !important;
+    height: auto !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+  body.printing-modal .modal-body {
+    display: block !important;
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
   body.printing-modal .modal-header, body.printing-modal .form-actions { display: none !important; }
 }
 
@@ -1282,9 +1310,23 @@ tbody tr:last-child td { border-bottom: none; }
   background: #fff;
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 26px 30px;
+  padding: 26px 32px;
 }
 .doc-print-sheet h2, .doc-print-sheet h3 { font-family: inherit; margin: 4px 0; }
+.doc-print-sheet p { margin: 5px 0; text-align: justify; }
+.doc-kv-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 4px 0 8px;
+}
+.doc-kv-table td {
+  border: none !important;
+  padding: 2px 4px 2px 0 !important;
+  vertical-align: top;
+  font-size: 13.5px;
+  line-height: 1.45;
+  background: transparent !important;
+}
 .doc-print-header {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1299,7 +1341,9 @@ tbody tr:last-child td { border-bottom: none; }
   text-align: center;
   margin-top: 26px;
   page-break-inside: avoid;
+  break-inside: avoid;
 }
 @media print {
-  .doc-print-sheet { border: none; padding: 8mm 10mm; border-radius: 0; }
+  .doc-print-sheet { border: none; padding: 0; border-radius: 0; font-size: 12.5pt; line-height: 1.45; }
+  .doc-kv-table td { font-size: 12.5pt; }
 }
