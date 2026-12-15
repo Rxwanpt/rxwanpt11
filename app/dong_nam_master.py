@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Any, Dict, List, Tuple
 
-from app.db import compute_contract_status, exec_batch, log_audit
+from app.db import DEFAULT_COMPANY_ID, compute_contract_status, exec_batch, log_audit
 from app.normalizer import normalize_date_value, normalize_employee_fields
 
 # Danh sách nhân sự & hợp đồng gốc Công ty Cổ phần Đầu tư Ô tô Đông Nam (DN001 - DN067)
@@ -96,10 +96,21 @@ def _infer_dept(pos: str, addr: str) -> str:
     return "CN Mê Linh"
 
 
-def import_dong_nam_master(conn: Any, update_existing: bool = True) -> Dict[str, int]:
+def import_dong_nam_master(
+    conn: Any,
+    update_existing: bool = True,
+    company_id: int = DEFAULT_COMPANY_ID,
+) -> Dict[str, int]:
     """Import/upsert Auto Đông Nam master roster (DN001-DN067) and their contracts."""
-    existing_emps = {str(r["code"]).strip().upper(): dict(r) for r in conn.execute("SELECT * FROM employees").fetchall()}
-    existing_contracts = {str(r["contract_no"]).strip().upper(): dict(r) for r in conn.execute("SELECT * FROM contracts").fetchall()}
+    cid = int(company_id)
+    existing_emps = {
+        str(r["code"]).strip().upper(): dict(r)
+        for r in conn.execute("SELECT * FROM employees WHERE company_id=?", (cid,)).fetchall()
+    }
+    existing_contracts = {
+        str(r["contract_no"]).strip().upper(): dict(r)
+        for r in conn.execute("SELECT * FROM contracts WHERE company_id=?", (cid,)).fetchall()
+    }
 
     emp_created = 0
     emp_updated = 0
@@ -136,7 +147,7 @@ def import_dong_nam_master(conn: Any, update_existing: bool = True) -> Dict[str,
                     UPDATE employees SET
                         full_name=?, gender=?, dob=?, cccd=?, cccd_date=?, cccd_place=?,
                         address=?, department=?, position=?, join_date=?, base_salary=?, notes=?
-                    WHERE id=?
+                    WHERE id=? AND company_id=?
                     """,
                     (
                         norm["full_name"], norm["gender"], norm["dob"] or ex["dob"],
@@ -146,7 +157,7 @@ def import_dong_nam_master(conn: Any, update_existing: bool = True) -> Dict[str,
                         norm["address"] or ex["address"],
                         norm["department"], norm["position"],
                         join_date or ex["join_date"], base_sal,
-                        norm.get("notes", "") or ex["notes"], ex["id"],
+                        norm.get("notes", "") or ex["notes"], ex["id"], cid,
                     ),
                 ))
                 emp_updated += 1
@@ -154,12 +165,12 @@ def import_dong_nam_master(conn: Any, update_existing: bool = True) -> Dict[str,
             emp_stmts.append((
                 """
                 INSERT INTO employees (
-                    code, full_name, gender, dob, cccd, cccd_date, cccd_place,
+                    company_id, code, full_name, gender, dob, cccd, cccd_date, cccd_place,
                     address, department, position, join_date, status, base_salary, allowance, notes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Đang làm việc', ?, 1500000, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Đang làm việc', ?, 1500000, ?)
                 """,
                 (
-                    code, norm["full_name"], norm["gender"], norm["dob"],
+                    cid, code, norm["full_name"], norm["gender"], norm["dob"],
                     row.get("cccd", ""), norm["cccd_date"], norm["cccd_place"],
                     norm["address"], norm["department"], norm["position"],
                     join_date, base_sal, norm.get("notes", ""),
@@ -170,7 +181,10 @@ def import_dong_nam_master(conn: Any, update_existing: bool = True) -> Dict[str,
     if emp_stmts:
         exec_batch(conn, emp_stmts)
 
-    emp_id_by_code = {str(r["code"]).strip().upper(): r["id"] for r in conn.execute("SELECT id, code FROM employees").fetchall()}
+    emp_id_by_code = {
+        str(r["code"]).strip().upper(): r["id"]
+        for r in conn.execute("SELECT id, code FROM employees WHERE company_id=?", (cid,)).fetchall()
+    }
     con_created = 0
     con_stmts: List[Tuple[str, tuple]] = []
 
@@ -197,10 +211,10 @@ def import_dong_nam_master(conn: Any, update_existing: bool = True) -> Dict[str,
             st = compute_contract_status(e_date, "Đang hiệu lực")
             con_stmts.append((
                 """
-                INSERT INTO contracts (contract_no, employee_id, contract_type, signed_date, start_date, end_date, salary, status, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Nạp từ danh sách gốc Auto Đông Nam')
+                INSERT INTO contracts (company_id, contract_no, employee_id, contract_type, signed_date, start_date, end_date, salary, status, notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Nạp từ danh sách gốc Auto Đông Nam')
                 """,
-                (cno, emp_id, ctype, s_date, s_date, e_date, sal, st),
+                (cid, cno, emp_id, ctype, s_date, s_date, e_date, sal, st),
             ))
             existing_contracts[cno.upper()] = {"contract_no": cno}
             con_created += 1
@@ -215,6 +229,7 @@ def import_dong_nam_master(conn: Any, update_existing: bool = True) -> Dict[str,
         "system",
         "",
         f"emp_created={emp_created}, emp_updated={emp_updated}, contracts_created={con_created}",
+        company_id=cid,
     )
     conn.commit()
     return {

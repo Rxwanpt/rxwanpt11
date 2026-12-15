@@ -13,39 +13,90 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261214_3" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215_1" />
 </head>
 <body>
   <div id="hr-login-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="hr-login-title">
     <div class="lock-card">
-      <div style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:#f1f5f9;color:#0f172a;font-size:11.5px;font-weight:600;margin-bottom:10px;">
-        Auto Đông Nam • Đăng nhập
+      <div style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:#eef2ff;color:#4f46e5;font-size:11.5px;font-weight:600;margin-bottom:10px;">
+        Hệ thống HR &amp; Tuyển dụng • Đa công ty
       </div>
-      <h2 id="hr-login-title" style="margin:0 0 6px;font-size:20px;font-weight:700;color:#0f172a;">Đăng nhập hệ thống</h2>
-      <p style="margin:0 0 16px;font-size:13px;color:#64748b;line-height:1.5;">
-        Nhập mật khẩu để truy cập hệ thống.
+      <h2 id="hr-login-title" style="margin:0 0 4px;font-size:20px;font-weight:700;color:#0f172a;">Đăng nhập công ty</h2>
+      <p id="hr-login-subtitle" style="margin:0 0 14px;font-size:12.5px;color:#64748b;line-height:1.5;">
+        Mỗi công ty có không gian và dữ liệu nhân sự tách biệt hoàn toàn.
       </p>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="auth-tab-btn active" id="auth-tab-login" data-auth-mode="login">Đăng nhập</button>
+        <button type="button" class="auth-tab-btn" id="auth-tab-register" data-auth-mode="register">Đăng ký công ty mới</button>
+      </div>
+
       <form id="hr-login-form" style="display:flex;flex-direction:column;gap:12px;">
         <div>
+          <label for="hr-login-user" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên đăng nhập</label>
+          <input type="text" id="hr-login-user" autocomplete="username" required placeholder="VD: admin hoặc tên đăng nhập công ty..." class="text-input" style="width:100%;height:40px;font-size:14px;" />
+        </div>
+        <div>
           <label for="hr-login-pass" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Mật khẩu</label>
-          <input type="password" id="hr-login-pass" autocomplete="current-password" required placeholder="Nhập mật khẩu..." class="text-input" style="width:100%;height:40px;font-size:14.5px;" />
+          <input type="password" id="hr-login-pass" autocomplete="current-password" required placeholder="Nhập mật khẩu..." class="text-input" style="width:100%;height:40px;font-size:14px;" />
         </div>
         <div id="hr-login-error" class="hidden" style="font-size:12.5px;color:#b91c1c;font-weight:600;"></div>
         <button type="submit" id="btn-hr-login" class="btn btn-primary" style="width:100%;height:40px;">Đăng nhập</button>
+      </form>
+
+      <form id="hr-register-form" class="hidden" style="display:flex;flex-direction:column;gap:11px;">
+        <div>
+          <label for="hr-reg-company" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên công ty *</label>
+          <input type="text" id="hr-reg-company" required minlength="2" placeholder="VD: Công ty TNHH Minh Phát" class="text-input" style="width:100%;height:39px;font-size:14px;" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 120px;gap:8px;">
+          <div>
+            <label for="hr-reg-slug" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Mã công ty (dùng cho link)</label>
+            <input type="text" id="hr-reg-slug" placeholder="tu-dong-tao" class="text-input" style="width:100%;height:37px;font-size:13px;" />
+          </div>
+          <div>
+            <label for="hr-reg-prefix" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Tiền tố mã NV</label>
+            <input type="text" id="hr-reg-prefix" placeholder="VD: MP-" maxlength="8" class="text-input" style="width:100%;height:37px;font-size:13px;text-transform:uppercase;" />
+          </div>
+        </div>
+        <div>
+          <label for="hr-reg-user" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên đăng nhập (không dấu, không khoảng trắng) *</label>
+          <input type="text" id="hr-reg-user" autocomplete="username" required minlength="3" placeholder="VD: minhphat hoặc hr@minhphat.vn" class="text-input" style="width:100%;height:39px;font-size:14px;" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div>
+            <label for="hr-reg-pass" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Mật khẩu *</label>
+            <input type="password" id="hr-reg-pass" autocomplete="new-password" required minlength="6" placeholder="Tối thiểu 6 ký tự" class="text-input" style="width:100%;height:39px;font-size:14px;" />
+          </div>
+          <div>
+            <label for="hr-reg-pass2" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Nhập lại mật khẩu *</label>
+            <input type="password" id="hr-reg-pass2" autocomplete="new-password" required minlength="6" placeholder="Xác nhận mật khẩu" class="text-input" style="width:100%;height:39px;font-size:14px;" />
+          </div>
+        </div>
+        <div id="hr-reg-error" class="hidden" style="font-size:12.5px;color:#b91c1c;font-weight:600;"></div>
+        <button type="submit" id="btn-hr-register" class="btn btn-primary" style="width:100%;height:40px;">Tạo không gian công ty &amp; Vào hệ thống</button>
       </form>
     </div>
   </div>
 
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <nav class="nav-menu" id="nav-menu" style="padding-top:14px">
+      <button type="button" class="company-brand-card" id="sidebar-company-card" onclick="openCompanySettingsModal()" title="Cài đặt thông tin công ty">
+        <div class="company-brand-name" id="sidebar-company-name">Hệ thống Nhân sự</div>
+        <div class="company-brand-meta">
+          <span id="sidebar-company-user">@admin</span>
+          <span>Cài đặt</span>
+        </div>
+      </button>
+
+      <nav class="nav-menu" id="nav-menu" style="padding-top:8px">
         <div class="nav-group-label" style="padding-top:4px">Tổng quan</div>
         <button class="nav-item active" data-tab="dashboard">
           <span class="nav-icon" data-icon="dashboard"></span>
           <span>Tổng quan</span>
         </button>
 
-        <div class="nav-group-label">Nhân sự & Tổ chức</div>
+        <div class="nav-group-label">Nhân sự &amp; Tổ chức</div>
         <button class="nav-item" data-tab="employees">
           <span class="nav-icon" data-icon="users"></span>
           <span>Hồ sơ nhân sự</span>
@@ -65,7 +116,7 @@
           <span>Bảo hiểm xã hội</span>
         </button>
 
-        <div class="nav-group-label">Chấm công & Đơn từ</div>
+        <div class="nav-group-label">Chấm công &amp; Đơn từ</div>
         <button class="nav-item" data-tab="attendance">
           <span class="nav-icon" data-icon="clock"></span>
           <span>Chấm công</span>
@@ -76,7 +127,7 @@
           <span class="nav-badge danger hidden" id="badge-requests">0</span>
         </button>
 
-        <div class="nav-group-label">KPI & Lương thưởng</div>
+        <div class="nav-group-label">KPI &amp; Lương thưởng</div>
         <button class="nav-item" data-tab="kpi">
           <span class="nav-icon" data-icon="award"></span>
           <span>Đánh giá KPI</span>
@@ -113,7 +164,7 @@
             <span>Web Tuyển dụng</span>
             <span class="btn-icon" data-icon="external"></span>
           </a>
-          <button class="btn btn-sm" id="btn-hr-account" onclick="openHrAccountModal()">Đổi mật khẩu</button>
+          <button class="btn btn-sm" id="btn-hr-account" onclick="openHrAccountModal()">Tài khoản</button>
           <button class="btn btn-sm" id="btn-hr-logout" onclick="logoutHrApp()">Đăng xuất</button>
           <div class="month-picker-wrap">
             <label for="global-month">Kỳ</label>
@@ -144,6 +195,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/static/app.js?v=20261214_3"></script>
+  <script src="/static/app.js?v=20261215_1"></script>
 </body>
 </html>

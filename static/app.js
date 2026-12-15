@@ -54,6 +54,7 @@ const state = {
   rewardCatFilter: "",
   reportTab: "annual_kpi",
   auth: { authenticated: false, username: "", source: "default" },
+  company: null,
 };
 
 const BRANCHES = [
@@ -64,6 +65,16 @@ const BRANCHES = [
   "BP Hotline",
   "Phòng HCNS",
   "Ban Giám đốc",
+];
+
+const GENERIC_DEPARTMENTS = [
+  "Ban Giám đốc",
+  "Phòng HCNS",
+  "Phòng Kinh doanh",
+  "Phòng Kế toán",
+  "Phòng Marketing",
+  "Phòng Kỹ thuật / Vận hành",
+  "BP Hotline",
 ];
 
 const SUGGESTED_POSITIONS = [
@@ -79,8 +90,34 @@ const SUGGESTED_POSITIONS = [
   "Marketing",
 ];
 
+function getCompanyInfo() {
+  const c = state.company || {};
+  return {
+    id: c.id || 1,
+    slug: c.slug || "auto-dong-nam",
+    name: c.name || "Hệ thống Quản trị Nhân sự",
+    short_name: c.short_name || c.name || "Hệ thống HR",
+    code_prefix: c.code_prefix || "NV-",
+    address: c.address || "",
+    hotline: c.hotline || "",
+    director_name: c.director_name || "Tổng Giám đốc",
+    work_hours: c.work_hours || "Thứ Hai – Thứ Bảy, 08:00 – 17:00",
+  };
+}
+
+function isDefaultDongNamCompany() {
+  return getCompanyInfo().slug === "auto-dong-nam";
+}
+
+function getDefaultDepartment() {
+  return isDefaultDongNamCompany() ? "CN Mê Linh" : "Phòng Kinh doanh";
+}
+
 function getAllDepartments() {
-  const set = new Set([...BRANCHES, "Phòng Kế toán", "Phòng Marketing", "Quản lý"]);
+  const base = isDefaultDongNamCompany()
+    ? [...BRANCHES, "Phòng Kế toán", "Phòng Marketing", "Quản lý"]
+    : [...GENERIC_DEPARTMENTS];
+  const set = new Set(base);
   (state.employees || []).forEach((e) => {
     if (e.department) set.add(e.department);
   });
@@ -289,13 +326,37 @@ function applyHrAuthUiState(st) {
     username: st.username || "",
     source: st.source || "default",
   };
+  if (st.company) {
+    state.company = st.company;
+  } else if (!st.authenticated) {
+    state.company = null;
+  }
+  applyCompanyBranding();
+}
+
+function applyCompanyBranding() {
+  const comp = state.company;
+  const nameEl = document.getElementById("sidebar-company-name");
+  const userEl = document.getElementById("sidebar-company-user");
+  if (comp && comp.name) {
+    const label = comp.short_name || comp.name;
+    if (nameEl) nameEl.textContent = label;
+    document.title = `${label} — Quản trị Nhân sự & KPI`;
+  } else {
+    if (nameEl) nameEl.textContent = "Hệ thống Nhân sự";
+    document.title = "Quản trị Nhân sự, KPI & Tuyển dụng";
+  }
+  if (userEl) {
+    userEl.textContent = state.auth.username ? `@${state.auth.username}` : "";
+  }
 }
 
 async function refreshGlobalState() {
   if (state._refreshPromise) return state._refreshPromise;
   state._refreshPromise = (async () => {
     const boot = await api(`/api/bootstrap?month=${encodeURIComponent(state.month)}`, { noCache: true });
-    if (boot.auth) applyHrAuthUiState(boot.auth);
+    if (boot.company) state.company = boot.company;
+    if (boot.auth) applyHrAuthUiState({ ...boot.auth, company: boot.company || state.company });
     const dash = boot.dashboard;
     state.employees = boot.employees || [];
     state.employeesLoaded = true;
@@ -907,23 +968,37 @@ async function openSystemToolsModal() {
     emailHtml = `<div style="font-size:12px;color:#b91c1c">Không đọc được trạng thái email</div>`;
   }
 
-  openModal("Hệ thống &amp; Sao lưu dữ liệu", `
-    <div style="display:flex;flex-direction:column;gap:12px">
-      <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc">
-        <div style="font-weight:600;margin-bottom:4px">Kiểm tra gửi Email tự động</div>
-        ${emailHtml}
-      </div>
+  const comp = getCompanyInfo();
+  const isDongNam = isDefaultDongNamCompany();
+  const masterBlock = isDongNam
+    ? `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px">
         <div>
           <div style="font-weight:600;color:#3730a3">Nạp danh sách gốc Auto Đông Nam (DN001–DN067)</div>
           <div style="font-size:12px;color:#4338ca">Tự động cập nhật 65 hồ sơ nhân sự &amp; hợp đồng (Đào tạo, Thử việc, 1 năm) vào hệ thống</div>
         </div>
         <button class="btn btn-primary btn-sm" id="btn-import-dn-master" onclick="importDongNamMaster()">Nạp ngay</button>
+      </div>`
+    : "";
+
+  openModal("Hệ thống &amp; Sao lưu dữ liệu", `
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid #c7d2fe;background:#f8fafc;border-radius:10px">
+        <div>
+          <div style="font-weight:600;color:#0f172a">Thông tin công ty: ${esc(comp.short_name)}</div>
+          <div style="font-size:12px;color:var(--text-muted)">Mã công ty: <strong>${esc(comp.slug)}</strong> • Tiền tố mã NV: <strong>${esc(comp.code_prefix)}</strong></div>
+        </div>
+        <button class="btn btn-sm" onclick="closeModal();openCompanySettingsModal()">Cài đặt công ty</button>
       </div>
+      <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc">
+        <div style="font-weight:600;margin-bottom:4px">Kiểm tra gửi Email tự động</div>
+        ${emailHtml}
+      </div>
+      ${masterBlock}
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid var(--border);border-radius:10px">
         <div>
           <div style="font-weight:600">Sao lưu toàn bộ dữ liệu (JSON)</div>
-          <div style="font-size:12px;color:var(--text-muted)">Tải về máy 1 file dự phòng toàn bộ nhân sự, hợp đồng, chấm công, KPI, lương</div>
+          <div style="font-size:12px;color:var(--text-muted)">Tải về máy 1 file dự phòng toàn bộ nhân sự, hợp đồng, chấm công, KPI, lương của công ty này</div>
         </div>
         <a class="btn btn-sm" href="/api/system/backup-json">Tải sao lưu</a>
       </div>
@@ -936,8 +1011,8 @@ async function openSystemToolsModal() {
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px">
         <div>
-          <div style="font-weight:600;color:#b91c1c">Xóa toàn bộ dữ liệu</div>
-          <div style="font-size:12px;color:#991b1b">Làm mới sạch sẽ toàn bộ hệ thống (không thể hoàn tác)</div>
+          <div style="font-weight:600;color:#b91c1c">Xóa toàn bộ dữ liệu công ty</div>
+          <div style="font-size:12px;color:#991b1b">Làm mới sạch sẽ dữ liệu của công ty hiện tại (không ảnh hưởng công ty khác)</div>
         </div>
         <button class="btn btn-danger btn-sm" onclick="closeModal();resetAllSystemData()">Xóa sạch</button>
       </div>
@@ -1302,7 +1377,7 @@ async function openEmployeeProfile(empId) {
 async function openEmployeeForm(empId = null) {
   let emp = {
     full_name: "", gender: "Nam", dob: "", cccd: "", cccd_date: "", cccd_place: "Cục CSQLHC về TTXH",
-    phone: "", email: "", contact_other: "", address: "", department: "CN Mê Linh", position: "Nhân viên Kinh doanh",
+    phone: "", email: "", contact_other: "", address: "", department: getDefaultDepartment(), position: "Nhân viên Kinh doanh",
     manager_name: "",
     join_date: new Date().toISOString().slice(0, 10), status: "Đang làm việc",
     base_salary: 9000000, allowance: 1800000, bank_account: "", bank_name: "MB Bank", notes: "",
@@ -2045,15 +2120,15 @@ function openHrCandidateEmailModal(candId) {
       <div id="hr-ce-interview-box" class="form-grid ${defaultType === "interview" ? "" : "hidden"}" style="margin-top:10px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
         <div class="form-field"><label>Thời gian phỏng vấn</label><input class="text-input" name="interview_time" id="hr-ce-int-time" value="${esc(c.interview_date || "")}" placeholder="14h00, ngày 15/09/2026" /></div>
         <div class="form-field"><label>Hạn xác nhận tham dự</label><input class="text-input" name="confirm_deadline" id="hr-ce-deadline" placeholder="13/09/2026" /></div>
-        <div class="form-field"><label>Địa điểm phỏng vấn</label><input class="text-input" name="interview_location" id="hr-ce-int-loc" value="Mê Linh, Hà Nội (gần Big C Mê Linh)" /></div>
-        <div class="form-field"><label>Điện thoại HCNS</label><input class="text-input" name="hcns_phone" id="hr-ce-phone" value="0969732966" /></div>
+        <div class="form-field"><label>Địa điểm phỏng vấn</label><input class="text-input" name="interview_location" id="hr-ce-int-loc" value="${esc(getCompanyInfo().address || "Trụ sở công ty")}" /></div>
+        <div class="form-field"><label>Điện thoại HCNS</label><input class="text-input" name="hcns_phone" id="hr-ce-phone" value="${esc(getCompanyInfo().hotline || "")}" /></div>
       </div>
 
       <div id="hr-ce-offer-box" class="form-grid ${defaultType === "offer" ? "" : "hidden"}" style="margin-top:10px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
         <div class="form-field"><label>Phòng ban</label><input class="text-input" name="department" id="hr-ce-dept" value="${esc(c.department || "Tổ chức Hành chính")}" /></div>
         <div class="form-field"><label>Ngày bắt đầu làm việc</label><input class="text-input" name="start_date" id="hr-ce-start" placeholder="25/11/2026" /></div>
-        <div class="form-field"><label>Địa điểm làm việc</label><input class="text-input" name="work_location" id="hr-ce-wloc" value="Công ty cổ phần đầu tư ô tô Đông Nam" /></div>
-        <div class="form-field"><label>Thời gian làm việc</label><input class="text-input" name="work_hours" id="hr-ce-whrs" value="Thứ Hai – Thứ Bảy, 08:00 – 17:00" /></div>
+        <div class="form-field"><label>Địa điểm làm việc</label><input class="text-input" name="work_location" id="hr-ce-wloc" value="${esc(getCompanyInfo().name)}" /></div>
+        <div class="form-field"><label>Thời gian làm việc</label><input class="text-input" name="work_hours" id="hr-ce-whrs" value="${esc(getCompanyInfo().work_hours)}" /></div>
         <div class="form-field"><label>Mức lương chính thức</label><input class="text-input" name="official_salary" id="hr-ce-osal" value="${c.expected_salary ? `${Number(c.expected_salary).toLocaleString("vi-VN")} VNĐ` : ""}" placeholder="Ví dụ: 12.000.000 VNĐ" /></div>
         <div class="form-field"><label>Lương Thử việc</label><input class="text-input" name="probation_salary" id="hr-ce-psal" value="2 tháng" /></div>
       </div>
@@ -2077,6 +2152,7 @@ function openHrCandidateEmailModal(candId) {
   `, 680);
 
   const renderPreview = () => {
+    const comp = getCompanyInfo();
     const t = document.getElementById("hr-ce-type").value;
     document.getElementById("hr-ce-interview-box").classList.toggle("hidden", t !== "interview");
     document.getElementById("hr-ce-offer-box").classList.toggle("hidden", t !== "offer");
@@ -2085,15 +2161,15 @@ function openHrCandidateEmailModal(candId) {
     const pre = document.getElementById("hr-ce-preview");
     if (t === "interview") {
       const iTime = (document.getElementById("hr-ce-int-time").value || "").trim() || "Theo lịch đã trao đổi với Bộ phận HCNS";
-      const iLoc = (document.getElementById("hr-ce-int-loc").value || "").trim() || "Mê Linh, Hà Nội (gần Big C Mê Linh)";
+      const iLoc = (document.getElementById("hr-ce-int-loc").value || "").trim() || comp.address || "Trụ sở công ty";
       const deadline = (document.getElementById("hr-ce-deadline").value || "").trim();
-      const phone = (document.getElementById("hr-ce-phone").value || "").trim() || "0969732966";
+      const phone = (document.getElementById("hr-ce-phone").value || "").trim() || comp.hotline || "Bộ phận HCNS";
       const confirmLine = deadline
         ? `Anh/Chị vui lòng phản hồi email này để xác nhận tham dự trước ngày ${deadline}.`
         : "Anh/Chị vui lòng phản hồi email này để xác nhận tham dự buổi phỏng vấn.";
       pre.textContent =
 `Kính gửi ${name},
-CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí ${position.toUpperCase()} tại công ty chúng tôi.
+${comp.name.toUpperCase()} xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí ${position.toUpperCase()} tại công ty chúng tôi.
 Sau khi xem xét hồ sơ, chúng tôi trân trọng mời BẠN tham gia buổi phỏng vấn với thông tin chi tiết như sau:
 Thời gian: ${iTime}
 Địa điểm: ${iLoc}
@@ -2105,8 +2181,8 @@ Trân trọng,`;
     } else if (t === "offer") {
       const dept = (document.getElementById("hr-ce-dept").value || "").trim() || "Tổ chức Hành chính";
       const startD = (document.getElementById("hr-ce-start").value || "").trim() || "Theo trao đổi cụ thể với Bộ phận HCNS";
-      const wLoc = (document.getElementById("hr-ce-wloc").value || "").trim() || "Công ty cổ phần đầu tư ô tô Đông Nam";
-      const wHrs = (document.getElementById("hr-ce-whrs").value || "").trim() || "Thứ Hai – Thứ Bảy, 08:00 – 17:00";
+      const wLoc = (document.getElementById("hr-ce-wloc").value || "").trim() || comp.name;
+      const wHrs = (document.getElementById("hr-ce-whrs").value || "").trim() || comp.work_hours;
       const oSal = (document.getElementById("hr-ce-osal").value || "").trim() || "Theo thỏa thuận & quy định Công ty";
       const pSal = (document.getElementById("hr-ce-psal").value || "").trim() || "2 tháng";
       pre.textContent =
@@ -2125,9 +2201,9 @@ Chế độ phúc lợi: Theo quy định của Công ty và pháp luật hiện
 Chúng tôi tin rằng với năng lực và kinh nghiệm của mình, Anh/Chị sẽ đóng góp tích cực vào sự phát triển của Công ty.
 Trân trọng,`;
     } else if (t === "no_show") {
-      pre.textContent = `Xin chào ${name},\n\nPhòng HCNS Công ty CP Đầu tư Ô tô Đông Nam ghi nhận bạn chưa tham dự buổi phỏng vấn vị trí ${position}. Nếu cần sắp xếp lại lịch hẹn, vui lòng phản hồi email này hoặc liên hệ trực tiếp với Phòng HCNS.\n\nTrân trọng,`;
+      pre.textContent = `Xin chào ${name},\n\nPhòng HCNS ${comp.name} ghi nhận bạn chưa tham dự buổi phỏng vấn vị trí ${position}. Nếu cần sắp xếp lại lịch hẹn, vui lòng phản hồi email này hoặc liên hệ trực tiếp với Phòng HCNS.\n\nTrân trọng,`;
     } else {
-      pre.textContent = `Xin chào ${name},\n\nCảm ơn bạn đã quan tâm và ứng tuyển vị trí ${position} tại Công ty CP Đầu tư Ô tô Đông Nam. Rất tiếc ở đợt tuyển dụng lần này hồ sơ của bạn chưa phù hợp với nhu cầu hiện tại; chúng tôi xin phép lưu thông tin để liên hệ khi có cơ hội phù hợp.\n\nTrân trọng,`;
+      pre.textContent = `Xin chào ${name},\n\nCảm ơn bạn đã quan tâm và ứng tuyển vị trí ${position} tại ${comp.name}. Rất tiếc ở đợt tuyển dụng lần này hồ sơ của bạn chưa phù hợp với nhu cầu hiện tại; chúng tôi xin phép lưu thông tin để liên hệ khi có cơ hội phù hợp.\n\nTrân trọng,`;
     }
   };
 
@@ -2174,7 +2250,7 @@ async function deleteCandidate(id) {
 async function openCandidateForm(candId = null) {
   let c = {
     full_name: "", dob: "", address: "", phone: "", email: "", education: "", experience: "", position: "Nhân viên Kinh doanh",
-    department: "CN Mê Linh", source: "TopCV", interview_date: "", interviewer: "Phòng HCNS",
+    department: getDefaultDepartment(), source: "TopCV", interview_date: "", interviewer: "Phòng HCNS",
     status: "Đang đánh giá", rating: 3, expected_salary: 9000000, notes: "",
   };
   if (candId) {
@@ -2460,9 +2536,12 @@ function fmtContractTermLabel(rawType) {
 }
 
 function openPrintContractModal(c, forcedKind = null) {
+  const comp = getCompanyInfo();
   const ctLow = String(c.contract_type || "").toLowerCase();
   const defaultKind = forcedKind || (ctLow.includes("đào tạo") ? "dao_tao" : (ctLow.includes("thử việc") ? "thu_viec" : "hdld"));
-  const companyAddr = "Km 9, Đường Võ Văn Kiệt, KCN Quang Minh, Thị Trấn Quang Minh, Huyện Mê Linh, TP Hà Nội";
+  const companyAddr = comp.address || "...........................................................................";
+  const companyNameUpper = comp.name.toUpperCase();
+  const companyDirector = comp.director_name || "Tổng Giám đốc";
   const initNo = c.emp_code || c.contract_no || "";
   const initTerm = fmtContractTermLabel(c.contract_type || (defaultKind === "thu_viec" ? "Thử việc" : "01 năm"));
   const initPos = c.position || "Nhân viên kinh doanh";
@@ -2494,7 +2573,7 @@ function openPrintContractModal(c, forcedKind = null) {
         <tr>
           <td style="width:130px"><strong>BÊN A</strong></td>
           <td style="width:14px">:</td>
-          <td colspan="3"><strong>CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM</strong></td>
+          <td colspan="3"><strong>${esc(companyNameUpper)}</strong></td>
         </tr>
         <tr>
           <td>Địa chỉ</td>
@@ -2504,7 +2583,7 @@ function openPrintContractModal(c, forcedKind = null) {
         <tr>
           <td>Đại diện</td>
           <td>:</td>
-          <td colspan="3"><strong>NGUYỄN QUANG TRUNG</strong></td>
+          <td colspan="3"><strong>${esc(companyDirector.toUpperCase())}</strong></td>
         </tr>
         <tr>
           <td>Chức vụ</td>
@@ -2665,7 +2744,7 @@ function openPrintContractModal(c, forcedKind = null) {
       <div class="doc-print-sheet" id="print-area">
         ${headerAndParties}
         ${bodyClauses}
-        <p style="margin-top:12px">Hợp đồng này làm tại Công ty CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM, vào ngày: &nbsp;<strong>${esc(fmtDocDateVn(signIso))}</strong></p>
+        <p style="margin-top:12px">Hợp đồng này làm tại ${esc(comp.name)}, vào ngày: &nbsp;<strong>${esc(fmtDocDateVn(signIso))}</strong></p>
         <div class="doc-print-sign">
           <div>
             <strong>NGƯỜI LAO ĐỘNG</strong><br/>
@@ -2677,7 +2756,7 @@ function openPrintContractModal(c, forcedKind = null) {
             <strong>NGƯỜI SỬ DỤNG LAO ĐỘNG</strong><br/>
             <span style="font-size:12.5px">(Ký tên, đóng dấu)</span>
             <div style="height:64px"></div>
-            <strong>Nguyễn Quang Trung</strong>
+            <strong>${esc(companyDirector)}</strong>
           </div>
         </div>
       </div>
@@ -2809,14 +2888,15 @@ async function openPrintResignationModal(emp, opts = {}) {
   let manualDocNo = false;
 
   function renderDecHtml(fields) {
+    const comp = getCompanyInfo();
     const { docNo, signIso, effDateIso, reasonTxt, fullName, dobVal, cccdVal, posVal, deptVal } = fields;
     const sm = String(signIso || todayIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    const signLine = sm ? `Hà Nội, ngày ${sm[3]} tháng ${sm[2]} năm ${sm[1]}.` : "Hà Nội, ngày ..... tháng ..... năm .......";
+    const signLine = sm ? `Ngày ${sm[3]} tháng ${sm[2]} năm ${sm[1]}.` : "Ngày ..... tháng ..... năm .......";
     return `
       <div class="doc-print-sheet" id="print-area">
         <div class="doc-print-header">
           <div>
-            <strong>CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM</strong><br/>
+            <strong>${esc(comp.name.toUpperCase())}</strong><br/>
             <div style="margin-top:18px">Số: &nbsp;<strong>${esc(docNo)}</strong></div>
           </div>
           <div>
@@ -2835,7 +2915,7 @@ async function openPrintResignationModal(emp, opts = {}) {
           <div style="font-style:italic;font-size:12.5px">Rev: Resignation of employees</div>
         </div>
 
-        <p style="margin:6px 0">- Căn cứ chức năng nhiệm vụ và quyền hạn của Tổng Giám đốc Công ty Cổ phần Đầu tư ô tô Đông Nam<br/>
+        <p style="margin:6px 0">- Căn cứ chức năng nhiệm vụ và quyền hạn của Tổng Giám đốc ${esc(comp.name)}<br/>
           <em style="padding-left:14px">Pursuant to the functions and duties of Director;</em><br/>
           - Căn cứ quy trình nghỉ việc của công ty;<br/>
           <em style="padding-left:14px">Based on the regulation process;</em><br/>
@@ -2879,7 +2959,7 @@ async function openPrintResignationModal(emp, opts = {}) {
             <strong>TỔNG GIÁM ĐỐC</strong><br/>
             <span style="font-size:12px">DIRECTOR</span>
             <div style="height:64px"></div>
-            <strong>Nguyễn Quang Trung</strong>
+            <strong>${esc(comp.director_name || "Tổng Giám đốc")}</strong>
           </div>
         </div>
       </div>
@@ -3464,8 +3544,13 @@ function openAttendanceEdit(r) {
 
 // ---------- 7. HR REQUESTS ----------
 
+function getCompanyPortalUrl(path) {
+  const slug = getCompanyInfo().slug;
+  return `${window.location.origin}${path}?c=${encodeURIComponent(slug)}`;
+}
+
 function copyPublicRequestLink() {
-  const url = `${window.location.origin}/nop-don/`;
+  const url = getCompanyPortalUrl("/nop-don/");
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(url).then(
       () => toast(`Đã copy link gửi cho nhân viên: ${url}`, "success"),
@@ -3477,7 +3562,7 @@ function copyPublicRequestLink() {
 }
 
 function copyManagerPortalLink() {
-  const url = `${window.location.origin}/quan-ly/`;
+  const url = getCompanyPortalUrl("/quan-ly/");
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(url).then(
       () => toast(`Đã copy link cho Quản lý trực tiếp: ${url}`, "success"),
@@ -3931,8 +4016,8 @@ async function renderKpi() {
           <button class="seg-btn ${state.kpiViewMode === "list" ? "active" : ""}" onclick="setKpiMode('list')">Danh sách</button>
         </div>
         <select class="select-input" id="kpi-dept-filter">
-          <option value="">Tất cả chi nhánh</option>
-          ${["CN Mê Linh", "CN Thanh Trì", "CN Chương Mỹ", "CN Nam Định", "BP Hotline"].map((b) => `<option value="${esc(b)}" ${state.kpiDeptFilter === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
+          <option value="">Tất cả phòng ban / chi nhánh</option>
+          ${getAllDepartments().map((b) => `<option value="${esc(b)}" ${state.kpiDeptFilter === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
         </select>
         <select class="select-input" id="kpi-grade-filter">
           <option value="">Tất cả hạng</option>
@@ -4689,18 +4774,53 @@ function setReportTab(t) {
   renderReports();
 }
 
-// ---------- Boot & Account Auth ----------
+// ---------- Boot, Multi-Company Auth & Company Settings ----------
 
-function showHrLoginScreen() {
+function slugifyClientText(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/đ/g, "d")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+}
+
+function switchHrAuthMode(mode) {
+  const isReg = mode === "register";
+  const loginForm = document.getElementById("hr-login-form");
+  const regForm = document.getElementById("hr-register-form");
+  const titleEl = document.getElementById("hr-login-title");
+  const subEl = document.getElementById("hr-login-subtitle");
+  document.querySelectorAll(".auth-tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.authMode === (isReg ? "register" : "login"));
+  });
+  if (loginForm) loginForm.classList.toggle("hidden", isReg);
+  if (regForm) regForm.classList.toggle("hidden", !isReg);
+  if (titleEl) titleEl.textContent = isReg ? "Đăng ký công ty mới" : "Đăng nhập công ty";
+  if (subEl) {
+    subEl.textContent = isReg
+      ? "Tạo tài khoản & không gian dữ liệu độc lập hoàn toàn cho công ty của bạn."
+      : "Mỗi công ty có không gian và dữ liệu nhân sự tách biệt hoàn toàn.";
+  }
+  const err1 = document.getElementById("hr-login-error");
+  const err2 = document.getElementById("hr-reg-error");
+  if (err1) { err1.textContent = ""; err1.classList.add("hidden"); }
+  if (err2) { err2.textContent = ""; err2.classList.add("hidden"); }
+  setTimeout(() => {
+    const focusEl = document.getElementById(isReg ? "hr-reg-company" : "hr-login-user");
+    if (focusEl) focusEl.focus();
+  }, 50);
+}
+
+function showHrLoginScreen(mode = "login") {
   const scr = document.getElementById("hr-login-screen");
   const passInp = document.getElementById("hr-login-pass");
-  const err = document.getElementById("hr-login-error");
-  if (err) { err.textContent = ""; err.classList.add("hidden"); }
   if (passInp) passInp.value = "";
   if (scr) scr.classList.remove("hidden");
-  setTimeout(() => {
-    if (passInp) passInp.focus();
-  }, 60);
+  switchHrAuthMode(mode);
 }
 
 function hideHrLoginScreen() {
@@ -4714,7 +4834,7 @@ async function refreshHrAuthUi() {
     applyHrAuthUiState(st);
     return st;
   } catch (_) {
-    return { authenticated: false, username: "", source: "default" };
+    return { authenticated: false, username: "", source: "default", company: null };
   }
 }
 
@@ -4725,22 +4845,128 @@ async function logoutHrApp() {
   invalidateApiCache();
   state.employees = [];
   state.employeesLoaded = false;
-  state.auth = { authenticated: false, username: "", source: state.auth.source || "default" };
+  state.kpiMonths = [];
+  state.initialDash = null;
+  state.company = null;
+  state.auth = { authenticated: false, username: "", source: "default" };
   applyHrAuthUiState(state.auth);
   const content = document.getElementById("content-area");
   if (content) content.innerHTML = "";
-  showHrLoginScreen();
+  showHrLoginScreen("login");
   toast("Đã đăng xuất", "info");
+}
+
+async function openCompanySettingsModal() {
+  let comp = getCompanyInfo();
+  try {
+    const res = await api("/api/company", { noCache: true });
+    if (res && res.company) {
+      state.company = res.company;
+      comp = getCompanyInfo();
+      applyCompanyBranding();
+    }
+  } catch (_) {}
+
+  const nopDonUrl = getCompanyPortalUrl("/nop-don/");
+  const quanLyUrl = getCompanyPortalUrl("/quan-ly/");
+
+  openModal("Thông tin công ty & Liên kết riêng", `
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:12.5px;color:#312e81;display:flex;flex-direction:column;gap:6px;">
+        <div><strong>Mã công ty (slug):</strong> <code>${esc(comp.slug)}</code> • <strong>Tài khoản:</strong> <code>${esc(state.auth.username || "")}</code></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+          <button type="button" class="btn btn-xs" onclick="copyPublicRequestLink()">Copy link Cổng Nộp đơn riêng</button>
+          <button type="button" class="btn btn-xs" onclick="copyManagerPortalLink()">Copy link Cổng Quản lý riêng</button>
+        </div>
+        <div style="font-size:11.5px;color:#4338ca;word-break:break-all;">
+          Nộp đơn: ${esc(nopDonUrl)}<br/>
+          Quản lý: ${esc(quanLyUrl)}
+        </div>
+      </div>
+
+      <form id="hr-company-settings-form" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="form-grid">
+          <div class="form-field" style="grid-column:1 / -1">
+            <label>Tên đầy đủ công ty (hiển thị trên Hợp đồng, Quyết định &amp; Email) *</label>
+            <input type="text" name="name" class="text-input" required minlength="2" value="${esc(comp.name)}" />
+          </div>
+          <div class="form-field">
+            <label>Tên viết tắt / Hiển thị ngắn</label>
+            <input type="text" name="short_name" class="text-input" value="${esc(comp.short_name)}" placeholder="VD: Minh Phát Corp" />
+          </div>
+          <div class="form-field">
+            <label>Tiền tố Mã nhân viên</label>
+            <input type="text" name="code_prefix" class="text-input" value="${esc(comp.code_prefix)}" placeholder="VD: MP-" maxlength="10" />
+          </div>
+          <div class="form-field">
+            <label>Đại diện pháp luật / Giám đốc</label>
+            <input type="text" name="director_name" class="text-input" value="${esc(comp.director_name)}" placeholder="Họ tên Giám đốc" />
+          </div>
+          <div class="form-field">
+            <label>Số điện thoại HCNS / Hotline</label>
+            <input type="text" name="hotline" class="text-input" value="${esc(comp.hotline)}" placeholder="VD: 0912345678" />
+          </div>
+          <div class="form-field" style="grid-column:1 / -1">
+            <label>Địa chỉ trụ sở</label>
+            <input type="text" name="address" class="text-input" value="${esc(comp.address)}" placeholder="Số nhà, đường, quận/huyện, tỉnh/thành..." />
+          </div>
+          <div class="form-field" style="grid-column:1 / -1">
+            <label>Thời gian làm việc chuẩn (dùng trong thư mời nhận việc)</label>
+            <input type="text" name="work_hours" class="text-input" value="${esc(comp.work_hours)}" />
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-company">Lưu thông tin công ty</button>
+        </div>
+      </form>
+    </div>
+  `, 620);
+
+  const form = document.getElementById("hr-company-settings-form");
+  if (!form) return;
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const btn = document.getElementById("btn-save-company");
+    if (btn) { btn.disabled = true; btn.textContent = "Đang lưu..."; }
+    try {
+      const fd = new FormData(form);
+      const body = Object.fromEntries(fd.entries());
+      const res = await api("/api/company", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res && res.company) {
+        state.company = res.company;
+        applyCompanyBranding();
+      }
+      closeModal();
+      toast("Đã cập nhật thông tin công ty", "success");
+    } catch (err) {
+      toast(err.message || "Không lưu được thông tin công ty", "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Lưu thông tin công ty"; }
+    }
+  };
 }
 
 async function openHrAccountModal() {
   const st = await refreshHrAuthUi();
+  const comp = getCompanyInfo();
   const isEnv = st.source === "env";
 
-  openModal("Đổi mật khẩu", `
+  openModal("Tài khoản & Bảo mật", `
+    <div style="padding:10px 12px;border:1px solid var(--border);background:#f8fafc;border-radius:10px;font-size:12.5px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <div>
+        <div style="font-weight:700;color:#0f172a">${esc(comp.name)}</div>
+        <div style="color:#64748b">Đăng nhập: <strong>${esc(st.username || "")}</strong> • Mã công ty: <strong>${esc(comp.slug)}</strong></div>
+      </div>
+      <button type="button" class="btn btn-xs" onclick="closeModal();openCompanySettingsModal()">Sửa thông tin công ty</button>
+    </div>
     ${isEnv ? `
       <div style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:13px;color:#3730a3;line-height:1.5;">
-        Mật khẩu đang được cố định qua biến môi trường <strong>HR_ACCESS_PASSWORD</strong> trên Render. Để đổi mật khẩu, bạn sửa trực tiếp trong mục Environment của Render.
+        Mật khẩu tài khoản mặc định đang được cố định qua biến môi trường <strong>HR_ACCESS_PASSWORD</strong> trên Render. Để đổi mật khẩu, bạn sửa trực tiếp trong mục Environment của Render.
       </div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Đóng</button>
@@ -4766,7 +4992,7 @@ async function openHrAccountModal() {
         </div>
       </form>
     `}
-  `, 460);
+  `, 480);
 
   const form = document.getElementById("hr-account-form");
   if (!form) return;
@@ -4793,7 +5019,7 @@ async function openHrAccountModal() {
           new_password: p1,
         }),
       });
-      applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source });
+      applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company || state.company });
       closeModal();
       toast("Đã đổi mật khẩu đăng nhập thành công", "success");
     } catch (err) {
@@ -4816,6 +5042,22 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
+
+  document.querySelectorAll(".auth-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchHrAuthMode(btn.dataset.authMode));
+  });
+
+  const regCompInp = document.getElementById("hr-reg-company");
+  const regSlugInp = document.getElementById("hr-reg-slug");
+  let slugTouched = false;
+  if (regSlugInp) {
+    regSlugInp.addEventListener("input", () => { slugTouched = Boolean(regSlugInp.value.trim()); });
+  }
+  if (regCompInp && regSlugInp) {
+    regCompInp.addEventListener("input", () => {
+      if (!slugTouched) regSlugInp.value = slugifyClientText(regCompInp.value);
+    });
+  }
 
   document.getElementById("global-month").addEventListener("change", (ev) => {
     state.month = ev.target.value;
@@ -4843,6 +5085,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (loginForm) {
     loginForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
+      const username = (document.getElementById("hr-login-user")?.value || "").trim();
       const password = document.getElementById("hr-login-pass").value;
       const errEl = document.getElementById("hr-login-error");
       const btn = document.getElementById("btn-hr-login");
@@ -4852,19 +5095,73 @@ document.addEventListener("DOMContentLoaded", async () => {
         const res = await api("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password }),
+          body: JSON.stringify({ username, password }),
         });
-        applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source });
+        invalidateApiCache();
+        state.employees = [];
+        state.employeesLoaded = false;
+        state.tab = "dashboard";
+        applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company });
         hideHrLoginScreen();
         await loadHrInitialData();
-        toast("Đăng nhập thành công", "success");
+        toast(`Chào mừng đến với ${(res.company && (res.company.short_name || res.company.name)) || res.username}`, "success");
       } catch (err) {
         if (errEl) {
-          errEl.textContent = err.message || "Mật khẩu không chính xác";
+          errEl.textContent = err.message || "Tài khoản hoặc mật khẩu không chính xác";
           errEl.classList.remove("hidden");
         }
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = "Đăng nhập"; }
+      }
+    });
+  }
+
+  const regForm = document.getElementById("hr-register-form");
+  if (regForm) {
+    regForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const company_name = (document.getElementById("hr-reg-company")?.value || "").trim();
+      const company_slug = (document.getElementById("hr-reg-slug")?.value || "").trim();
+      const code_prefix = (document.getElementById("hr-reg-prefix")?.value || "").trim();
+      const username = (document.getElementById("hr-reg-user")?.value || "").trim();
+      const password = document.getElementById("hr-reg-pass").value;
+      const password2 = document.getElementById("hr-reg-pass2").value;
+      const errEl = document.getElementById("hr-reg-error");
+      const btn = document.getElementById("btn-hr-register");
+      if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
+
+      if (password !== password2) {
+        if (errEl) {
+          errEl.textContent = "Hai lần nhập mật khẩu không khớp.";
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+
+      if (btn) { btn.disabled = true; btn.textContent = "Đang khởi tạo công ty..."; }
+      try {
+        const res = await api("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ company_name, company_slug, code_prefix, username, password }),
+        });
+        invalidateApiCache();
+        state.employees = [];
+        state.employeesLoaded = false;
+        state.tab = "dashboard";
+        applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company });
+        regForm.reset();
+        slugTouched = false;
+        hideHrLoginScreen();
+        await loadHrInitialData();
+        toast(`Đã tạo không gian cho ${res.company?.name || company_name}!`, "success");
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || "Không đăng ký được công ty mới";
+          errEl.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Tạo không gian công ty & Vào hệ thống"; }
       }
     });
   }
@@ -4874,7 +5171,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   } catch (_) {
     const authSt = await refreshHrAuthUi();
     if (!authSt.authenticated) {
-      showHrLoginScreen();
+      showHrLoginScreen("login");
     }
   }
 });

@@ -9,30 +9,60 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="styles.css?v=20261214_3">
+    <link rel="stylesheet" href="styles.css?v=20261215_1">
     <script src="config.js?v=20261202_8" defer></script>
     <script src="data.js?v=20261202_8" defer></script>
     <script src="sync_pin.js?v=20261202_8" defer></script>
-    <script src="app.js?v=20261214_3" defer></script>
+    <script src="app.js?v=20261215_1" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
 
-    <!-- Màn hình đăng nhập (dùng chung Web Nhân sự & Tuyển dụng) -->
+    <!-- Màn hình đăng nhập / đăng ký công ty (dùng chung Web Nhân sự & Tuyển dụng) -->
     <div id="lock-screen" class="lock-overlay no-print" role="dialog" aria-modal="true" aria-labelledby="lock-screen-title">
-        <div class="card card-lg modal-box-sm stack-md" style="width:100%;">
+        <div class="card card-lg modal-box-sm stack-md" style="width:100%;max-width:440px;">
             <div class="stack-xs">
-                <span class="pill pill-navy">Auto Đông Nam • Đăng nhập</span>
-                <h2 id="lock-screen-title" class="h2-title">Đăng nhập hệ thống</h2>
-                <p class="text-xs text-muted">Nhập mật khẩu để xem danh sách ứng viên và phiếu đánh giá.</p>
+                <span class="pill pill-navy">Hệ thống Tuyển dụng • Đa công ty</span>
+                <h2 id="lock-screen-title" class="h2-title">Đăng nhập công ty</h2>
+                <p id="lock-screen-sub" class="text-xs text-muted">Đăng nhập để vào dữ liệu tuyển dụng riêng của công ty bạn.</p>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#f1f5f9;padding:4px;border-radius:10px;">
+                <button type="button" id="td-tab-login" data-td-auth="login" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.08);">Đăng nhập</button>
+                <button type="button" id="td-tab-register" data-td-auth="register" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:transparent;color:#64748b;">Đăng ký công ty mới</button>
             </div>
             <form id="unlock-form" class="stack-sm">
+                <div>
+                    <label for="login-username-input" class="field-label">Tên đăng nhập</label>
+                    <input type="text" id="login-username-input" class="input input-white" autocomplete="username" required placeholder="VD: admin hoặc tên đăng nhập công ty...">
+                </div>
                 <div>
                     <label for="login-password-input" class="field-label">Mật khẩu</label>
                     <input type="password" id="login-password-input" class="input input-white" autocomplete="current-password" required placeholder="Nhập mật khẩu...">
                 </div>
                 <p id="unlock-error-msg" class="text-xs hidden" style="color:#BE123C;font-weight:600;"></p>
                 <button type="submit" id="btn-td-login" class="btn btn-primary btn-lg btn-full">Đăng nhập</button>
+            </form>
+            <form id="td-register-form" class="stack-sm hidden">
+                <div>
+                    <label for="td-reg-company" class="field-label">Tên công ty *</label>
+                    <input type="text" id="td-reg-company" class="input input-white" required minlength="2" placeholder="VD: Công ty TNHH Minh Phát">
+                </div>
+                <div>
+                    <label for="td-reg-user" class="field-label">Tên đăng nhập *</label>
+                    <input type="text" id="td-reg-user" class="input input-white" autocomplete="username" required minlength="3" placeholder="VD: minhphat hoặc hr@minhphat.vn">
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div>
+                        <label for="td-reg-pass" class="field-label">Mật khẩu *</label>
+                        <input type="password" id="td-reg-pass" class="input input-white" autocomplete="new-password" required minlength="6" placeholder="Tối thiểu 6 ký tự">
+                    </div>
+                    <div>
+                        <label for="td-reg-pass2" class="field-label">Nhập lại *</label>
+                        <input type="password" id="td-reg-pass2" class="input input-white" autocomplete="new-password" required minlength="6" placeholder="Xác nhận">
+                    </div>
+                </div>
+                <p id="td-reg-error-msg" class="text-xs hidden" style="color:#BE123C;font-weight:600;"></p>
+                <button type="submit" id="btn-td-register" class="btn btn-primary btn-lg btn-full">Tạo công ty &amp; Vào hệ thống</button>
             </form>
         </div>
     </div>

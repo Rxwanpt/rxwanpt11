@@ -186,7 +186,7 @@
   <div class="wrap">
     <div class="hero">
       <div>
-        <div class="hero-badge">Cổng gửi đơn nội bộ</div>
+        <div class="hero-badge" id="portal-company-badge">Cổng gửi đơn nội bộ</div>
         <h1>Nộp đơn xin nghỉ / Đề xuất nhân sự</h1>
       </div>
     </div>
@@ -194,6 +194,10 @@
     <div class="card">
       <h2 class="card-title">Thông tin đơn từ</h2>
       <form id="public-req-form" class="grid-2">
+        <div class="field full hidden" id="company-slug-field">
+          <label for="inp-company-slug">Mã công ty (nếu công ty của bạn có mã riêng)</label>
+          <input id="inp-company-slug" name="company_slug" class="input" placeholder="Để trống nếu dùng công ty mặc định, hoặc nhập mã công ty (VD: minh-phat)" />
+        </div>
         <div class="field">
           <label for="inp-name">Họ và tên *</label>
           <input id="inp-name" name="full_name" class="input" required placeholder="Nhập đầy đủ họ tên của bạn" />
@@ -290,6 +294,32 @@
 
   <script>
     (function () {
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlCompanySlug = (urlParams.get("c") || "").trim().toLowerCase();
+      const companySlugInp = document.getElementById("inp-company-slug");
+      const companySlugField = document.getElementById("company-slug-field");
+      const companyBadge = document.getElementById("portal-company-badge");
+
+      if (urlCompanySlug) {
+        if (companySlugInp) companySlugInp.value = urlCompanySlug;
+      } else if (companySlugField) {
+        companySlugField.classList.remove("hidden");
+      }
+
+      function activeCompanySlug() {
+        return urlCompanySlug || (companySlugInp ? companySlugInp.value.trim().toLowerCase() : "");
+      }
+
+      fetch(`/api/public/company-info?c=${encodeURIComponent(urlCompanySlug)}`)
+        .then(r => r.ok ? r.json() : null)
+        .then(info => {
+          if (info && info.ok && info.short_name && companyBadge) {
+            companyBadge.textContent = `${info.short_name} • Cổng gửi đơn nội bộ`;
+            document.title = `Nộp đơn nhân sự — ${info.short_name}`;
+          }
+        })
+        .catch(() => {});
+
       const today = new Date().toISOString().slice(0, 10);
       const startEl = document.getElementById("inp-start");
       const endEl = document.getElementById("inp-end");
@@ -360,6 +390,7 @@
 
         const body = Object.fromEntries(new FormData(ev.target).entries());
         body.days_or_hours = Number(body.days_or_hours || 1);
+        body.company_slug = activeCompanySlug();
 
         try {
           const res = await fetchWithColdStartNotice(
@@ -415,7 +446,7 @@
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ request_id, verify }),
+              body: JSON.stringify({ request_id, verify, company_slug: activeCompanySlug() }),
             },
             () => { if (btn) btn.textContent = "Máy chủ đang khởi động, vui lòng đợi..."; }
           );

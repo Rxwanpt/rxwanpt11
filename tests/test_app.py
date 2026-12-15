@@ -1465,6 +1465,344 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         gz_bytes = _gzip.compress(raw_json)
         self.assertEqual(_gzip.decompress(gz_bytes), raw_json)
 
+    def test_22_multi_company_register_login_and_full_isolation(self):
+        from fastapi.testclient import TestClient
+        from app.main import app as fastapi_app
+        from app.security import DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_USER
+
+        # Clean Company 1 (Auto Đông Nam) and seed Company 1 records across every module
+        self.client.delete("/api/system/reset-data")
+        emp1 = self.client.post("/api/employees", json={
+            "code": "NV-001",
+            "full_name": "Nguyễn Giám Đốc A",
+            "department": "Ban Giám đốc",
+            "position": "Trưởng phòng Kinh doanh",
+            "phone": "0901111111",
+            "email": "boss@comp1.vn",
+            "base_salary": 20000000,
+        }).json()
+        staff1 = self.client.post("/api/employees", json={
+            "code": "NV-002",
+            "full_name": "Trần Nhân Viên A",
+            "department": "Phòng Kinh doanh",
+            "position": "Nhân viên Kinh doanh",
+            "manager_name": "Nguyễn Giám Đốc A",
+            "phone": "0902222222",
+            "base_salary": 10000000,
+        }).json()
+        con1 = self.client.post("/api/contracts", json={
+            "contract_no": "HD-2026/001",
+            "employee_id": staff1["id"],
+            "contract_type": "XĐTH 1 năm",
+            "signed_date": "2026-01-01",
+            "start_date": "2026-01-01",
+            "end_date": "2027-01-01",
+            "salary": 10000000,
+        }).json()
+        bhxh1 = self.client.post("/api/bhxh", json={
+            "employee_id": staff1["id"],
+            "bhxh_code": "BHXH-A-001",
+            "join_month": "2026-01",
+            "salary_base": 5500000,
+        }).json()
+        req1 = self.client.post("/api/requests", json={
+            "employee_id": staff1["id"],
+            "request_type": "Đơn xin nghỉ phép",
+            "start_date": "2026-12-10",
+            "days_or_hours": 1,
+            "reason": "Nghỉ phép Cty 1",
+        }).json()
+        cand1 = self.client.post("/api/candidates", json={
+            "full_name": "Ứng Viên Cty 1",
+            "phone": "0981111111",
+            "position": "Nhân viên Kinh doanh",
+            "department": "CN Mê Linh",
+            "status": "Trúng tuyển",
+        }).json()
+        td1 = self.client.post("/api/tuyen-dung/sync", json={
+            "data": [{"id": "UV-SHARED-ID", "name": "Ứng Viên TD Cty 1", "phone": "0981000111", "stage": "Đang đánh giá", "updatedAtTs": int(time.time() * 1000)}],
+            "createSnapshot": True,
+            "snapshotLabel": "Snap Cty 1",
+        })
+        self.assertEqual(td1.status_code, 200)
+        self.client.post("/api/kpi", json={
+            "month": "2026-12", "employee_id": staff1["id"],
+            "c1_sales": 28, "c2_care": 5, "c3_info": 9, "c4_hot": 5,
+            "c5_mkt_daily": 9, "c6_mkt_system": 9, "c7_delivery": 9,
+            "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5,
+        })
+        self.client.post("/api/payroll/calculate", json={"month": "2026-12"})
+        rew1 = self.client.post("/api/rewards", json={
+            "employee_id": staff1["id"],
+            "category": "Khen thưởng",
+            "action_type": "Thưởng nóng",
+            "month": "2026-12",
+            "decision_date": "2026-12-10",
+            "amount": 1000000,
+        }).json()
+
+        # Register Company 2 ("Công ty TNHH Minh Phát") with a fresh client
+        c2 = TestClient(fastapi_app)
+        reg2 = c2.post("/api/auth/register", json={
+            "company_name": "Công ty TNHH Minh Phát",
+            "company_slug": "minh-phat",
+            "code_prefix": "MP-",
+            "username": "minhphat_hr",
+            "password": "MinhPhat2026!",
+            "director_name": "Lê Minh Phát",
+            "address": "Quận 1, TP.HCM",
+            "hotline": "0909888999",
+        })
+        self.assertEqual(reg2.status_code, 200, reg2.text)
+        r2_body = reg2.json()
+        self.assertTrue(r2_body["ok"])
+        self.assertEqual(r2_body["username"], "minhphat_hr")
+        self.assertEqual(r2_body["company"]["slug"], "minh-phat")
+        self.assertEqual(r2_body["company"]["code_prefix"], "MP-")
+
+        # Duplicate username or slug registration is rejected (400)
+        self.assertEqual(c2.post("/api/auth/register", json={
+            "company_name": "Cty Khác", "username": "minhphat_hr", "password": "Password123!",
+        }).status_code, 400)
+        self.assertEqual(c2.post("/api/auth/register", json={
+            "company_name": "Cty Khác", "company_slug": "minh-phat", "username": "other_user", "password": "Password123!",
+        }).status_code, 400)
+
+        # Company 2 starts 100% empty — sees ZERO of Company 1's data across ALL modules
+        boot2 = c2.get("/api/bootstrap?month=2026-12").json()
+        self.assertEqual(boot2["company"]["slug"], "minh-phat")
+        self.assertEqual(boot2["employees"], [])
+        self.assertEqual(boot2["dashboard"]["stats"]["active_employees"], 0)
+        self.assertEqual(c2.get("/api/employees").json(), [])
+        self.assertEqual(c2.get("/api/contracts").json(), [])
+        self.assertEqual(c2.get("/api/bhxh").json(), [])
+        self.assertEqual(c2.get("/api/requests").json(), [])
+        self.assertEqual(c2.get("/api/candidates").json(), [])
+        self.assertEqual(c2.get("/api/tuyen-dung/workspace").json()["data"], [])
+        self.assertEqual(c2.get("/api/tuyen-dung/snapshots").json()["items"], [])
+        self.assertEqual(c2.get("/api/kpi?month=2026-12").json()["records"], [])
+        self.assertEqual(c2.get("/api/payroll?month=2026-12").json()["rows"], [])
+        self.assertEqual(c2.get("/api/rewards").json(), [])
+        self.assertEqual(c2.get("/api/reports/overview").json()["dept_hr"], [])
+
+        # Company 2 CANNOT read, modify, or delete Company 1's records even by guessing IDs!
+        self.assertEqual(c2.get(f"/api/employees/{staff1['id']}").status_code, 404)
+        self.assertEqual(c2.put(f"/api/employees/{staff1['id']}", json={
+            "full_name": "Hacked", "department": "X", "position": "Y",
+        }).status_code, 404)
+        self.assertEqual(c2.delete(f"/api/employees/{staff1['id']}").status_code, 404)
+        self.assertEqual(c2.delete(f"/api/contracts/{con1['id']}").status_code, 404)
+        self.assertEqual(c2.post(f"/api/contracts/{con1['id']}/renew", json={
+            "contract_type": "XĐTH 1 năm", "start_date": "2027-01-01", "salary": 1,
+        }).status_code, 404)
+        self.assertEqual(c2.delete(f"/api/bhxh/{bhxh1['id']}").status_code, 404)
+        self.assertEqual(c2.post(f"/api/requests/{req1['id']}/review", json={"status": "Đã duyệt"}).status_code, 404)
+        self.assertEqual(c2.delete(f"/api/requests/{req1['id']}").status_code, 404)
+        self.assertEqual(c2.post(f"/api/candidates/{cand1['id']}/hire").status_code, 404)
+        self.assertEqual(c2.delete(f"/api/candidates/{cand1['id']}").status_code, 404)
+        self.assertEqual(c2.delete(f"/api/rewards/{rew1['id']}").status_code, 404)
+
+        # Company 2 CAN create records using the EXACT same codes as Company 1 (no UNIQUE collision!)
+        emp2_auto = c2.post("/api/employees", json={
+            "full_name": "Phạm Quản Lý B",
+            "department": "Phòng Kỹ thuật",
+            "position": "Trưởng phòng Kỹ thuật",
+            "phone": "0901111111",  # Same phone as Company 1!
+        })
+        self.assertEqual(emp2_auto.status_code, 200)
+        self.assertEqual(emp2_auto.json()["code"], "MP-001")
+
+        emp2_same_code = c2.post("/api/employees", json={
+            "code": "NV-001",  # Same code as Company 1!
+            "full_name": "Lê Nhân Viên B",
+            "department": "Phòng Kỹ thuật",
+            "position": "Kỹ sư",
+            "manager_name": "Phạm Quản Lý B",
+            "phone": "0902222222",  # Same phone as Company 1!
+        })
+        self.assertEqual(emp2_same_code.status_code, 200)
+        staff2 = emp2_same_code.json()
+
+        con2_same = c2.post("/api/contracts", json={
+            "contract_no": "HD-2026/001",  # Same contract_no as Company 1!
+            "employee_id": staff2["id"],
+            "contract_type": "XĐTH 1 năm",
+            "signed_date": "2026-01-01",
+            "start_date": "2026-01-01",
+            "end_date": "2027-01-01",
+            "salary": 15000000,
+        })
+        self.assertEqual(con2_same.status_code, 200)
+
+        # Recruitment workspace accepts same candidate external ID in Company 2 without colliding with Company 1
+        td2 = c2.post("/api/tuyen-dung/sync", json={
+            "data": [{"id": "UV-SHARED-ID", "name": "Ứng Viên TD Cty 2", "phone": "0982000222", "stage": "Trúng tuyển", "updatedAtTs": int(time.time() * 1000)}],
+            "createSnapshot": True,
+            "snapshotLabel": "Snap Cty 2",
+        })
+        self.assertEqual(td2.status_code, 200)
+        self.assertEqual(len(c2.get("/api/tuyen-dung/workspace").json()["data"]), 1)
+        self.assertEqual(c2.get("/api/tuyen-dung/workspace").json()["data"][0]["name"], "Ứng Viên TD Cty 2")
+        self.assertEqual(self.client.get("/api/tuyen-dung/workspace").json()["data"][0]["name"], "Ứng Viên TD Cty 1")
+
+        # Public portals (/nop-don/ & /quan-ly/) are cleanly scoped by company_slug!
+        pub_info = c2.get("/api/public/company-info?c=minh-phat").json()
+        self.assertEqual(pub_info["name"], "Công ty TNHH Minh Phát")
+
+        pub_req2 = c2.post("/api/public/requests", json={
+            "company_slug": "minh-phat",
+            "full_name": "Lê Nhân Viên B",
+            "phone": "0902222222",
+            "request_type": "Đơn xin nghỉ phép",
+            "start_date": "2026-12-15",
+            "days_or_hours": 1,
+            "reason": "Việc riêng Cty 2",
+        })
+        self.assertEqual(pub_req2.status_code, 200)
+        self.assertEqual(pub_req2.json()["employee_name"], "Lê Nhân Viên B")
+        self.assertEqual(pub_req2.json()["manager_approver"], "Phạm Quản Lý B")
+
+        # Manager of Company 2 logs in with company_slug="minh-phat" (same phone 0901111111 as Company 1's manager!)
+        mgr2 = c2.post("/api/public/manager/login", json={
+            "company_slug": "minh-phat",
+            "code_or_name": "Phạm Quản Lý B",
+            "phone": "0901111111",
+        })
+        self.assertEqual(mgr2.status_code, 200)
+        mgr2_tok = mgr2.json()["token"]
+        mgr2_reqs = c2.get("/api/public/manager/requests", headers={"X-Manager-Token": mgr2_tok}).json()["rows"]
+        self.assertEqual(len(mgr2_reqs), 1)
+        self.assertEqual(mgr2_reqs[0]["full_name"], "Lê Nhân Viên B")
+
+        # Manager 2 CANNOT approve/touch Company 1's request
+        self.assertEqual(
+            c2.post(f"/api/public/manager/requests/{req1['id']}/decision", json={"action": "approve"}, headers={"X-Manager-Token": mgr2_tok}).status_code,
+            404,
+        )
+
+        # Update Company 2 profile & change Company 2 password
+        upd_c2 = c2.put("/api/company", json={
+            "name": "Công ty Cổ phần Minh Phát Group",
+            "short_name": "Minh Phát Group",
+            "code_prefix": "MPG-",
+            "address": "TP.HCM",
+            "hotline": "0909888999",
+            "director_name": "Lê Minh Phát",
+        })
+        self.assertEqual(upd_c2.status_code, 200)
+        self.assertEqual(upd_c2.json()["company"]["short_name"], "Minh Phát Group")
+
+        chg2 = c2.post("/api/auth/change-password", json={
+            "current_password": "MinhPhat2026!",
+            "new_password": "NewMinhPhat2026!",
+        })
+        self.assertEqual(chg2.status_code, 200)
+        # Logout and log back in with new password
+        c2.post("/api/auth/logout")
+        self.assertEqual(c2.get("/api/employees").status_code, 401)
+        self.assertEqual(c2.post("/api/auth/login", json={"username": "minhphat_hr", "password": "MinhPhat2026!"}).status_code, 401)
+        relogin2 = c2.post("/api/auth/login", json={"username": "minhphat_hr", "password": "NewMinhPhat2026!"})
+        self.assertEqual(relogin2.status_code, 200)
+        self.assertEqual(relogin2.json()["company"]["slug"], "minh-phat")
+
+        # Resetting all data in Company 2 leaves Company 1 100% untouched!
+        self.assertEqual(c2.delete("/api/system/reset-data").status_code, 200)
+        self.assertEqual(c2.get("/api/employees").json(), [])
+        self.assertEqual(len(self.client.get("/api/employees").json()), 2)
+        self.assertEqual(len(self.client.get("/api/contracts").json()), 1)
+        self.assertEqual(len(self.client.get("/api/candidates").json()), 2)
+        self.assertEqual(len(self.client.get("/api/tuyen-dung/workspace").json()["data"]), 1)
+
+        # Verify Company 1 still logs in cleanly as admin
+        c1_fresh = TestClient(fastapi_app)
+        l1 = c1_fresh.post("/api/auth/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD})
+        self.assertEqual(l1.status_code, 200)
+        self.assertEqual(l1.json()["company"]["slug"], "auto-dong-nam")
+
+    def test_23_legacy_v1_database_auto_migration(self):
+        """Verify an existing single-tenant v1 SQLite database upgrades seamlessly without losing any records."""
+        with tempfile.TemporaryDirectory() as td:
+            v1_path = Path(td) / "legacy_v1.db"
+            raw_conn = sqlite3.connect(v1_path)
+            raw_conn.row_factory = sqlite3.Row
+            raw_conn.executescript(
+                """
+                CREATE TABLE employees (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code TEXT UNIQUE NOT NULL,
+                    full_name TEXT NOT NULL,
+                    gender TEXT DEFAULT 'Nam',
+                    dob TEXT DEFAULT '',
+                    cccd TEXT DEFAULT '',
+                    cccd_date TEXT DEFAULT '',
+                    cccd_place TEXT DEFAULT '',
+                    phone TEXT DEFAULT '',
+                    email TEXT DEFAULT '',
+                    address TEXT DEFAULT '',
+                    department TEXT NOT NULL,
+                    position TEXT NOT NULL,
+                    join_date TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'Đang làm việc',
+                    base_salary INTEGER NOT NULL DEFAULT 9000000,
+                    allowance INTEGER NOT NULL DEFAULT 1500000,
+                    bank_account TEXT DEFAULT '',
+                    bank_name TEXT DEFAULT 'MB Bank',
+                    notes TEXT DEFAULT ''
+                );
+                CREATE TABLE contracts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    contract_no TEXT UNIQUE NOT NULL,
+                    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                    contract_type TEXT NOT NULL,
+                    signed_date TEXT NOT NULL,
+                    start_date TEXT NOT NULL,
+                    end_date TEXT DEFAULT '',
+                    salary INTEGER NOT NULL DEFAULT 9000000,
+                    status TEXT NOT NULL DEFAULT 'Đang hiệu lực',
+                    notes TEXT DEFAULT ''
+                );
+                CREATE TABLE sync_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT DEFAULT ''
+                );
+                INSERT INTO employees (code, full_name, department, position) VALUES ('DN001', 'Nguyễn Văn Cũ', 'CN Mê Linh', 'Kinh doanh');
+                INSERT INTO contracts (contract_no, employee_id, contract_type, signed_date, start_date, salary) VALUES ('DN001/HĐLĐ', 1, 'XĐTH 1 năm', '2025-01-01', '2025-01-01', 9000000);
+                INSERT INTO sync_meta (key, value) VALUES ('public_token_secret', 'legacy_secret_abc');
+                INSERT INTO sync_meta (key, value) VALUES ('recruitment_last_sync', '2026-12-01 10:00:00');
+                """
+            )
+            raw_conn.commit()
+
+            # Run init_schema on legacy v1 DB
+            db_mod.init_schema(raw_conn)
+
+            # Verify existing employee, contract, secret & sync_meta survived under company_id=1
+            emp = raw_conn.execute("SELECT * FROM employees WHERE code='DN001'").fetchone()
+            self.assertIsNotNone(emp)
+            self.assertEqual(emp["company_id"], 1)
+            self.assertEqual(emp["full_name"], "Nguyễn Văn Cũ")
+
+            con = raw_conn.execute("SELECT * FROM contracts WHERE contract_no='DN001/HĐLĐ'").fetchone()
+            self.assertIsNotNone(con)
+            self.assertEqual(con["company_id"], 1)
+
+            sec = raw_conn.execute("SELECT value FROM system_meta WHERE key='public_token_secret'").fetchone()
+            self.assertEqual(sec["value"], "legacy_secret_abc")
+
+            meta = raw_conn.execute("SELECT value FROM sync_meta WHERE company_id=1 AND key='recruitment_last_sync'").fetchone()
+            self.assertEqual(meta["value"], "2026-12-01 10:00:00")
+
+            # Verify Company #2 can insert the EXACT same code 'DN001' after migration (composite UNIQUE!)
+            raw_conn.execute(
+                "INSERT INTO companies (id, slug, name, short_name, code_prefix, created_at) VALUES (2, 'cty-2', 'Công ty 2', 'Cty 2', 'C2-', '2026-12-15')"
+            )
+            raw_conn.execute(
+                "INSERT INTO employees (company_id, code, full_name, department, position) VALUES (2, 'DN001', 'Nguyễn Văn Mới', 'Phòng KD', 'NV')"
+            )
+            raw_conn.commit()
+            self.assertEqual(raw_conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0], 2)
+            raw_conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

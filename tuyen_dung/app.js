@@ -4,15 +4,21 @@
    CẤU HÌNH HẰNG SỐ & TRẠNG THÁI ỨNG DỤNG
    ===================================================================== */
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const STORAGE_KEY = "tuyen_dung_cty_data_v2";
+const BASE_STORAGE_KEY = "tuyen_dung_cty_data_v2";
 const LEGACY_STORAGE_KEY = "tuyen_dung_cty_data_v1";
-const CUSTOM_BANK_KEY = "tuyen_dung_cty_custom_bank_v2";
+const BASE_CUSTOM_BANK_KEY = "tuyen_dung_cty_custom_bank_v2";
 const LEGACY_CUSTOM_BANK_KEY = "tuyen_dung_cty_custom_bank_v1";
-const DELETED_MAP_KEY = "tuyen_dung_cty_deleted_v2";
-const SNAPSHOTS_KEY = "tuyen_dung_cty_snapshots_v2";
+const BASE_DELETED_MAP_KEY = "tuyen_dung_cty_deleted_v2";
+const BASE_SNAPSHOTS_KEY = "tuyen_dung_cty_snapshots_v2";
 const CLOUD_CFG_KEY = "tuyen_dung_cty_cloud_cfg_v2";
-const LAST_SYNC_TS_KEY = "tuyen_dung_cty_last_sync_ts_v2";
+const BASE_LAST_SYNC_TS_KEY = "tuyen_dung_cty_last_sync_ts_v2";
 const LEGACY_PIN_HASH_KEY = "tuyen_dung_cty_pin_hash_v2";
+
+let STORAGE_KEY = BASE_STORAGE_KEY;
+let CUSTOM_BANK_KEY = BASE_CUSTOM_BANK_KEY;
+let DELETED_MAP_KEY = BASE_DELETED_MAP_KEY;
+let SNAPSHOTS_KEY = BASE_SNAPSHOTS_KEY;
+let LAST_SYNC_TS_KEY = BASE_LAST_SYNC_TS_KEY;
 
 const SCORE_LIMITS = {
     attitude: { max: 30, minPass: 20, label: "Thái độ & Văn hóa" },
@@ -33,11 +39,95 @@ let activeEvalCandidateId = null;
 let cloudSyncTimer = null;
 let hasUnsavedCloudChanges = false;
 let isSyncInFlight = false;
-let serverAuthState = { authenticated: false, username: "", source: "default" };
+let serverAuthState = { authenticated: false, username: "", source: "default", company: null };
 let nextSyncForceRestore = false;
 let hasPrunedCloudOnce = false;
 let cachedRestorePoints = [];
 let confirmCallback = null;
+
+function getTdCompanyInfo() {
+    const c = (serverAuthState && serverAuthState.company) || {};
+    return {
+        id: c.id || 1,
+        slug: c.slug || "auto-dong-nam",
+        name: c.name || "Hệ thống Tuyển dụng",
+        short_name: c.short_name || c.name || "",
+        address: c.address || "",
+        hotline: c.hotline || "",
+        work_hours: c.work_hours || "Thứ Hai – Thứ Bảy, 08:00 – 17:00"
+    };
+}
+
+function applyTdCompanyBranding() {
+    const comp = serverAuthState && serverAuthState.company;
+    const defaults = getSingleCompanyDefaults();
+    const label = (comp && (comp.short_name || comp.name)) || defaults.companyName || "";
+    const brandEl = document.querySelector(".brand-title");
+    if (brandEl) {
+        brandEl.textContent = label ? `HỆ THỐNG TUYỂN DỤNG — ${label}` : "HỆ THỐNG TUYỂN DỤNG";
+    }
+    document.title = label ? `HỆ THỐNG TUYỂN DỤNG — ${label}` : "HỆ THỐNG TUYỂN DỤNG";
+}
+
+function clearInMemoryWorkspace() {
+    candidatesList = [];
+    customRoles = [];
+    customQuestions = [];
+    customTests = [];
+    builtinOverrides = { roles: [], questions: [], tests: [] };
+    deletedIds = {};
+    activeEvalCandidateId = null;
+    hasUnsavedCloudChanges = false;
+    cachedRestorePoints = [];
+}
+
+function setActiveTenantStorageScope(company) {
+    const cid = company && company.id ? Number(company.id) : 0;
+    const suffix = cid > 0 ? `__c${cid}` : "";
+    STORAGE_KEY = BASE_STORAGE_KEY + suffix;
+    CUSTOM_BANK_KEY = BASE_CUSTOM_BANK_KEY + suffix;
+    DELETED_MAP_KEY = BASE_DELETED_MAP_KEY + suffix;
+    SNAPSHOTS_KEY = BASE_SNAPSHOTS_KEY + suffix;
+    LAST_SYNC_TS_KEY = BASE_LAST_SYNC_TS_KEY + suffix;
+}
+
+function loadScopedLocalWorkspace(company) {
+    clearInMemoryWorkspace();
+    setActiveTenantStorageScope(company);
+    const isDefaultCompany = !company || Number(company.id) === 1;
+    if (isDefaultCompany) {
+        migrateLegacyStorageIfNeeded();
+    }
+    try {
+        const customRaw = localStorage.getItem(CUSTOM_BANK_KEY);
+        if (customRaw) {
+            const parsedBank = JSON.parse(customRaw);
+            if (Array.isArray(parsedBank.roles)) customRoles = parsedBank.roles.map(migrateCustomRole);
+            if (Array.isArray(parsedBank.questions)) customQuestions = parsedBank.questions.map(migrateCustomEntity);
+            if (Array.isArray(parsedBank.tests)) customTests = parsedBank.tests.map(migrateCustomEntity);
+            if (parsedBank.overrides && typeof parsedBank.overrides === "object") {
+                builtinOverrides = {
+                    roles: Array.isArray(parsedBank.overrides.roles) ? parsedBank.overrides.roles : [],
+                    questions: Array.isArray(parsedBank.overrides.questions) ? parsedBank.overrides.questions : [],
+                    tests: Array.isArray(parsedBank.overrides.tests) ? parsedBank.overrides.tests : []
+                };
+            }
+        }
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) candidatesList = parsed.map(migrateCandidateRecord);
+        }
+        const delRaw = localStorage.getItem(DELETED_MAP_KEY);
+        if (delRaw) deletedIds = SyncPin.pruneDeletedMap(JSON.parse(delRaw), SEVEN_DAYS_MS);
+
+        const snapRaw = localStorage.getItem(SNAPSHOTS_KEY);
+        if (snapRaw) localStorage.setItem(SNAPSHOTS_KEY, JSON.stringify(filterWithinSevenDays(JSON.parse(snapRaw))));
+    } catch (_) {
+        candidatesList = [];
+    }
+    applyTdCompanyBranding();
+}
 
 let tableState = {
     sortBy: "updatedAtTs",
@@ -756,22 +846,26 @@ function persistData(recordSnapshot = true, snapshotLabel = "Tự động sao l�
 
 function migrateLegacyStorageIfNeeded() {
     try {
-        if (!localStorage.getItem(STORAGE_KEY) && localStorage.getItem(LEGACY_STORAGE_KEY)) {
-            const legacy = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY) || "[]");
-            if (Array.isArray(legacy) && legacy.length > 0) localStorage.setItem(STORAGE_KEY, JSON.stringify(legacy));
+        if (!localStorage.getItem(STORAGE_KEY)) {
+            const prev = localStorage.getItem(BASE_STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+            if (prev) {
+                const parsed = JSON.parse(prev);
+                if (Array.isArray(parsed) && parsed.length > 0) localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+            }
         }
-        if (!localStorage.getItem(CUSTOM_BANK_KEY) && localStorage.getItem(LEGACY_CUSTOM_BANK_KEY)) {
-            localStorage.setItem(CUSTOM_BANK_KEY, localStorage.getItem(LEGACY_CUSTOM_BANK_KEY));
+        if (!localStorage.getItem(CUSTOM_BANK_KEY)) {
+            const prevB = localStorage.getItem(BASE_CUSTOM_BANK_KEY) || localStorage.getItem(LEGACY_CUSTOM_BANK_KEY);
+            if (prevB) localStorage.setItem(CUSTOM_BANK_KEY, prevB);
         }
     } catch (_) {}
 }
 
 /* =====================================================================
-   ĐĂNG NHẬP TÀI KHOẢN (DÙNG CHUNG WEB NHÂN SỰ & TUYỂN DỤNG)
+   ĐĂNG NHẬP / ĐĂNG KÝ CÔNG TY (DÙNG CHUNG WEB NHÂN SỰ & TUYỂN DỤNG)
    ===================================================================== */
 async function checkServerAuthStatus() {
     if (window.location.protocol === "file:") {
-        serverAuthState = { authenticated: true, username: "local", source: "local" };
+        serverAuthState = { authenticated: true, username: "local", source: "local", company: null };
         return serverAuthState;
     }
     try {
@@ -782,29 +876,57 @@ async function checkServerAuthStatus() {
                 authenticated: Boolean(data.authenticated),
                 username: data.username || "",
                 source: data.source || "default",
+                company: data.company || null,
             };
         } else {
-            serverAuthState.authenticated = false;
+            serverAuthState = { authenticated: false, username: "", source: "default", company: null };
         }
     } catch (_) {
-        serverAuthState.authenticated = false;
+        serverAuthState = { authenticated: false, username: "", source: "default", company: null };
     }
     return serverAuthState;
 }
 
-function showTdLoginScreen() {
+function switchTdAuthTab(mode) {
+    const isReg = mode === "register";
+    const loginForm = document.getElementById("unlock-form");
+    const regForm = document.getElementById("td-register-form");
+    const tabLogin = document.getElementById("td-tab-login");
+    const tabReg = document.getElementById("td-tab-register");
+    const titleEl = document.getElementById("lock-screen-title");
+    const subEl = document.getElementById("lock-screen-sub");
+    if (loginForm) loginForm.classList.toggle("hidden", isReg);
+    if (regForm) regForm.classList.toggle("hidden", !isReg);
+    if (tabLogin) {
+        tabLogin.style.background = isReg ? "transparent" : "#fff";
+        tabLogin.style.color = isReg ? "#64748b" : "#0f172a";
+        tabLogin.style.boxShadow = isReg ? "none" : "0 1px 3px rgba(15,23,42,.08)";
+    }
+    if (tabReg) {
+        tabReg.style.background = isReg ? "#fff" : "transparent";
+        tabReg.style.color = isReg ? "#0f172a" : "#64748b";
+        tabReg.style.boxShadow = isReg ? "0 1px 3px rgba(15,23,42,.08)" : "none";
+    }
+    if (titleEl) titleEl.textContent = isReg ? "Đăng ký công ty mới" : "Đăng nhập công ty";
+    if (subEl) subEl.textContent = isReg
+        ? "Tạo tài khoản và kho tuyển dụng tách biệt hoàn toàn cho công ty của bạn."
+        : "Đăng nhập để vào dữ liệu tuyển dụng riêng của công ty bạn.";
+    setTimeout(() => {
+        const inp = document.getElementById(isReg ? "td-reg-company" : "login-username-input");
+        if (inp) inp.focus();
+    }, 50);
+}
+
+function showTdLoginScreen(mode = "login") {
     const scr = document.getElementById("lock-screen");
     const passInp = document.getElementById("login-password-input");
     const errEl = document.getElementById("unlock-error-msg");
-    if (errEl) {
-        errEl.textContent = "";
-        errEl.classList.add("hidden");
-    }
+    const regErr = document.getElementById("td-reg-error-msg");
+    if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
+    if (regErr) { regErr.textContent = ""; regErr.classList.add("hidden"); }
     if (passInp) passInp.value = "";
     if (scr) scr.classList.remove("hidden");
-    setTimeout(() => {
-        if (passInp) passInp.focus();
-    }, 60);
+    switchTdAuthTab(mode);
 }
 
 function hideTdLoginScreen() {
@@ -814,9 +936,11 @@ function hideTdLoginScreen() {
 
 async function handleTdLoginSubmit(e) {
     e.preventDefault();
+    const userInp = document.getElementById("login-username-input");
     const passInp = document.getElementById("login-password-input");
     const errEl = document.getElementById("unlock-error-msg");
     const btn = document.getElementById("btn-td-login");
+    const username = userInp ? userInp.value.trim() : "";
     const password = passInp ? passInp.value : "";
     if (errEl) {
         errEl.textContent = "";
@@ -831,12 +955,12 @@ async function handleTdLoginSubmit(e) {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ password }),
+            body: JSON.stringify({ username, password }),
         });
         if (!res.ok) {
             const errJson = await res.json().catch(() => ({}));
             if (errEl) {
-                errEl.textContent = errJson.detail || "Mật khẩu không chính xác.";
+                errEl.textContent = errJson.detail || "Tài khoản hoặc mật khẩu không chính xác.";
                 errEl.classList.remove("hidden");
             }
             return;
@@ -846,10 +970,12 @@ async function handleTdLoginSubmit(e) {
             authenticated: true,
             username: data.username || "",
             source: data.source || "default",
+            company: data.company || null,
         };
         if (passInp) passInp.value = "";
+        loadScopedLocalWorkspace(serverAuthState.company);
         hideTdLoginScreen();
-        notify("Đăng nhập thành công.");
+        notify(`Đăng nhập thành công (${(data.company && (data.company.short_name || data.company.name)) || data.username}).`);
         if (hasRemoteSync(getCloudConfig())) {
             await syncWithCloud({ pushLocal: false });
         } else {
@@ -868,13 +994,75 @@ async function handleTdLoginSubmit(e) {
     }
 }
 
+async function handleTdRegisterSubmit(e) {
+    e.preventDefault();
+    const compInp = document.getElementById("td-reg-company");
+    const userInp = document.getElementById("td-reg-user");
+    const passInp = document.getElementById("td-reg-pass");
+    const pass2Inp = document.getElementById("td-reg-pass2");
+    const errEl = document.getElementById("td-reg-error-msg");
+    const btn = document.getElementById("btn-td-register");
+
+    const company_name = (compInp ? compInp.value : "").trim();
+    const username = (userInp ? userInp.value : "").trim();
+    const password = passInp ? passInp.value : "";
+    const password2 = pass2Inp ? pass2Inp.value : "";
+
+    if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
+    if (password !== password2) {
+        if (errEl) { errEl.textContent = "Hai lần nhập mật khẩu không khớp."; errEl.classList.remove("hidden"); }
+        return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "Đang khởi tạo..."; }
+    try {
+        const res = await fetch("/api/auth/register", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ company_name, username, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            if (errEl) {
+                errEl.textContent = data.detail || "Không đăng ký được công ty mới.";
+                errEl.classList.remove("hidden");
+            }
+            return;
+        }
+        serverAuthState = {
+            authenticated: true,
+            username: data.username || "",
+            source: data.source || "account",
+            company: data.company || null,
+        };
+        if (e.target) e.target.reset();
+        loadScopedLocalWorkspace(serverAuthState.company);
+        hideTdLoginScreen();
+        notify(`Đã tạo không gian công ty ${(data.company && data.company.name) || company_name}!`);
+        if (hasRemoteSync(getCloudConfig())) {
+            await syncWithCloud({ pushLocal: false });
+        } else {
+            refreshAllViewsAfterSync();
+        }
+    } catch (_) {
+        if (errEl) {
+            errEl.textContent = "Không kết nối được máy chủ.";
+            errEl.classList.remove("hidden");
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Tạo công ty & Vào hệ thống"; }
+    }
+}
+
 async function handleTdLogout() {
     try {
         await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
     } catch (_) {}
-    serverAuthState.authenticated = false;
-    serverAuthState.username = "";
-    showTdLoginScreen();
+    serverAuthState = { authenticated: false, username: "", source: "default", company: null };
+    clearInMemoryWorkspace();
+    applyTdCompanyBranding();
+    refreshAllViewsAfterSync();
+    showTdLoginScreen("login");
     notify("Đã đăng xuất.");
 }
 
@@ -2036,20 +2224,21 @@ function syncCandidateEmailFieldsVisibility() {
 function renderCandidateEmailPreview() {
     const previewEl = document.getElementById("ce-preview-text");
     if (!previewEl) return;
+    const comp = getTdCompanyInfo();
     const t = document.getElementById("ce-type").value;
     const name = (document.getElementById("ce-name").value || "").trim() || "Anh/Chị";
     const position = (document.getElementById("ce-position").value || "").trim() || "vị trí ứng tuyển";
     if (t === "interview") {
         const iTime = (document.getElementById("ce-int-time").value || "").trim() || "Theo lịch đã trao đổi với Bộ phận HCNS";
-        const iLoc = (document.getElementById("ce-int-location").value || "").trim() || "Mê Linh, Hà Nội (gần Big C Mê Linh)";
+        const iLoc = (document.getElementById("ce-int-location").value || "").trim() || comp.address || "Trụ sở công ty";
         const iDeadline = (document.getElementById("ce-int-deadline").value || "").trim();
-        const phone = (document.getElementById("ce-hcns-phone").value || "").trim() || "0969732966";
+        const phone = (document.getElementById("ce-hcns-phone").value || "").trim() || comp.hotline || "Bộ phận HCNS";
         const confirmLine = iDeadline
             ? `Anh/Chị vui lòng phản hồi email này để xác nhận tham dự trước ngày ${iDeadline}.`
             : "Anh/Chị vui lòng phản hồi email này để xác nhận tham dự buổi phỏng vấn.";
         previewEl.textContent =
 `Kính gửi ${name},
-CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí ${position.toUpperCase()} tại công ty chúng tôi.
+${comp.name.toUpperCase()} xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí ${position.toUpperCase()} tại công ty chúng tôi.
 Sau khi xem xét hồ sơ, chúng tôi trân trọng mời BẠN tham gia buổi phỏng vấn với thông tin chi tiết như sau:
 Thời gian: ${iTime}
 Địa điểm: ${iLoc}
@@ -2063,8 +2252,8 @@ Trân trọng,`;
     if (t === "offer") {
         const dept = (document.getElementById("ce-dept").value || "").trim() || "Tổ chức Hành chính";
         const startDate = (document.getElementById("ce-start-date").value || "").trim() || "Theo trao đổi cụ thể với Bộ phận HCNS";
-        const workLoc = (document.getElementById("ce-work-location").value || "").trim() || "Công ty cổ phần đầu tư ô tô Đông Nam";
-        const workHrs = (document.getElementById("ce-work-hours").value || "").trim() || "Thứ Hai – Thứ Bảy, 08:00 – 17:00";
+        const workLoc = (document.getElementById("ce-work-location").value || "").trim() || comp.name;
+        const workHrs = (document.getElementById("ce-work-hours").value || "").trim() || comp.work_hours;
         const offSal = (document.getElementById("ce-official-salary").value || "").trim() || "Theo thỏa thuận & quy định Công ty";
         const probSal = (document.getElementById("ce-probation-salary").value || "").trim() || "2 tháng";
         previewEl.textContent =
@@ -2088,7 +2277,7 @@ Trân trọng,`;
         previewEl.textContent =
 `Xin chào ${name},
 
-Phòng HCNS Công ty CP Đầu tư Ô tô Đông Nam ghi nhận bạn chưa tham dự buổi phỏng vấn vị trí ${position}. Nếu cần sắp xếp lại lịch hẹn, vui lòng phản hồi email này hoặc liên hệ trực tiếp với Phòng HCNS.
+Phòng HCNS ${comp.name} ghi nhận bạn chưa tham dự buổi phỏng vấn vị trí ${position}. Nếu cần sắp xếp lại lịch hẹn, vui lòng phản hồi email này hoặc liên hệ trực tiếp với Phòng HCNS.
 
 Trân trọng,`;
         return;
@@ -2096,7 +2285,7 @@ Trân trọng,`;
     previewEl.textContent =
 `Xin chào ${name},
 
-Cảm ơn bạn đã quan tâm và ứng tuyển vị trí ${position} tại Công ty CP Đầu tư Ô tô Đông Nam. Rất tiếc ở đợt tuyển dụng lần này hồ sơ của bạn chưa phù hợp với nhu cầu hiện tại; chúng tôi xin phép lưu thông tin để liên hệ khi có cơ hội phù hợp.
+Cảm ơn bạn đã quan tâm và ứng tuyển vị trí ${position} tại ${comp.name}. Rất tiếc ở đợt tuyển dụng lần này hồ sơ của bạn chưa phù hợp với nhu cầu hiện tại; chúng tôi xin phép lưu thông tin để liên hệ khi có cơ hội phù hợp.
 
 Trân trọng,`;
 }
@@ -2116,12 +2305,12 @@ function openCandidateEmailModal(candId) {
     else if (st.includes("không đạt") || st.includes("từ chối")) defaultType = "reject";
     document.getElementById("ce-type").value = defaultType;
 
-    const defaults = getSingleCompanyDefaults();
-    if (!document.getElementById("ce-int-location").value.trim()) {
-        document.getElementById("ce-int-location").value = "Mê Linh, Hà Nội (gần Big C Mê Linh)";
-    }
-    if (!document.getElementById("ce-work-location").value.trim()) {
-        document.getElementById("ce-work-location").value = defaults.companyName || "Công ty cổ phần đầu tư ô tô Đông Nam";
+    const comp = getTdCompanyInfo();
+    document.getElementById("ce-int-location").value = comp.address || "Trụ sở công ty";
+    document.getElementById("ce-hcns-phone").value = comp.hotline || "";
+    document.getElementById("ce-work-location").value = comp.name;
+    if (document.getElementById("ce-work-hours")) {
+        document.getElementById("ce-work-hours").value = comp.work_hours;
     }
     syncCandidateEmailFieldsVisibility();
     renderCandidateEmailPreview();
@@ -3006,6 +3195,11 @@ function bindEvents() {
     if (logoutBtn) logoutBtn.addEventListener("click", handleTdLogout);
 
     document.getElementById("unlock-form").addEventListener("submit", handleTdLoginSubmit);
+    const tdRegForm = document.getElementById("td-register-form");
+    if (tdRegForm) tdRegForm.addEventListener("submit", handleTdRegisterSubmit);
+    document.querySelectorAll("[data-td-auth]").forEach(btn => {
+        btn.addEventListener("click", () => switchTdAuthTab(btn.getAttribute("data-td-auth")));
+    });
 
     document.querySelectorAll("[data-open-builder]").forEach(btn => {
         btn.addEventListener("click", () => openCustomBuilderModal(btn.getAttribute("data-open-builder")));
@@ -3471,46 +3665,6 @@ function bindEvents() {
    KHỞI ĐỘNG ỨNG DỤNG
    ===================================================================== */
 async function initApp() {
-    migrateLegacyStorageIfNeeded();
-
-    try {
-        const customRaw = localStorage.getItem(CUSTOM_BANK_KEY);
-        if (customRaw) {
-            const parsedBank = JSON.parse(customRaw);
-            if (Array.isArray(parsedBank.roles)) customRoles = parsedBank.roles.map(migrateCustomRole);
-            if (Array.isArray(parsedBank.questions)) customQuestions = parsedBank.questions.map(migrateCustomEntity);
-            if (Array.isArray(parsedBank.tests)) customTests = parsedBank.tests.map(migrateCustomEntity);
-            if (parsedBank.overrides && typeof parsedBank.overrides === "object") {
-                builtinOverrides = {
-                    roles: Array.isArray(parsedBank.overrides.roles) ? parsedBank.overrides.roles : [],
-                    questions: Array.isArray(parsedBank.overrides.questions) ? parsedBank.overrides.questions : [],
-                    tests: Array.isArray(parsedBank.overrides.tests) ? parsedBank.overrides.tests : []
-                };
-            }
-        }
-
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) candidatesList = parsed.map(migrateCandidateRecord);
-        }
-
-        const delRaw = localStorage.getItem(DELETED_MAP_KEY);
-        if (delRaw) deletedIds = SyncPin.pruneDeletedMap(JSON.parse(delRaw), SEVEN_DAYS_MS);
-
-        const snapRaw = localStorage.getItem(SNAPSHOTS_KEY);
-        if (snapRaw) localStorage.setItem(SNAPSHOTS_KEY, JSON.stringify(filterWithinSevenDays(JSON.parse(snapRaw))));
-    } catch (_) {
-        candidatesList = [];
-    }
-
-    const defaults = getSingleCompanyDefaults();
-    if (defaults.companyName) {
-        const brandEl = document.querySelector(".brand-title");
-        if (brandEl) brandEl.textContent = `HỆ THỐNG TUYỂN DỤNG — ${defaults.companyName}`;
-        document.title = `HỆ THỐNG TUYỂN DỤNG — ${defaults.companyName}`;
-    }
-
     window.addEventListener("beforeunload", flushCloudKeepaliveIfDirty);
     document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden") flushCloudKeepaliveIfDirty();
@@ -3523,9 +3677,12 @@ async function initApp() {
     bindEvents();
     await checkServerAuthStatus();
     if (serverAuthState.authenticated) {
+        loadScopedLocalWorkspace(serverAuthState.company);
         hideTdLoginScreen();
     } else {
-        showTdLoginScreen();
+        clearInMemoryWorkspace();
+        applyTdCompanyBranding();
+        showTdLoginScreen("login");
     }
 
     updateRoleCountStat();

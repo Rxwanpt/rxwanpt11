@@ -117,7 +117,7 @@
 <body>
   <div class="wrap">
     <div>
-      <div class="hero-badge">Cổng Quản Lý Trực Tiếp</div>
+      <div class="hero-badge" id="mgr-company-badge">Cổng Quản Lý Trực Tiếp</div>
       <h1>Duyệt đơn nhân viên &amp; Chuyển lên hệ thống</h1>
     </div>
 
@@ -126,6 +126,10 @@
       <h2>Đăng nhập Quản lý / Trưởng phòng</h2>
       <p class="hint" style="margin-top:-6px;margin-bottom:14px;">Chỉ xem và duyệt đơn thuộc nhân sự do bạn phụ trách, không truy cập dữ liệu lương hoặc phòng ban khác.</p>
       <form id="mgr-login-form" class="grid-2">
+        <div class="field full hidden" id="mgr-company-field">
+          <label for="mgr-company-slug">Mã công ty (nếu dùng công ty riêng)</label>
+          <input id="mgr-company-slug" class="input" placeholder="Để trống nếu công ty mặc định, hoặc nhập mã công ty..." />
+        </div>
         <div class="field full">
           <label for="mgr-ident">Họ và tên *</label>
           <input id="mgr-ident" required class="input" placeholder="Nhập họ tên quản lý của bạn" />
@@ -223,11 +227,37 @@
 
   <script>
     (function () {
-      const TOKEN_KEY = "mgr_portal_token_v1";
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlCompanySlug = (urlParams.get("c") || "").trim().toLowerCase();
+      const companySuffix = urlCompanySlug ? `__${urlCompanySlug}` : "";
+      const TOKEN_KEY = "mgr_portal_token_v1" + companySuffix;
+      const INFO_KEY = "mgr_portal_info_v1" + companySuffix;
       let token = localStorage.getItem(TOKEN_KEY) || "";
       let teamMembers = [];
       let allRows = [];
       let focusReqId = 0;
+
+      const mgrCompInp = document.getElementById("mgr-company-slug");
+      const mgrCompField = document.getElementById("mgr-company-field");
+      const mgrBadge = document.getElementById("mgr-company-badge");
+      if (urlCompanySlug) {
+        if (mgrCompInp) mgrCompInp.value = urlCompanySlug;
+      } else if (mgrCompField) {
+        mgrCompField.classList.remove("hidden");
+      }
+
+      function applyMgrCompanyBadge(comp) {
+        if (comp && (comp.short_name || comp.name) && mgrBadge) {
+          const label = comp.short_name || comp.name;
+          mgrBadge.textContent = `${label} • Cổng Quản Lý Trực Tiếp`;
+          document.title = `Cổng Quản Lý — ${label}`;
+        }
+      }
+
+      fetch(`/api/public/company-info?c=${encodeURIComponent(urlCompanySlug)}`)
+        .then(r => r.ok ? r.json() : null)
+        .then(info => { if (info && info.ok) applyMgrCompanyBadge(info); })
+        .catch(() => {});
 
       const today = new Date().toISOString().slice(0, 10);
       document.getElementById("ms-start").value = today;
@@ -371,17 +401,19 @@
         errEl.classList.add("hidden");
         const code_or_name = document.getElementById("mgr-ident").value.trim();
         const phone = document.getElementById("mgr-phone").value.trim();
+        const company_slug = urlCompanySlug || (mgrCompInp ? mgrCompInp.value.trim().toLowerCase() : "");
         try {
           const res = await fetch("/api/public/manager/login", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code_or_name, phone }),
+            body: JSON.stringify({ company_slug, code_or_name, phone }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || "Đăng nhập thất bại");
           token = data.token;
           localStorage.setItem(TOKEN_KEY, token);
-          localStorage.setItem("mgr_portal_info_v1", JSON.stringify({ manager: data.manager, team_members: data.team_members }));
+          localStorage.setItem(INFO_KEY, JSON.stringify({ manager: data.manager, team_members: data.team_members, company: data.company || null }));
+          if (data.company) applyMgrCompanyBadge(data.company);
           enterWorkspace(data.manager, data.team_members);
         } catch (err) {
           errEl.innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
@@ -429,7 +461,7 @@
       document.getElementById("btn-mgr-refresh").addEventListener("click", loadRequests);
       document.getElementById("btn-mgr-logout").addEventListener("click", () => {
         localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem("mgr_portal_info_v1");
+        localStorage.removeItem(INFO_KEY);
         token = "";
         document.getElementById("mgr-workspace").classList.add("hidden");
         document.getElementById("login-card").classList.remove("hidden");
@@ -449,12 +481,13 @@
           if (!res.ok) throw new Error(data.detail || "Liên kết duyệt nhanh không hợp lệ hoặc đã hết hạn");
           token = data.token;
           localStorage.setItem(TOKEN_KEY, token);
-          localStorage.setItem("mgr_portal_info_v1", JSON.stringify({ manager: data.manager, team_members: data.team_members, has_pin: Boolean(data.has_pin) }));
+          localStorage.setItem(INFO_KEY, JSON.stringify({ manager: data.manager, team_members: data.team_members, has_pin: Boolean(data.has_pin), company: data.company || null }));
+          if (data.company) applyMgrCompanyBadge(data.company);
           switchMgrTab("pending");
           enterWorkspace(data.manager, data.team_members, Boolean(data.has_pin));
         } catch (err) {
           localStorage.removeItem(TOKEN_KEY);
-          localStorage.removeItem("mgr_portal_info_v1");
+          localStorage.removeItem(INFO_KEY);
           token = "";
           document.getElementById("mgr-workspace").classList.add("hidden");
           document.getElementById("login-card").classList.remove("hidden");
@@ -463,16 +496,17 @@
         }
       }
 
-      const urlParams = new URLSearchParams(window.location.search);
       const magicParam = (urlParams.get("ml") || "").trim();
       const reqIdParam = (urlParams.get("req_id") || "").trim();
       if (magicParam) {
-        window.history.replaceState({}, document.title, window.location.pathname);
+        const cleanSearch = urlCompanySlug ? `?c=${encodeURIComponent(urlCompanySlug)}` : "";
+        window.history.replaceState({}, document.title, window.location.pathname + cleanSearch);
         tryMagicLogin(magicParam, reqIdParam);
       } else if (token) {
         if (reqIdParam) focusReqId = Number(reqIdParam) || 0;
         try {
-          const cached = JSON.parse(localStorage.getItem("mgr_portal_info_v1") || "{}");
+          const cached = JSON.parse(localStorage.getItem(INFO_KEY) || "{}");
+          if (cached.company) applyMgrCompanyBadge(cached.company);
           if (cached.manager) enterWorkspace(cached.manager, cached.team_members || [], Boolean(cached.has_pin));
         } catch (_) {}
       }

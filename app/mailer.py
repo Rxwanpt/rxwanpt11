@@ -9,9 +9,33 @@ import urllib.request
 from email.message import EmailMessage
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.db import DEFAULT_COMPANY_ID, DEFAULT_COMPANY_INFO
 
-def _read_db_email_settings(conn: Any) -> Dict[str, Any]:
-    row = conn.execute("SELECT value FROM sync_meta WHERE key='email_settings_json'").fetchone()
+
+def _company_meta(company: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    c = company or {}
+    is_default = (not c) or int(c.get("id") or DEFAULT_COMPANY_ID) == DEFAULT_COMPANY_ID
+    name = str(c.get("name") or (DEFAULT_COMPANY_INFO["name"] if is_default else "Doanh nghiệp")).strip()
+    short_name = str(c.get("short_name") or "").strip() or (DEFAULT_COMPANY_INFO["short_name"] if is_default else name)
+    address = str(c.get("address") or (DEFAULT_COMPANY_INFO["address"] if is_default else "")).strip()
+    hotline = str(c.get("hotline") or (DEFAULT_COMPANY_INFO["hotline"] if is_default else "")).strip()
+    director = str(c.get("director_name") or (DEFAULT_COMPANY_INFO["director_name"] if is_default else "Ban Giám đốc")).strip()
+    work_hours = str(c.get("work_hours") or DEFAULT_COMPANY_INFO["work_hours"]).strip()
+    return {
+        "name": name,
+        "short_name": short_name,
+        "address": address,
+        "hotline": hotline,
+        "director_name": director,
+        "work_hours": work_hours,
+    }
+
+
+def _read_db_email_settings(conn: Any, company_id: int = DEFAULT_COMPANY_ID) -> Dict[str, Any]:
+    row = conn.execute(
+        "SELECT value FROM sync_meta WHERE company_id=? AND key='email_settings_json'",
+        (int(company_id),),
+    ).fetchone()
     if row and row["value"]:
         try:
             parsed = json.loads(row["value"])
@@ -22,8 +46,12 @@ def _read_db_email_settings(conn: Any) -> Dict[str, Any]:
     return {}
 
 
-def get_email_settings(conn: Any, include_secrets: bool = False) -> Dict[str, Any]:
-    db_cfg = _read_db_email_settings(conn)
+def get_email_settings(
+    conn: Any,
+    include_secrets: bool = False,
+    company_id: int = DEFAULT_COMPANY_ID,
+) -> Dict[str, Any]:
+    db_cfg = _read_db_email_settings(conn, company_id=company_id)
 
     smtp_host = (db_cfg.get("smtp_host") or os.environ.get("SMTP_HOST") or "smtp.gmail.com").strip()
     try:
@@ -41,7 +69,6 @@ def get_email_settings(conn: Any, include_secrets: bool = False) -> Dict[str, An
     gmail_webhook_secret = str(db_cfg.get("gmail_webhook_secret") or os.environ.get("GMAIL_WEBHOOK_SECRET") or "").strip()
     public_base_url = (db_cfg.get("public_base_url") or os.environ.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
 
-    # HTTPS providers take precedence over SMTP so Render Free (which blocks SMTP 25/465/587) works cleanly.
     db_provider = str(db_cfg.get("provider") or "").strip()
     if gmail_webhook_url and db_provider in ("", "smtp", "gmail_webhook"):
         provider = "gmail_webhook"
@@ -83,8 +110,13 @@ def get_email_settings(conn: Any, include_secrets: bool = False) -> Dict[str, An
     return out
 
 
-def save_email_settings(conn: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
-    existing = _read_db_email_settings(conn)
+def save_email_settings(
+    conn: Any,
+    payload: Dict[str, Any],
+    company_id: int = DEFAULT_COMPANY_ID,
+) -> Dict[str, Any]:
+    cid = int(company_id)
+    existing = _read_db_email_settings(conn, company_id=cid)
     merged: Dict[str, Any] = {
         "enabled": bool(payload.get("enabled", existing.get("enabled", True))),
         "provider": str(payload.get("provider") or existing.get("provider") or "smtp").strip(),
@@ -107,10 +139,11 @@ def save_email_settings(conn: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
         merged["resend_api_key"] = str(payload["resend_api_key"]).strip()
 
     conn.execute(
-        "INSERT INTO sync_meta (key, value) VALUES ('email_settings_json', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (json.dumps(merged, ensure_ascii=False),),
+        "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'email_settings_json', ?) "
+        "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
+        (cid, json.dumps(merged, ensure_ascii=False)),
     )
-    return get_email_settings(conn, include_secrets=False)
+    return get_email_settings(conn, include_secrets=False, company_id=cid)
 
 
 def _post_json_email(
@@ -163,12 +196,16 @@ def send_email_message(
     html_body: str,
     text_body: str,
     attachments: Optional[List[Dict[str, Any]]] = None,
+    company: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, str]:
     to_clean = (to_email or "").strip()
     if not to_clean or "@" not in to_clean:
         return False, "Email người nhận không hợp lệ"
     if not settings.get("enabled"):
         return False, "Tính năng gửi email chưa được bật"
+
+    cm = _company_meta(company)
+    sender_display = f"{cm['short_name']} HR"
 
     valid_atts: List[Dict[str, str]] = []
     for att in attachments or []:
@@ -219,7 +256,7 @@ def send_email_message(
         if not sender_email or "@" not in sender_email:
             return False, "Thiếu SMTP_USER / SMTP_FROM làm email người gửi cho Brevo"
         brevo_payload: Dict[str, Any] = {
-            "sender": {"name": "Auto Đông Nam HR", "email": sender_email},
+            "sender": {"name": sender_display, "email": sender_email},
             "to": [{"email": to_clean}],
             "subject": subject,
             "htmlContent": html_body,
@@ -240,7 +277,7 @@ def send_email_message(
 
     resend_key = str(settings.get("resend_api_key") or "").strip()
     if provider == "resend" and resend_key:
-        from_addr = settings.get("smtp_from") or "Auto Dong Nam HR <onboarding@resend.dev>"
+        from_addr = settings.get("smtp_from") or f"{sender_display} <onboarding@resend.dev>"
         resend_payload: Dict[str, Any] = {
             "from": from_addr,
             "to": [to_clean],
@@ -271,7 +308,7 @@ def send_email_message(
 
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f"Auto Đông Nam HR <{sender}>" if "<" not in sender else sender
+    msg["From"] = f"{sender_display} <{sender}>" if "<" not in sender else sender
     msg["To"] = to_clean
     msg.set_content(text_body)
     msg.add_alternative(html_body, subtype="html")
@@ -307,7 +344,9 @@ def build_manager_approval_email(
     emp_data: Dict[str, Any],
     mgr_data: Dict[str, Any],
     magic_link: str,
+    company: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str, str]:
+    cm = _company_meta(company)
     emp_name = str(emp_data.get("full_name") or "")
     emp_dept = str(emp_data.get("department") or "")
     emp_code = str(emp_data.get("code") or "")
@@ -321,7 +360,7 @@ def build_manager_approval_email(
     reason = str(req_data.get("reason") or "")
 
     date_span = start_date if (not end_date or end_date == start_date) else f"{start_date} → {end_date}"
-    subject = f"[Auto Đông Nam] Đơn mới cần duyệt: {emp_name} — {req_type}"
+    subject = f"[{cm['short_name']}] Đơn mới cần duyệt: {emp_name} — {req_type}"
 
     text_body = (
         f"Xin chào {mgr_name},\n\n"
@@ -340,7 +379,7 @@ def build_manager_approval_email(
     <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f7fb;padding:24px 16px;color:#0f172a;">
       <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:24px;">
         <div style="display:inline-block;padding:4px 12px;border-radius:999px;background:#eef2ff;color:#4f46e5;font-size:12px;font-weight:700;margin-bottom:10px;">
-          THÔNG BÁO DUYỆT ĐƠN NHÂN SỰ
+          {e(cm['short_name'].upper())} • THÔNG BÁO DUYỆT ĐƠN NHÂN SỰ
         </div>
         <h2 style="margin:0 0 8px;font-size:19px;color:#0f172a;">Xin chào {e(mgr_name)},</h2>
         <p style="margin:0 0 16px;font-size:14.5px;line-height:1.5;color:#475569;">
@@ -374,7 +413,9 @@ def build_employee_status_email(
     reviewer_label: str,
     note: str = "",
     portal_url: str = "",
+    company: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str, str]:
+    cm = _company_meta(company)
     emp_name = str(emp_data.get("full_name") or "")
     req_code = str(req_data.get("request_code") or "")
     req_type = str(req_data.get("request_type") or "")
@@ -393,7 +434,7 @@ def build_employee_status_email(
         status_label = "KHÔNG ĐƯỢC DUYỆT" if "từ chối" in new_status.lower() else new_status.upper()
         badge_bg, badge_fg = "#fee2e2", "#b91c1c"
 
-    subject = f"[Auto Đông Nam] Kết quả đơn {req_code}: {status_label}"
+    subject = f"[{cm['short_name']}] Kết quả đơn {req_code}: {status_label}"
     text_body = (
         f"Xin chào {emp_name},\n\n"
         f"Đơn {req_code} ({req_type}, {date_span} - {duration_text}) của bạn vừa được cập nhật trạng thái:\n"
@@ -412,7 +453,7 @@ def build_employee_status_email(
         </div>
         <h2 style="margin:0 0 8px;font-size:18px;color:#0f172a;">Xin chào {e(emp_name)},</h2>
         <p style="margin:0 0 14px;font-size:14.5px;color:#475569;">
-          Đơn từ của bạn vừa có cập nhật mới từ <strong>{e(reviewer_label)}</strong>:
+          Đơn từ của bạn tại <strong>{e(cm['short_name'])}</strong> vừa có cập nhật mới từ <strong>{e(reviewer_label)}</strong>:
         </p>
         <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;font-size:14px;line-height:1.65;">
           <div><strong>Mã đơn:</strong> {e(req_code)}</div>
@@ -444,7 +485,10 @@ def build_resignation_decision_email(
     reason: str = "",
     has_attachment: bool = False,
     attachment_name: str = "",
+    company: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str, str]:
+    cm = _company_meta(company)
+    comp_upper = cm["name"].upper()
     emp_name = str(emp_data.get("full_name") or "")
     emp_dob = _fmt_vn_date(str(emp_data.get("dob") or ""))
     emp_cccd = str(emp_data.get("cccd") or "") or "...................."
@@ -455,7 +499,7 @@ def build_resignation_decision_email(
     doc_clean = str(doc_no or "").strip() or "QĐTV"
 
     sm = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", str(sign_date or "").strip())
-    sign_line = f"Hà Nội, ngày {sm.group(3)} tháng {sm.group(2)} năm {sm.group(1)}." if sm else "Hà Nội, ngày ..... tháng ..... năm ......."
+    sign_line = f"Ngày {sm.group(3)} tháng {sm.group(2)} năm {sm.group(1)}." if sm else "Ngày ..... tháng ..... năm ......."
 
     e = html.escape
     att_text_note = (
@@ -472,10 +516,10 @@ def build_resignation_decision_email(
         else ""
     )
 
-    subject = f"[Auto Đông Nam] Quyết định nghỉ việc số {doc_clean} — {emp_name}"
+    subject = f"[{cm['short_name']}] Quyết định nghỉ việc số {doc_clean} — {emp_name}"
     text_body = (
         f"{att_text_note}"
-        f"CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM\n"
+        f"{comp_upper}\n"
         f"Số: {doc_clean}\n"
         f"{sign_line}\n\n"
         f"QUYẾT ĐỊNH / DECISION\n"
@@ -485,7 +529,7 @@ def build_resignation_decision_email(
         f"Lý do: {reason_clean}\n"
         f"Điều 2: Quyết định này có hiệu lực kể từ ngày ký.\n"
         f"Điều 3: Phòng Nhân sự, Phòng Tài chính Kế toán căn cứ quyết định thi hành.\n\n"
-        f"TỔNG GIÁM ĐỐC: Nguyễn Quang Trung"
+        f"TỔNG GIÁM ĐỐC: {cm['director_name']}"
     )
 
     html_body = f"""
@@ -495,7 +539,7 @@ def build_resignation_decision_email(
         <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin-bottom:16px;">
           <tr>
             <td valign="top" style="width:48%;text-align:center;">
-              <strong style="font-size:13.5px;">CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM</strong><br/>
+              <strong style="font-size:13.5px;">{e(comp_upper)}</strong><br/>
               <span style="font-size:14px;">Số: <strong>{e(doc_clean)}</strong></span>
             </td>
             <td valign="top" style="width:52%;text-align:center;">
@@ -516,7 +560,7 @@ def build_resignation_decision_email(
         </div>
 
         <p style="margin:0 0 12px;">
-          - Căn cứ chức năng nhiệm vụ và quyền hạn của Tổng Giám đốc Công ty Cổ phần Đầu tư ô tô Đông Nam<br/>
+          - Căn cứ chức năng nhiệm vụ và quyền hạn của Tổng Giám đốc {e(cm['name'])}<br/>
           <em style="font-size:13.5px;">Pursuant to the functions and duties of Director;</em><br/>
           - Căn cứ quy trình nghỉ việc của công ty;<br/>
           <em style="font-size:13.5px;">Based on the regulation process;</em><br/>
@@ -553,7 +597,7 @@ def build_resignation_decision_email(
             <td valign="top" style="width:45%;text-align:center;">
               <strong>TỔNG GIÁM ĐỐC</strong><br/>
               <span style="font-size:12px;">DIRECTOR</span><br/><br/><br/>
-              <strong>Nguyễn Quang Trung</strong>
+              <strong>{e(cm['director_name'])}</strong>
             </td>
           </tr>
         </table>
@@ -580,7 +624,13 @@ def build_candidate_status_email(
     new_status: str,
     join_date: str = "",
     extra: Optional[Dict[str, Any]] = None,
+    company: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str, str]:
+    cm = _company_meta(company)
+    comp_name = cm["name"]
+    comp_upper = comp_name.upper()
+    short_name = cm["short_name"]
+
     e = html.escape
     ext = extra or {}
     name = str(cand_data.get("full_name") or cand_data.get("name") or "Anh/Chị").strip()
@@ -590,19 +640,19 @@ def build_candidate_status_email(
 
     if st in ("Hẹn phỏng vấn", "Mời phỏng vấn"):
         interview_time = str(ext.get("interview_time") or cand_data.get("interview_date") or "").strip() or "Theo lịch đã trao đổi với Bộ phận HCNS"
-        interview_location = str(ext.get("interview_location") or "").strip() or "Mê Linh, Hà Nội (gần Big C Mê Linh)"
+        interview_location = str(ext.get("interview_location") or "").strip() or cm["address"] or "Trụ sở công ty"
         confirm_deadline = str(ext.get("confirm_deadline") or "").strip()
-        hcns_phone = str(ext.get("hcns_phone") or "").strip() or "0969732966"
+        hcns_phone = str(ext.get("hcns_phone") or "").strip() or cm["hotline"] or "Bộ phận HCNS"
         confirm_line = (
             f"Anh/Chị vui lòng phản hồi email này để xác nhận tham dự trước ngày {_fmt_vn_date(confirm_deadline)}."
             if confirm_deadline
             else "Anh/Chị vui lòng phản hồi email này để xác nhận tham dự buổi phỏng vấn."
         )
 
-        subject = f"[Auto Đông Nam] Thư mời phỏng vấn vị trí {position} — {name}"
+        subject = f"[{short_name}] Thư mời phỏng vấn vị trí {position} — {name}"
         text_body = (
             f"Kính gửi {name},\n\n"
-            f"CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí {position.upper()} tại công ty chúng tôi.\n"
+            f"{comp_upper} xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí {position.upper()} tại công ty chúng tôi.\n"
             f"Sau khi xem xét hồ sơ, chúng tôi trân trọng mời BẠN tham gia buổi phỏng vấn với thông tin chi tiết như sau:\n"
             f"- Thời gian: {interview_time}\n"
             f"- Địa điểm: {interview_location}\n\n"
@@ -617,7 +667,7 @@ def build_candidate_status_email(
           <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:26px;line-height:1.65;font-size:14.5px;color:#1e293b;">
             <p style="margin:0 0 10px;">Kính gửi <strong>{e(name)}</strong>,</p>
             <p style="margin:0 0 12px;">
-              <strong>CÔNG TY CỔ PHẦN ĐẦU TƯ Ô TÔ ĐÔNG NAM</strong> xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí <strong>{e(position.upper())}</strong> tại công ty chúng tôi.
+              <strong>{e(comp_upper)}</strong> xin chân thành cảm ơn BẠN đã quan tâm và ứng tuyển vào vị trí <strong>{e(position.upper())}</strong> tại công ty chúng tôi.
             </p>
             <p style="margin:0 0 10px;">
               Sau khi xem xét hồ sơ, chúng tôi trân trọng mời BẠN tham gia buổi phỏng vấn với thông tin chi tiết như sau:
@@ -632,7 +682,7 @@ def build_candidate_status_email(
               <strong>Điện thoại:</strong> <a href="tel:{e(hcns_phone)}" style="color:#2563eb;text-decoration:none;">{e(hcns_phone)}</a>
             </p>
             <p style="margin:0 0 12px;">Rất mong được gặp BẠN để trao đổi chi tiết hơn về cơ hội hợp tác.</p>
-            <p style="margin:12px 0 0;">Trân trọng,<br/><strong>Bộ phận HCNS — Công ty CP Đầu tư Ô tô Đông Nam</strong></p>
+            <p style="margin:12px 0 0;">Trân trọng,<br/><strong>Bộ phận HCNS — {e(comp_name)}</strong></p>
           </div>
         </div>
         """
@@ -641,12 +691,12 @@ def build_candidate_status_email(
     if st in ("Trúng tuyển", "Đạt phỏng vấn", "Đã nhận việc"):
         start_raw = str(ext.get("start_date") or join_date or "").strip()
         start_display = _fmt_vn_date(start_raw) if start_raw else "Theo trao đổi cụ thể với Bộ phận HCNS"
-        work_location = str(ext.get("work_location") or "").strip() or "Công ty cổ phần đầu tư ô tô Đông Nam"
-        work_hours = str(ext.get("work_hours") or "").strip() or "Thứ Hai – Thứ Bảy, 08:00 – 17:00"
+        work_location = str(ext.get("work_location") or "").strip() or comp_name
+        work_hours = str(ext.get("work_hours") or "").strip() or cm["work_hours"]
         official_salary = str(ext.get("official_salary") or "").strip() or "Theo thỏa thuận & quy định Công ty"
         probation_salary = str(ext.get("probation_salary") or "").strip() or "2 tháng"
 
-        subject = f"[Auto Đông Nam] Thông báo trúng tuyển vị trí {position} — {name}"
+        subject = f"[{short_name}] Thông báo trúng tuyển vị trí {position} — {name}"
         text_body = (
             f"Kính gửi: {name}\n\n"
             f"Trước hết, Công ty xin cảm ơn Quý Anh/Chị đã tham gia quá trình tuyển dụng tại công ty chúng tôi.\n"
@@ -683,7 +733,7 @@ def build_candidate_status_email(
               <div><strong>Chế độ phúc lợi:</strong> Theo quy định của Công ty và pháp luật hiện hành.</div>
             </div>
             <p style="margin:0 0 12px;">Chúng tôi tin rằng với năng lực và kinh nghiệm của mình, Anh/Chị sẽ đóng góp tích cực vào sự phát triển của Công ty.</p>
-            <p style="margin:12px 0 0;">Trân trọng,<br/><strong>Bộ phận HCNS — Công ty CP Đầu tư Ô tô Đông Nam</strong></p>
+            <p style="margin:12px 0 0;">Trân trọng,<br/><strong>Bộ phận HCNS — {e(comp_name)}</strong></p>
           </div>
         </div>
         """
@@ -692,30 +742,30 @@ def build_candidate_status_email(
     if st == "Không đến phỏng vấn":
         badge_text = "THÔNG BÁO BUỔI PHỎNG VẤN"
         badge_bg, badge_fg = "#fef3c7", "#b45309"
-        subject = f"[Auto Đông Nam] Ghi nhận vắng mặt buổi phỏng vấn: {position}"
+        subject = f"[{short_name}] Ghi nhận vắng mặt buổi phỏng vấn: {position}"
         intro_html = (
-            f"Phòng Hành chính Nhân sự Công ty Cổ phần Đầu tư Ô tô Đông Nam ghi nhận bạn đã không tham dự buổi phỏng vấn vị trí <strong>{e(position)}</strong> theo lịch hẹn.<br/><br/>"
+            f"Phòng Hành chính Nhân sự {e(comp_name)} ghi nhận bạn đã không tham dự buổi phỏng vấn vị trí <strong>{e(position)}</strong> theo lịch hẹn.<br/><br/>"
             f"Nếu có lý do bất khả kháng và vẫn mong muốn ứng tuyển, bạn vui lòng phản hồi lại email này hoặc liên hệ Phòng HCNS để được hỗ trợ sắp xếp lịch phù hợp."
         )
         intro_text = (
-            f"Chào {name}, Phòng HCNS Công ty CP Đầu tư Ô tô Đông Nam ghi nhận bạn chưa tham dự buổi phỏng vấn vị trí {position}. "
+            f"Chào {name}, Phòng HCNS {comp_name} ghi nhận bạn chưa tham dự buổi phỏng vấn vị trí {position}. "
             f"Nếu cần sắp xếp lại lịch hẹn, vui lòng phản hồi email này hoặc liên hệ trực tiếp với Phòng HCNS."
         )
     else:
         badge_text = "THÔNG BÁO KẾT QUẢ PHỎNG VẤN"
         badge_bg, badge_fg = "#f1f5f9", "#475569"
-        subject = f"[Auto Đông Nam] Thư cảm ơn & Kết quả ứng tuyển: {position}"
+        subject = f"[{short_name}] Thư cảm ơn & Kết quả ứng tuyển: {position}"
         intro_html = (
-            f"Cảm ơn bạn đã quan tâm và dành thời gian ứng tuyển vị trí <strong>{e(position)}</strong> tại Công ty Cổ phần Đầu tư Ô tô Đông Nam.<br/><br/>"
+            f"Cảm ơn bạn đã quan tâm và dành thời gian ứng tuyển vị trí <strong>{e(position)}</strong> tại {e(comp_name)}.<br/><br/>"
             f"Sau khi cân nhắc kỹ lưỡng giữa hồ sơ và nhu cầu nhân sự hiện tại, chúng tôi rất tiếc chưa thể đồng hành cùng bạn ở đợt tuyển dụng lần này. "
             f"Hồ sơ của bạn sẽ được lưu lại để ưu tiên liên hệ khi có vị trí phù hợp hơn."
         )
         intro_text = (
-            f"Chào {name}, cảm ơn bạn đã ứng tuyển vị trí {position} tại Công ty CP Đầu tư Ô tô Đông Nam. "
+            f"Chào {name}, cảm ơn bạn đã ứng tuyển vị trí {position} tại {comp_name}. "
             f"Rất tiếc ở đợt tuyển dụng lần này hồ sơ của bạn chưa phù hợp với nhu cầu hiện tại; chúng tôi xin phép lưu thông tin để liên hệ khi có cơ hội phù hợp."
         )
 
-    text_body = f"Xin chào {name},\n\n{intro_text}\n\nTrân trọng,\nPhòng Hành chính Nhân sự — Công ty CP Đầu tư Ô tô Đông Nam"
+    text_body = f"Xin chào {name},\n\n{intro_text}\n\nTrân trọng,\nPhòng Hành chính Nhân sự — {comp_name}"
     html_body = f"""
     <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f7fb;padding:24px 16px;color:#0f172a;">
       <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:24px;">
@@ -727,7 +777,7 @@ def build_candidate_status_email(
           {intro_html}
         </p>
         <p style="margin:14px 0 0;font-size:13px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;">
-          Trân trọng,<br/><strong>Phòng Hành chính Nhân sự — Công ty CP Đầu tư Ô tô Đông Nam</strong>
+          Trân trọng,<br/><strong>Phòng Hành chính Nhân sự — {e(comp_name)}</strong>
         </p>
       </div>
     </div>
