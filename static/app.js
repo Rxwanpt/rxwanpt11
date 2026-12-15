@@ -336,19 +336,12 @@ function applyHrAuthUiState(st) {
 
 function applyCompanyBranding() {
   const comp = state.company;
-  const nameEl = document.getElementById("sidebar-company-name");
-  const userEl = document.getElementById("sidebar-company-user");
   const accBtn = document.getElementById("btn-hr-account");
   if (comp && comp.name) {
     const label = comp.short_name || comp.name;
-    if (nameEl) nameEl.textContent = label;
     document.title = `${label} — Quản trị Nhân sự & KPI`;
   } else {
-    if (nameEl) nameEl.textContent = "Hệ thống Nhân sự";
     document.title = "Quản trị Nhân sự, KPI & Tuyển dụng";
-  }
-  if (userEl) {
-    userEl.textContent = state.auth.username ? `@${state.auth.username}` : "";
   }
   if (accBtn) {
     accBtn.textContent = state.auth.username ? `Tài khoản: ${state.auth.username}` : "Tài khoản";
@@ -972,7 +965,6 @@ async function openSystemToolsModal() {
     emailHtml = `<div style="font-size:12px;color:#b91c1c">Không đọc được trạng thái email</div>`;
   }
 
-  const comp = getCompanyInfo();
   const isDongNam = isDefaultDongNamCompany();
   const masterBlock = isDongNam
     ? `
@@ -987,13 +979,6 @@ async function openSystemToolsModal() {
 
   openModal("Hệ thống &amp; Sao lưu dữ liệu", `
     <div style="display:flex;flex-direction:column;gap:12px">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid #c7d2fe;background:#f8fafc;border-radius:10px">
-        <div>
-          <div style="font-weight:600;color:#0f172a">Thông tin công ty: ${esc(comp.short_name)}</div>
-          <div style="font-size:12px;color:var(--text-muted)">Mã công ty: <strong>${esc(comp.slug)}</strong> • Tiền tố mã NV: <strong>${esc(comp.code_prefix)}</strong></div>
-        </div>
-        <button class="btn btn-sm" onclick="closeModal();openCompanySettingsModal()">Cài đặt công ty</button>
-      </div>
       <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc">
         <div style="font-weight:600;margin-bottom:4px">Kiểm tra gửi Email tự động</div>
         ${emailHtml}
@@ -4778,19 +4763,7 @@ function setReportTab(t) {
   renderReports();
 }
 
-// ---------- Boot, Multi-Company Auth & Company Settings ----------
-
-function slugifyClientText(raw) {
-  return String(raw || "")
-    .trim()
-    .toLowerCase()
-    .replace(/đ/g, "d")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-}
+// ---------- Boot & Multi-Company Auth ----------
 
 function switchHrAuthMode(mode, opts = {}) {
   const isReg = mode === "register";
@@ -4872,113 +4845,13 @@ async function logoutHrApp() {
   toast("Đã đăng xuất", "info");
 }
 
-async function openCompanySettingsModal() {
-  let comp = getCompanyInfo();
-  try {
-    const res = await api("/api/company", { noCache: true });
-    if (res && res.company) {
-      state.company = res.company;
-      comp = getCompanyInfo();
-      applyCompanyBranding();
-    }
-  } catch (_) {}
-
-  const nopDonUrl = getCompanyPortalUrl("/nop-don/");
-  const quanLyUrl = getCompanyPortalUrl("/quan-ly/");
-
-  openModal("Thông tin công ty & Liên kết riêng", `
-    <div style="display:flex;flex-direction:column;gap:14px">
-      <div style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:12.5px;color:#312e81;display:flex;flex-direction:column;gap:6px;">
-        <div><strong>Mã công ty (slug):</strong> <code>${esc(comp.slug)}</code> • <strong>Tài khoản:</strong> <code>${esc(state.auth.username || "")}</code></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-          <button type="button" class="btn btn-xs" onclick="copyPublicRequestLink()">Copy link Cổng Nộp đơn riêng</button>
-          <button type="button" class="btn btn-xs" onclick="copyManagerPortalLink()">Copy link Cổng Quản lý riêng</button>
-        </div>
-        <div style="font-size:11.5px;color:#4338ca;word-break:break-all;">
-          Nộp đơn: ${esc(nopDonUrl)}<br/>
-          Quản lý: ${esc(quanLyUrl)}
-        </div>
-      </div>
-
-      <form id="hr-company-settings-form" style="display:flex;flex-direction:column;gap:10px;">
-        <div class="form-grid">
-          <div class="form-field" style="grid-column:1 / -1">
-            <label>Tên đầy đủ công ty (hiển thị trên Hợp đồng, Quyết định &amp; Email) *</label>
-            <input type="text" name="name" class="text-input" required minlength="2" value="${esc(comp.name)}" />
-          </div>
-          <div class="form-field">
-            <label>Tên viết tắt / Hiển thị ngắn</label>
-            <input type="text" name="short_name" class="text-input" value="${esc(comp.short_name)}" placeholder="VD: Minh Phát Corp" />
-          </div>
-          <div class="form-field">
-            <label>Tiền tố Mã nhân viên</label>
-            <input type="text" name="code_prefix" class="text-input" value="${esc(comp.code_prefix)}" placeholder="VD: MP-" maxlength="10" />
-          </div>
-          <div class="form-field">
-            <label>Đại diện pháp luật / Giám đốc</label>
-            <input type="text" name="director_name" class="text-input" value="${esc(comp.director_name)}" placeholder="Họ tên Giám đốc" />
-          </div>
-          <div class="form-field">
-            <label>Số điện thoại HCNS / Hotline</label>
-            <input type="text" name="hotline" class="text-input" value="${esc(comp.hotline)}" placeholder="VD: 0912345678" />
-          </div>
-          <div class="form-field" style="grid-column:1 / -1">
-            <label>Địa chỉ trụ sở</label>
-            <input type="text" name="address" class="text-input" value="${esc(comp.address)}" placeholder="Số nhà, đường, quận/huyện, tỉnh/thành..." />
-          </div>
-          <div class="form-field" style="grid-column:1 / -1">
-            <label>Thời gian làm việc chuẩn (dùng trong thư mời nhận việc)</label>
-            <input type="text" name="work_hours" class="text-input" value="${esc(comp.work_hours)}" />
-          </div>
-        </div>
-        <div class="form-actions">
-          <button type="button" class="btn" onclick="closeModal()">Đóng</button>
-          <button type="submit" class="btn btn-primary" id="btn-save-company">Lưu thông tin công ty</button>
-        </div>
-      </form>
-    </div>
-  `, 620);
-
-  const form = document.getElementById("hr-company-settings-form");
-  if (!form) return;
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
-    const btn = document.getElementById("btn-save-company");
-    if (btn) { btn.disabled = true; btn.textContent = "Đang lưu..."; }
-    try {
-      const fd = new FormData(form);
-      const body = Object.fromEntries(fd.entries());
-      const res = await api("/api/company", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res && res.company) {
-        state.company = res.company;
-        applyCompanyBranding();
-      }
-      closeModal();
-      toast("Đã cập nhật thông tin công ty", "success");
-    } catch (err) {
-      toast(err.message || "Không lưu được thông tin công ty", "error");
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = "Lưu thông tin công ty"; }
-    }
-  };
-}
-
 async function openHrAccountModal() {
   const st = await refreshHrAuthUi();
-  const comp = getCompanyInfo();
   const isEnv = st.source === "env";
 
   openModal("Tài khoản & Bảo mật", `
-    <div style="padding:10px 12px;border:1px solid var(--border);background:#f8fafc;border-radius:10px;font-size:12.5px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <div>
-        <div style="font-weight:700;color:#0f172a">${esc(comp.name)}</div>
-        <div style="color:#64748b">Đăng nhập: <strong>${esc(st.username || "")}</strong> • Mã công ty: <strong>${esc(comp.slug)}</strong></div>
-      </div>
-      <button type="button" class="btn btn-xs" onclick="closeModal();openCompanySettingsModal()">Sửa thông tin công ty</button>
+    <div style="padding:10px 12px;border:1px solid var(--border);background:#f8fafc;border-radius:10px;font-size:12.5px;margin-bottom:12px;color:#475569;">
+      Tài khoản đang đăng nhập: <strong style="color:#0f172a">${esc(st.username || "")}</strong>
     </div>
     ${isEnv ? `
       <div style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:13px;color:#3730a3;line-height:1.5;">

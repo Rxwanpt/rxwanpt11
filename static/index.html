@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261215_2" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215_3" />
 </head>
 <body>
   <div id="hr-login-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="hr-login-title">
@@ -65,7 +65,7 @@
           <input type="password" id="hr-reg-pass2" autocomplete="new-password" required minlength="6" placeholder="Nhập lại mật khẩu để xác nhận..." class="text-input" style="width:100%;height:40px;font-size:14px;" />
         </div>
         <div>
-          <label for="hr-reg-company" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên công ty <span style="font-weight:400;color:#94a3b8;">(tùy chọn — có thể sửa sau)</span></label>
+          <label for="hr-reg-company" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên công ty <span style="font-weight:400;color:#94a3b8;">(tùy chọn)</span></label>
           <input type="text" id="hr-reg-company" placeholder="VD: Công ty TNHH Minh Phát" class="text-input" style="width:100%;height:39px;font-size:14px;" />
         </div>
         <div id="hr-reg-error" class="hidden" style="font-size:12.5px;color:#b91c1c;font-weight:600;"></div>
@@ -79,15 +79,7 @@
 
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <button type="button" class="company-brand-card" id="sidebar-company-card" onclick="openCompanySettingsModal()" title="Cài đặt thông tin công ty">
-        <div class="company-brand-name" id="sidebar-company-name">Hệ thống Nhân sự</div>
-        <div class="company-brand-meta">
-          <span id="sidebar-company-user">@admin</span>
-          <span>Cài đặt</span>
-        </div>
-      </button>
-
-      <nav class="nav-menu" id="nav-menu" style="padding-top:8px">
+      <nav class="nav-menu" id="nav-menu" style="padding-top:12px">
         <div class="nav-group-label" style="padding-top:4px">Tổng quan</div>
         <button class="nav-item active" data-tab="dashboard">
           <span class="nav-icon" data-icon="dashboard"></span>
@@ -193,6 +185,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/static/app.js?v=20261215_2"></script>
+  <script src="/static/app.js?v=20261215_3"></script>
 </body>
 </html>
