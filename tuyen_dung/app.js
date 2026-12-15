@@ -58,6 +58,35 @@ function getTdCompanyInfo() {
     };
 }
 
+function getTdAccountInitials(username) {
+    const raw = String(username || "").trim();
+    if (!raw) return "U";
+    const base = raw.split("@")[0];
+    const parts = base.split(/[._-]+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return base.slice(0, 1).toUpperCase();
+}
+
+function toggleTdAccountMenu(ev) {
+    if (ev) ev.stopPropagation();
+    const wrap = document.getElementById("td-account-wrap");
+    const dd = document.getElementById("td-account-dropdown");
+    const btn = document.getElementById("btn-td-account");
+    if (!wrap || !dd) return;
+    const isOpen = wrap.classList.toggle("open");
+    dd.classList.toggle("hidden", !isOpen);
+    if (btn) btn.setAttribute("aria-expanded", String(isOpen));
+}
+
+function closeTdAccountMenu() {
+    const wrap = document.getElementById("td-account-wrap");
+    const dd = document.getElementById("td-account-dropdown");
+    const btn = document.getElementById("btn-td-account");
+    if (wrap) wrap.classList.remove("open");
+    if (dd) dd.classList.add("hidden");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
 function applyTdCompanyBranding() {
     const comp = serverAuthState && serverAuthState.company;
     const defaults = getSingleCompanyDefaults();
@@ -67,6 +96,143 @@ function applyTdCompanyBranding() {
         brandEl.textContent = label ? `HỆ THỐNG TUYỂN DỤNG — ${label}` : "HỆ THỐNG TUYỂN DỤNG";
     }
     document.title = label ? `HỆ THỐNG TUYỂN DỤNG — ${label}` : "HỆ THỐNG TUYỂN DỤNG";
+
+    const uname = (serverAuthState && serverAuthState.username) || "admin";
+    const initials = getTdAccountInitials(uname);
+    const nameEl = document.getElementById("td-account-name");
+    const nameFullEl = document.getElementById("td-account-name-full");
+    const avEl = document.getElementById("td-account-avatar");
+    const avLgEl = document.getElementById("td-account-avatar-lg");
+    if (nameEl) nameEl.textContent = uname;
+    if (nameFullEl) nameFullEl.textContent = uname;
+    if (avEl) avEl.textContent = initials;
+    if (avLgEl) avLgEl.textContent = initials;
+}
+
+function switchTdAccountModalTab(tab) {
+    const isPw = tab === "password";
+    const tU = document.getElementById("td-acc-tab-username");
+    const tP = document.getElementById("td-acc-tab-password");
+    const fU = document.getElementById("td-rename-form");
+    const fP = document.getElementById("td-chpass-form");
+    if (tU) {
+        tU.style.background = isPw ? "transparent" : "#fff";
+        tU.style.color = isPw ? "#64748b" : "#0f172a";
+        tU.style.boxShadow = isPw ? "none" : "0 1px 3px rgba(15,23,42,.08)";
+    }
+    if (tP) {
+        tP.style.background = isPw ? "#fff" : "transparent";
+        tP.style.color = isPw ? "#0f172a" : "#64748b";
+        tP.style.boxShadow = isPw ? "0 1px 3px rgba(15,23,42,.08)" : "none";
+    }
+    if (fU) fU.classList.toggle("hidden", isPw);
+    if (fP) fP.classList.toggle("hidden", !isPw);
+    const e1 = document.getElementById("td-rename-error");
+    const e2 = document.getElementById("td-chpass-error");
+    if (e1) { e1.textContent = ""; e1.classList.add("hidden"); }
+    if (e2) { e2.textContent = ""; e2.classList.add("hidden"); }
+    setTimeout(() => {
+        if (!isPw) {
+            const inp = document.getElementById("td-new-username");
+            if (inp) { inp.focus(); inp.select(); }
+        } else {
+            const inp = document.getElementById("td-cur-pass");
+            if (inp) inp.focus();
+        }
+    }, 30);
+}
+
+function openTdAccountModal(defaultTab = "username") {
+    closeTdAccountMenu();
+    const uname = (serverAuthState && serverAuthState.username) || "";
+    const isEnv = serverAuthState && serverAuthState.source === "env";
+    const heroName = document.getElementById("td-acc-hero-name");
+    const heroAv = document.getElementById("td-acc-hero-avatar");
+    const newUInp = document.getElementById("td-new-username");
+    const envNote = document.getElementById("td-chpass-env-note");
+    const pwFields = document.getElementById("td-chpass-fields");
+    const pwSubmit = document.getElementById("btn-td-save-pass");
+    const pwForm = document.getElementById("td-chpass-form");
+    if (heroName) heroName.textContent = uname || "admin";
+    if (heroAv) heroAv.textContent = getTdAccountInitials(uname);
+    if (newUInp) newUInp.value = uname;
+    if (pwForm) pwForm.reset();
+    if (envNote) envNote.classList.toggle("hidden", !isEnv);
+    if (pwFields) pwFields.classList.toggle("hidden", isEnv);
+    if (pwSubmit) pwSubmit.classList.toggle("hidden", isEnv);
+    openModal("td-account-modal");
+    switchTdAccountModalTab(defaultTab);
+}
+
+async function handleTdRenameSubmit(e) {
+    e.preventDefault();
+    const inp = document.getElementById("td-new-username");
+    const errEl = document.getElementById("td-rename-error");
+    const btn = document.getElementById("btn-td-save-username");
+    const new_username = (inp ? inp.value : "").trim();
+    if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
+    if (btn) { btn.disabled = true; btn.textContent = "Đang lưu..."; }
+    try {
+        const res = await fetch("/api/auth/change-username", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ new_username }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            if (errEl) { errEl.textContent = data.detail || "Không đổi được tên tài khoản."; errEl.classList.remove("hidden"); }
+            return;
+        }
+        serverAuthState.username = data.username || new_username;
+        if (data.source) serverAuthState.source = data.source;
+        applyTdCompanyBranding();
+        closeModal("td-account-modal");
+        notify(`Đã đổi tên tài khoản thành "${serverAuthState.username}".`);
+    } catch (_) {
+        if (errEl) { errEl.textContent = "Không kết nối được máy chủ."; errEl.classList.remove("hidden"); }
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Lưu tên tài khoản"; }
+    }
+}
+
+async function handleTdChangePassSubmit(e) {
+    e.preventDefault();
+    const cur = (document.getElementById("td-cur-pass") || {}).value || "";
+    const p1 = (document.getElementById("td-new-pass") || {}).value || "";
+    const p2 = (document.getElementById("td-new-pass2") || {}).value || "";
+    const errEl = document.getElementById("td-chpass-error");
+    const btn = document.getElementById("btn-td-save-pass");
+    if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
+    if (p1.length < 6) {
+        if (errEl) { errEl.textContent = "Mật khẩu mới cần ít nhất 6 ký tự."; errEl.classList.remove("hidden"); }
+        return;
+    }
+    if (p1 !== p2) {
+        if (errEl) { errEl.textContent = "Hai lần nhập mật khẩu mới không khớp."; errEl.classList.remove("hidden"); }
+        return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "Đang lưu..."; }
+    try {
+        const res = await fetch("/api/auth/change-password", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ current_password: cur, new_password: p1 }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            if (errEl) { errEl.textContent = data.detail || "Không đổi được mật khẩu."; errEl.classList.remove("hidden"); }
+            return;
+        }
+        if (data.source) serverAuthState.source = data.source;
+        closeModal("td-account-modal");
+        notify("Đã cập nhật mật khẩu thành công.");
+    } catch (_) {
+        if (errEl) { errEl.textContent = "Không kết nối được máy chủ."; errEl.classList.remove("hidden"); }
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Cập nhật mật khẩu"; }
+    }
 }
 
 function clearInMemoryWorkspace() {
@@ -3198,8 +3364,28 @@ function bindEvents() {
     });
 
     document.getElementById("btn-open-restore").addEventListener("click", openRestoreModal);
+    const accBtn = document.getElementById("btn-td-account");
+    if (accBtn) accBtn.addEventListener("click", toggleTdAccountMenu);
+    const renameMenuBtn = document.getElementById("btn-td-rename");
+    if (renameMenuBtn) renameMenuBtn.addEventListener("click", () => openTdAccountModal("username"));
+    const chpassMenuBtn = document.getElementById("btn-td-chpass");
+    if (chpassMenuBtn) chpassMenuBtn.addEventListener("click", () => openTdAccountModal("password"));
     const logoutBtn = document.getElementById("btn-td-logout");
-    if (logoutBtn) logoutBtn.addEventListener("click", handleTdLogout);
+    if (logoutBtn) logoutBtn.addEventListener("click", () => { closeTdAccountMenu(); handleTdLogout(); });
+    document.querySelectorAll("[data-td-acc-tab]").forEach(btn => {
+        btn.addEventListener("click", () => switchTdAccountModalTab(btn.getAttribute("data-td-acc-tab")));
+    });
+    const tdRenameForm = document.getElementById("td-rename-form");
+    if (tdRenameForm) tdRenameForm.addEventListener("submit", handleTdRenameSubmit);
+    const tdChpassForm = document.getElementById("td-chpass-form");
+    if (tdChpassForm) tdChpassForm.addEventListener("submit", handleTdChangePassSubmit);
+    document.addEventListener("click", e => {
+        const wrap = document.getElementById("td-account-wrap");
+        if (wrap && !wrap.contains(e.target)) closeTdAccountMenu();
+    });
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape") closeTdAccountMenu();
+    });
 
     document.getElementById("unlock-form").addEventListener("submit", handleTdLoginSubmit);
     const tdRegForm = document.getElementById("td-register-form");

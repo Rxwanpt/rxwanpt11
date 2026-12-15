@@ -334,18 +334,55 @@ function applyHrAuthUiState(st) {
   applyCompanyBranding();
 }
 
+function getAccountInitials(username) {
+  const raw = String(username || "").trim();
+  if (!raw) return "U";
+  const base = raw.split("@")[0];
+  const parts = base.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return base.slice(0, 1).toUpperCase();
+}
+
+function toggleHrAccountMenu(ev) {
+  if (ev) ev.stopPropagation();
+  const wrap = document.getElementById("hr-account-wrap");
+  const dd = document.getElementById("hr-account-dropdown");
+  const btn = document.getElementById("btn-hr-account");
+  if (!wrap || !dd) return;
+  const isOpen = wrap.classList.toggle("open");
+  dd.classList.toggle("hidden", !isOpen);
+  if (btn) btn.setAttribute("aria-expanded", String(isOpen));
+}
+
+function closeHrAccountMenu() {
+  const wrap = document.getElementById("hr-account-wrap");
+  const dd = document.getElementById("hr-account-dropdown");
+  const btn = document.getElementById("btn-hr-account");
+  if (wrap) wrap.classList.remove("open");
+  if (dd) dd.classList.add("hidden");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
 function applyCompanyBranding() {
   const comp = state.company;
-  const accBtn = document.getElementById("btn-hr-account");
+  const uname = state.auth.username || "";
+  const initials = getAccountInitials(uname);
+  const nameEl = document.getElementById("hr-account-name");
+  const nameFullEl = document.getElementById("hr-account-name-full");
+  const avEl = document.getElementById("hr-account-avatar");
+  const avLgEl = document.getElementById("hr-account-avatar-lg");
   if (comp && comp.name) {
     const label = comp.short_name || comp.name;
     document.title = `${label} — Quản trị Nhân sự & KPI`;
   } else {
     document.title = "Quản trị Nhân sự, KPI & Tuyển dụng";
   }
-  if (accBtn) {
-    accBtn.textContent = state.auth.username ? `Tài khoản: ${state.auth.username}` : "Tài khoản";
-  }
+  if (nameEl) nameEl.textContent = uname || "admin";
+  if (nameFullEl) nameFullEl.textContent = uname || "admin";
+  if (avEl) avEl.textContent = initials;
+  if (avLgEl) avLgEl.textContent = initials;
 }
 
 async function refreshGlobalState() {
@@ -4845,83 +4882,161 @@ async function logoutHrApp() {
   toast("Đã đăng xuất", "info");
 }
 
-async function openHrAccountModal() {
+async function openHrAccountModal(defaultTab = "username") {
   const st = await refreshHrAuthUi();
   const isEnv = st.source === "env";
+  const curUser = st.username || "";
+  const initials = getAccountInitials(curUser);
+  const initialTab = defaultTab === "password" ? "password" : "username";
 
-  openModal("Tài khoản & Bảo mật", `
-    <div style="padding:10px 12px;border:1px solid var(--border);background:#f8fafc;border-radius:10px;font-size:12.5px;margin-bottom:12px;color:#475569;">
-      Tài khoản đang đăng nhập: <strong style="color:#0f172a">${esc(st.username || "")}</strong>
+  openModal("Quản lý tài khoản", `
+    <div class="account-modal-hero">
+      <span class="account-avatar account-avatar--lg">${esc(initials)}</span>
+      <div style="min-width:0;flex:1;">
+        <div class="account-modal-hero-name" id="hr-acc-hero-name">${esc(curUser)}</div>
+        <div class="account-modal-hero-sub">Tài khoản đăng nhập hiện tại</div>
+      </div>
     </div>
-    ${isEnv ? `
-      <div style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:13px;color:#3730a3;line-height:1.5;">
-        Mật khẩu tài khoản mặc định đang được cố định qua biến môi trường <strong>HR_ACCESS_PASSWORD</strong> trên Render. Để đổi mật khẩu, bạn sửa trực tiếp trong mục Environment của Render.
+
+    <div class="auth-tabs" role="tablist" style="margin-bottom:14px;">
+      <button type="button" class="auth-tab-btn ${initialTab === "username" ? "active" : ""}" data-acc-tab="username">Đổi tên tài khoản</button>
+      <button type="button" class="auth-tab-btn ${initialTab === "password" ? "active" : ""}" data-acc-tab="password">Đổi mật khẩu</button>
+    </div>
+
+    <form id="hr-username-form" class="${initialTab === "username" ? "" : "hidden"}" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="form-field">
+        <label>Tên tài khoản mới *</label>
+        <input type="text" id="hr-new-username-inp" name="new_username" class="text-input" autocomplete="username" value="${esc(curUser)}" minlength="3" maxlength="64" required placeholder="Nhập tên tài khoản mới..." />
+        <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">Từ 3–64 ký tự, không khoảng trắng (chữ, số, dấu ., _, -, @).</div>
       </div>
       <div class="form-actions">
-        <button type="button" class="btn" onclick="closeModal()">Đóng</button>
-        <button type="button" class="btn btn-danger" onclick="closeModal();logoutHrApp()">Đăng xuất</button>
+        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-username">Lưu tên tài khoản</button>
       </div>
-    ` : `
-      <form id="hr-account-form" style="display:flex;flex-direction:column;gap:12px">
-        <div class="form-field">
-          <label>Tên đăng nhập *</label>
-          <input type="text" name="new_username" class="text-input" autocomplete="username" value="${esc(st.username || "")}" minlength="3" required />
-        </div>
-        <div class="form-field">
-          <label>Mật khẩu hiện tại *</label>
-          <input type="password" name="current_password" class="text-input" autocomplete="current-password" placeholder="Nhập mật khẩu đang dùng..." required />
-        </div>
-        <div class="form-field">
-          <label>Mật khẩu mới (tối thiểu 6 ký tự) *</label>
-          <input type="password" name="new_password" class="text-input" autocomplete="new-password" placeholder="Nhập mật khẩu mới..." minlength="6" required />
-        </div>
-        <div class="form-field">
-          <label>Nhập lại mật khẩu mới *</label>
-          <input type="password" name="confirm_password" class="text-input" autocomplete="new-password" placeholder="Nhập lại để xác nhận..." minlength="6" required />
-        </div>
-        <div class="form-actions">
-          <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-          <button type="button" class="btn btn-danger" onclick="closeModal();logoutHrApp()">Đăng xuất / Đổi tài khoản</button>
-          <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
-        </div>
-      </form>
-    `}
-  `, 480);
+    </form>
 
-  const form = document.getElementById("hr-account-form");
-  if (!form) return;
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const new_username = String(fd.get("new_username") || "").trim();
-    const cur = String(fd.get("current_password") || "");
-    const p1 = String(fd.get("new_password") || "");
-    const p2 = String(fd.get("confirm_password") || "");
-    if (p1.length < 6) {
-      toast("Mật khẩu mới cần ít nhất 6 ký tự", "error");
-      return;
-    }
-    if (p1 !== p2) {
-      toast("Hai lần nhập mật khẩu mới không khớp", "error");
-      return;
-    }
-    try {
-      const res = await api("/api/auth/change-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          new_username,
-          current_password: cur,
-          new_password: p1,
-        }),
-      });
-      applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company || state.company });
-      closeModal();
-      toast("Đã cập nhật tài khoản & mật khẩu thành công", "success");
-    } catch (err) {
-      toast(err.message || "Không đổi được thông tin tài khoản", "error");
-    }
+    <div id="hr-password-panel" class="${initialTab === "password" ? "" : "hidden"}">
+      ${isEnv ? `
+        <div style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:13px;color:#3730a3;line-height:1.5;">
+          Mật khẩu tài khoản mặc định đang được cố định qua biến môi trường <strong>HR_ACCESS_PASSWORD</strong> trên Render. Để đổi mật khẩu, bạn sửa trực tiếp trong mục Environment của Render.
+        </div>
+        <div class="form-actions" style="margin-top:12px;">
+          <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+        </div>
+      ` : `
+        <form id="hr-password-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="form-field">
+            <label>Mật khẩu hiện tại *</label>
+            <input type="password" name="current_password" class="text-input" autocomplete="current-password" placeholder="Nhập mật khẩu đang dùng..." required />
+          </div>
+          <div class="form-field">
+            <label>Mật khẩu mới (tối thiểu 6 ký tự) *</label>
+            <input type="password" name="new_password" class="text-input" autocomplete="new-password" placeholder="Nhập mật khẩu mới..." minlength="6" required />
+          </div>
+          <div class="form-field">
+            <label>Nhập lại mật khẩu mới *</label>
+            <input type="password" name="confirm_password" class="text-input" autocomplete="new-password" placeholder="Nhập lại để xác nhận..." minlength="6" required />
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-password">Cập nhật mật khẩu</button>
+          </div>
+        </form>
+      `}
+    </div>
+  `, 460);
+
+  const userForm = document.getElementById("hr-username-form");
+  const passPanel = document.getElementById("hr-password-panel");
+  const passForm = document.getElementById("hr-password-form");
+  const unameInp = document.getElementById("hr-new-username-inp");
+
+  const setAccTab = (tab) => {
+    const isPw = tab === "password";
+    document.querySelectorAll("[data-acc-tab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.accTab === (isPw ? "password" : "username"));
+    });
+    if (userForm) userForm.classList.toggle("hidden", isPw);
+    if (passPanel) passPanel.classList.toggle("hidden", !isPw);
+    setTimeout(() => {
+      if (!isPw && unameInp) {
+        unameInp.focus();
+        unameInp.select();
+      } else if (isPw && passForm) {
+        const firstPw = passForm.querySelector('input[name="current_password"]');
+        if (firstPw) firstPw.focus();
+      }
+    }, 30);
   };
+
+  document.querySelectorAll("[data-acc-tab]").forEach((b) => {
+    b.addEventListener("click", () => setAccTab(b.dataset.accTab));
+  });
+  setAccTab(initialTab);
+
+  if (userForm) {
+    userForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const new_username = String(unameInp ? unameInp.value : "").trim();
+      if (new_username.length < 3) {
+        toast("Tên tài khoản cần ít nhất 3 ký tự", "error");
+        return;
+      }
+      const btn = document.getElementById("btn-save-username");
+      if (btn) { btn.disabled = true; btn.textContent = "Đang lưu..."; }
+      try {
+        const res = await api("/api/auth/change-username", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ new_username }),
+        });
+        applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company || state.company });
+        closeModal();
+        toast(`Đã đổi tên tài khoản thành "${res.username}"`, "success");
+      } catch (err) {
+        toast(err.message || "Không đổi được tên tài khoản", "error");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Lưu tên tài khoản"; }
+      }
+    };
+  }
+
+  if (passForm) {
+    passForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(passForm);
+      const cur = String(fd.get("current_password") || "");
+      const p1 = String(fd.get("new_password") || "");
+      const p2 = String(fd.get("confirm_password") || "");
+      if (p1.length < 6) {
+        toast("Mật khẩu mới cần ít nhất 6 ký tự", "error");
+        return;
+      }
+      if (p1 !== p2) {
+        toast("Hai lần nhập mật khẩu mới không khớp", "error");
+        return;
+      }
+      const btn = document.getElementById("btn-save-password");
+      if (btn) { btn.disabled = true; btn.textContent = "Đang lưu..."; }
+      try {
+        const res = await api("/api/auth/change-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            current_password: cur,
+            new_password: p1,
+          }),
+        });
+        applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company || state.company });
+        closeModal();
+        toast("Đã cập nhật mật khẩu thành công", "success");
+      } catch (err) {
+        toast(err.message || "Không đổi được mật khẩu", "error");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Cập nhật mật khẩu"; }
+      }
+    };
+  }
 }
 
 async function loadHrInitialData() {
@@ -4931,6 +5046,14 @@ async function loadHrInitialData() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  document.addEventListener("click", (e) => {
+    const wrap = document.getElementById("hr-account-wrap");
+    if (wrap && !wrap.contains(e.target)) closeHrAccountMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeHrAccountMenu();
+  });
+
   document.querySelectorAll("[data-icon]").forEach((el) => {
     el.innerHTML = icon(el.dataset.icon);
   });
