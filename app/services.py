@@ -409,6 +409,195 @@ def td_now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _hr_status_to_td_stage(status: str) -> str:
+    s = (status or "").strip()
+    low = s.lower()
+    if "đã nhận việc" in low:
+        return "Đã nhận việc"
+    if "trúng tuyển" in low or "đạt phỏng vấn" in low or low == "đạt":
+        return "Trúng tuyển"
+    if "hẹn phỏng vấn" in low or "mời phỏng vấn" in low:
+        return "Hẹn phỏng vấn"
+    if "cân nhắc" in low:
+        return "Cân nhắc thêm"
+    if "không đến" in low:
+        return "Không đến phỏng vấn"
+    if "từ chối" in low:
+        return "Từ chối nhận việc"
+    if "không đạt" in low or "loại" in low:
+        return "Không đạt"
+    return "Đang đánh giá"
+
+
+def _build_td_payload_from_hr_candidate(
+    cand: Dict[str, Any],
+    ext_id: str,
+    existing_payload: Optional[Dict[str, Any]] = None,
+    now_ms: Optional[int] = None,
+) -> Dict[str, Any]:
+    ts_now = int(now_ms or td_now_ms())
+    base = dict(existing_payload) if isinstance(existing_payload, dict) else {}
+    stage = _hr_status_to_td_stage(str(cand.get("status") or ""))
+    if cand.get("converted_employee_id"):
+        stage = "Đã nhận việc"
+
+    notes = str(cand.get("notes") or "").strip()
+    existing_reason = str(base.get("reason") or "").strip()
+    if existing_reason and notes.endswith(f"| {existing_reason}"):
+        notes = notes[: -(len(existing_reason) + 2)].strip()
+
+    base.update({
+        "id": ext_id,
+        "name": str(cand.get("full_name") or base.get("name") or "").strip(),
+        "dob": str(cand.get("dob") or ""),
+        "address": str(cand.get("address") or ""),
+        "phone": str(cand.get("phone") or ""),
+        "email": str(cand.get("email") or ""),
+        "education": str(cand.get("education") or ""),
+        "experience": str(cand.get("experience") or ""),
+        "position": str(cand.get("position") or base.get("position") or "Nhân viên Kinh doanh").strip(),
+        "department": str(cand.get("department") or base.get("department") or "").strip(),
+        "interviewer": str(cand.get("interviewer") or ""),
+        "channel": str(cand.get("source") or base.get("channel") or "Web Quản trị").strip(),
+        "stage": stage,
+        "note": notes,
+        "updatedAtTs": ts_now,
+        "updatedAt": datetime.fromtimestamp(ts_now / 1000).strftime("%d/%m/%Y %H:%M"),
+    })
+    base.setdefault("scores", {"attitude": "", "test": "", "exp": "", "fit": ""})
+    base.setdefault("totalScore", str(cand.get("score_summary") or ""))
+    base.setdefault("testEvaluations", {})
+    base.setdefault("questionNotes", {})
+    base.setdefault("rjpDone", False)
+    base.setdefault("refSummary", "")
+    base.setdefault("reason", existing_reason)
+    return base
+
+
+def sync_hr_candidate_to_workspace(
+    conn: Any,
+    cand_row: Any,
+    company_id: int = DEFAULT_COMPANY_ID,
+) -> str:
+    """Mirror a candidate created/updated/hired in Web Quản trị directly into Web Tuyển dụng."""
+    cid = int(company_id)
+    cand = dict(cand_row)
+    cand_id = cand.get("id")
+    ext_id = str(cand.get("external_id") or "").strip()
+    if not ext_id:
+        ext_id = f"HR-{cand_id}" if cand_id is not None else f"HR-{td_now_ms()}"
+        if cand_id is not None:
+            conn.execute(
+                "UPDATE candidates SET external_id=? WHERE id=? AND company_id=?",
+                (ext_id, cand_id, cid),
+            )
+
+    existing_td = conn.execute(
+        "SELECT payload_json FROM recruitment_candidates WHERE company_id=? AND id=?",
+        (cid, ext_id),
+    ).fetchone()
+    existing_payload = None
+    if existing_td and existing_td["payload_json"]:
+        try:
+            existing_payload = json.loads(existing_td["payload_json"])
+        except Exception:
+            existing_payload = None
+
+    now_ms = td_now_ms()
+    payload = _build_td_payload_from_hr_candidate(cand, ext_id, existing_payload, now_ms=now_ms)
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    exec_batch(
+        conn,
+        [
+            (
+                "INSERT INTO recruitment_candidates (company_id, id, payload_json, updated_at_ts) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(company_id, id) DO UPDATE SET payload_json=excluded.payload_json, updated_at_ts=excluded.updated_at_ts",
+                (cid, ext_id, json.dumps(payload, ensure_ascii=False), now_ms),
+            ),
+            ("DELETE FROM recruitment_deleted WHERE company_id=? AND id=?", (cid, ext_id)),
+            (
+                "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'recruitment_last_sync', ?) "
+                "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
+                (cid, now_str),
+            ),
+        ],
+    )
+    return ext_id
+
+
+def delete_hr_candidate_from_workspace(
+    conn: Any,
+    external_id: str,
+    company_id: int = DEFAULT_COMPANY_ID,
+) -> None:
+    """Remove a candidate deleted in Web Quản trị from Web Tuyển dụng and record a tombstone so it won't resurrect."""
+    cid = int(company_id)
+    ext_id = str(external_id or "").strip()
+    if not ext_id:
+        return
+    now_ms = td_now_ms()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    exec_batch(
+        conn,
+        [
+            ("DELETE FROM recruitment_candidates WHERE company_id=? AND id=?", (cid, ext_id)),
+            (
+                "INSERT INTO recruitment_deleted (company_id, id, deleted_ts) VALUES (?, ?, ?) "
+                "ON CONFLICT(company_id, id) DO UPDATE SET deleted_ts=excluded.deleted_ts",
+                (cid, ext_id, now_ms),
+            ),
+            (
+                "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'recruitment_last_sync', ?) "
+                "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
+                (cid, now_str),
+            ),
+        ],
+    )
+
+
+def backfill_hr_candidates_into_workspace(
+    conn: Any,
+    company_id: int = DEFAULT_COMPANY_ID,
+) -> int:
+    """Ensure any candidate present in HR (`candidates`) is also mirrored into Web Tuyển dụng (`recruitment_candidates`)."""
+    cid = int(company_id)
+    c_hr, c_td, c_del = exec_batch(
+        conn,
+        [
+            ("SELECT * FROM candidates WHERE company_id=? ORDER BY id ASC", (cid,)),
+            ("SELECT id FROM recruitment_candidates WHERE company_id=?", (cid,)),
+            ("SELECT id, deleted_ts FROM recruitment_deleted WHERE company_id=?", (cid,)),
+        ],
+    )
+    hr_rows = [dict(r) for r in c_hr.fetchall()]
+    if not hr_rows:
+        return 0
+    td_ids = {str(r["id"]) for r in c_td.fetchall()}
+    del_ids = {str(r["id"]) for r in c_del.fetchall()}
+
+    now_ms = td_now_ms()
+    stmts: List[tuple] = []
+    mirrored = 0
+    for idx, cand in enumerate(hr_rows):
+        ext_id = str(cand.get("external_id") or "").strip()
+        if not ext_id:
+            ext_id = f"HR-{cand['id']}"
+            stmts.append(("UPDATE candidates SET external_id=? WHERE id=? AND company_id=?", (ext_id, cand["id"], cid)))
+        if ext_id in td_ids or ext_id in del_ids:
+            continue
+        payload = _build_td_payload_from_hr_candidate(cand, ext_id, None, now_ms=now_ms + idx)
+        stmts.append((
+            "INSERT INTO recruitment_candidates (company_id, id, payload_json, updated_at_ts) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(company_id, id) DO UPDATE SET payload_json=excluded.payload_json, updated_at_ts=excluded.updated_at_ts",
+            (cid, ext_id, json.dumps(payload, ensure_ascii=False), now_ms + idx),
+        ))
+        mirrored += 1
+
+    if stmts:
+        exec_batch(conn, stmts)
+    return mirrored
+
+
 def td_prune_deleted(deleted_map: Dict[str, Any], now_ms: int) -> Dict[str, int]:
     cutoff = now_ms - TD_SEVEN_DAYS_MS
     cleaned: Dict[str, int] = {}

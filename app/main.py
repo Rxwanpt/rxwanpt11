@@ -83,9 +83,12 @@ from app.security import (
 )
 from app.services import (
     apply_approved_request_to_attendance,
+    backfill_hr_candidates_into_workspace,
+    delete_hr_candidate_from_workspace,
     read_recruitment_firebase_config,
     rollback_request_from_attendance,
     rows_to_dicts,
+    sync_hr_candidate_to_workspace,
     td_insert_snapshot,
     td_merge_lists,
     td_now_ms,
@@ -2880,6 +2883,8 @@ def bridge_sync_candidates(payload: BridgeSyncIn, request: Request, background_t
         res = upsert_external_candidates(
             conn, payload.candidates, source_system=payload.source, email_events_out=email_events, company_id=cid
         )
+        backfill_hr_candidates_into_workspace(conn, company_id=cid)
+        conn.commit()
         for ev in email_events:
             _queue_candidate_status_email(conn, background_tasks, ev, ev["status"], company_id=cid, company=comp)
         return res
@@ -2892,10 +2897,12 @@ def sync_candidates_from_python_workspace(request: Request):
     cid = _cid(request)
     conn = get_conn()
     try:
+        mirrored_to_td = backfill_hr_candidates_into_workspace(conn, company_id=cid)
         ws = td_read_workspace(conn, company_id=cid)
         items = ws.get("data") or []
         res = upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung", company_id=cid)
         res["total_in_workspace"] = len(items)
+        res["mirrored_to_recruitment"] = mirrored_to_td
         return res
     finally:
         conn.close()
@@ -2920,6 +2927,8 @@ def sync_candidates_from_firebase(request: Request):
     conn = get_conn()
     try:
         res = upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung", company_id=cid)
+        backfill_hr_candidates_into_workspace(conn, company_id=cid)
+        conn.commit()
         res["total_in_cloud"] = len(items)
         return res
     finally:
@@ -2944,7 +2953,10 @@ async def import_recruitment_json(request: Request, file: UploadFile = File(...)
 
     conn = get_conn()
     try:
-        return upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung", company_id=cid)
+        res = upsert_external_candidates(conn, items, source_system="he-thong-tuyen-dung", company_id=cid)
+        backfill_hr_candidates_into_workspace(conn, company_id=cid)
+        conn.commit()
+        return res
     finally:
         conn.close()
 
@@ -2952,11 +2964,13 @@ async def import_recruitment_json(request: Request, file: UploadFile = File(...)
 # ---------- Python-backed Recruitment Workspace (/api/tuyen-dung/*) ----------
 
 @app.get("/api/tuyen-dung/workspace")
-def get_tuyen_dung_workspace(request: Request):
+def get_tuyen_dung_workspace(request: Request, response: Response):
     cid = _cid(request)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     conn = get_conn()
     try:
         now_ms = td_now_ms()
+        backfill_hr_candidates_into_workspace(conn, company_id=cid)
         ws = td_read_workspace(conn, now_ms=now_ms, company_id=cid)
         conn.commit()
         return {"ok": True, "timestamp": now_ms, "company": _company(request), **ws}
@@ -2997,6 +3011,7 @@ def sync_tuyen_dung_workspace(payload: RecruitmentWorkspaceSyncIn, request: Requ
                     (cid,),
                 )
             else:
+                backfill_hr_candidates_into_workspace(conn, company_id=cid)
                 server_ws = td_read_workspace(conn, now_ms=now_ms, company_id=cid)
                 pin_hash = server_ws.get("pinHash", "")
                 merged_deleted = td_prune_deleted(
@@ -3214,8 +3229,9 @@ async def extract_tuyen_dung_cv(file: UploadFile = File(...)):
 
 
 @app.get("/api/candidates")
-def list_candidates(request: Request, status: str = ""):
+def list_candidates(request: Request, response: Response, status: str = ""):
     cid = _cid(request)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     conn = get_conn()
     try:
         sql = "SELECT * FROM candidates WHERE company_id = ?"
@@ -3249,6 +3265,9 @@ def create_candidate(payload: CandidateIn, request: Request, background_tasks: B
             ),
         )
         new_id = cur.lastrowid
+        new_row = conn.execute("SELECT * FROM candidates WHERE id=? AND company_id=?", (new_id, cid)).fetchone()
+        if new_row:
+            sync_hr_candidate_to_workspace(conn, new_row, company_id=cid)
         emailed = _queue_candidate_status_email(
             conn,
             background_tasks,
@@ -3288,6 +3307,9 @@ def update_candidate(cand_id: int, payload: CandidateIn, request: Request, backg
                 payload.notes, datetime.now().strftime("%Y-%m-%d %H:%M"), cand_id, cid,
             ),
         )
+        updated_row = conn.execute("SELECT * FROM candidates WHERE id=? AND company_id=?", (cand_id, cid)).fetchone()
+        if updated_row:
+            sync_hr_candidate_to_workspace(conn, updated_row, company_id=cid)
         emailed = _queue_candidate_status_email(
             conn,
             background_tasks,
@@ -3357,6 +3379,9 @@ def hire_candidate(cand_id: int, request: Request, background_tasks: BackgroundT
             ],
         )
         log_audit(conn, actor, "hire", "candidate", cand_id, f"{cand['full_name']} -> {code}", company_id=cid)
+        hired_row = conn.execute("SELECT * FROM candidates WHERE id=? AND company_id=?", (cand_id, cid)).fetchone()
+        if hired_row:
+            sync_hr_candidate_to_workspace(conn, hired_row, company_id=cid)
         salary_fmt = f"{int(base_sal):,}".replace(",", ".") + " VNĐ/tháng"
         emailed = _queue_candidate_status_email(
             conn,
@@ -3431,16 +3456,21 @@ def send_candidate_custom_email(payload: CandidateCustomEmailIn, request: Reques
             company_id=cid,
         )
         if ok and payload.update_status:
+            synced_row = None
             if payload.candidate_id:
                 conn.execute(
                     "UPDATE candidates SET status=?, interview_date=CASE WHEN ? != '' THEN ? ELSE interview_date END WHERE id=? AND company_id=?",
                     (target_status, payload.interview_time, payload.interview_time, payload.candidate_id, cid),
                 )
+                synced_row = conn.execute("SELECT * FROM candidates WHERE id=? AND company_id=?", (payload.candidate_id, cid)).fetchone()
             elif payload.external_id:
                 conn.execute(
                     "UPDATE candidates SET status=?, interview_date=CASE WHEN ? != '' THEN ? ELSE interview_date END WHERE external_id=? AND company_id=?",
                     (target_status, payload.interview_time, payload.interview_time, payload.external_id, cid),
                 )
+                synced_row = conn.execute("SELECT * FROM candidates WHERE external_id=? AND company_id=?", (payload.external_id, cid)).fetchone()
+            if synced_row:
+                sync_hr_candidate_to_workspace(conn, synced_row, company_id=cid)
         conn.commit()
         if not ok:
             raise HTTPException(status_code=400, detail=detail)
@@ -3454,10 +3484,12 @@ def delete_candidate(cand_id: int, request: Request):
     cid = _cid(request)
     conn = get_conn()
     try:
-        row = conn.execute("SELECT id FROM candidates WHERE id=? AND company_id=?", (cand_id, cid)).fetchone()
+        row = conn.execute("SELECT id, external_id FROM candidates WHERE id=? AND company_id=?", (cand_id, cid)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Không tìm thấy ứng viên")
+        ext_id = str(row["external_id"] or f"HR-{cand_id}")
         conn.execute("DELETE FROM candidates WHERE id=? AND company_id=?", (cand_id, cid))
+        delete_hr_candidate_from_workspace(conn, ext_id, company_id=cid)
         conn.commit()
         return {"ok": True}
     finally:

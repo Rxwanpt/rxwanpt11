@@ -192,12 +192,79 @@ function invalidateApiCache() {
   state.dashCache = {};
 }
 
+const _HR_TD_SYNC_CHANNEL_NAME = "hr_td_sync_v1";
+const _HR_TD_SYNC_STORAGE_KEY = "__hr_td_sync_ping__";
+let _hrTdBroadcast = null;
+try {
+  if (typeof BroadcastChannel !== "undefined") {
+    _hrTdBroadcast = new BroadcastChannel(_HR_TD_SYNC_CHANNEL_NAME);
+  }
+} catch (_) {}
+
+function notifyCrossTabSync(kind = "candidates_changed") {
+  const payload = {
+    source: "hr",
+    type: kind,
+    companyId: (state.company && state.company.id) || 0,
+    ts: Date.now(),
+  };
+  try {
+    if (_hrTdBroadcast) _hrTdBroadcast.postMessage(payload);
+  } catch (_) {}
+  try {
+    localStorage.setItem(_HR_TD_SYNC_STORAGE_KEY, JSON.stringify(payload));
+  } catch (_) {}
+}
+
+let _hrSyncRefreshTimer = null;
+function handleExternalSyncSignal(payload) {
+  if (!payload || payload.source === "hr") return;
+  clearTimeout(_hrSyncRefreshTimer);
+  _hrSyncRefreshTimer = setTimeout(async () => {
+    try {
+      const prevCid = (state.company && state.company.id) || 0;
+      const prevUser = state.auth.username || "";
+      const st = await refreshHrAuthUi();
+      if (!st.authenticated) {
+        invalidateApiCache();
+        state.employees = [];
+        state.employeesLoaded = false;
+        state.company = null;
+        const content = document.getElementById("content-area");
+        if (content) content.innerHTML = "";
+        showHrLoginScreen("login");
+        return;
+      }
+      const nextCid = (st.company && st.company.id) || 0;
+      if (prevCid && nextCid && prevCid !== nextCid) {
+        invalidateApiCache();
+        await loadHrInitialData();
+        return;
+      }
+      if (prevUser !== (st.username || "")) {
+        applyCompanyBranding();
+      }
+      if (payload.type === "candidates_changed" || payload.type === "visibility_refresh") {
+        invalidateApiCache();
+        await refreshGlobalState();
+        if (state.tab === "recruitment") {
+          await renderRecruitment();
+        } else if (state.tab === "dashboard") {
+          await renderDashboard();
+        }
+      }
+    } catch (_) {}
+  }, 180);
+}
+
 async function api(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const isCacheableGet =
     method === "GET" &&
     !options.noCache &&
     !url.startsWith("/api/auth/") &&
+    !url.startsWith("/api/candidates") &&
+    !url.startsWith("/api/recruitment") &&
     !url.startsWith("/api/system/") &&
     !url.startsWith("/api/audit-logs");
 
@@ -230,6 +297,11 @@ async function api(url, options = {}) {
     const out = ct.includes("application/json") ? await res.json() : await res.text();
     if (method !== "GET") {
       invalidateApiCache();
+      if (url.startsWith("/api/candidates") || url.startsWith("/api/recruitment") || url.startsWith("/api/system/reset-data")) {
+        notifyCrossTabSync("candidates_changed");
+      } else if (url.startsWith("/api/auth/")) {
+        notifyCrossTabSync("auth_changed");
+      }
     } else if (isCacheableGet) {
       state.apiCache[url] = { ts: Date.now(), data: out };
     }
@@ -1924,8 +1996,8 @@ function openEmployeeImportModal() {
 
 async function renderRecruitment() {
   const [rows, syncInfo] = await Promise.all([
-    api(`/api/candidates?status=${encodeURIComponent(state.candidateStatusFilter)}`),
-    api("/api/recruitment/sync-info"),
+    api(`/api/candidates?status=${encodeURIComponent(state.candidateStatusFilter)}`, { noCache: true }),
+    api("/api/recruitment/sync-info", { noCache: true }),
   ]);
   state.candidateMap = {};
   rows.forEach((c) => { state.candidateMap[c.id] = c; });
@@ -4868,6 +4940,7 @@ async function logoutHrApp() {
   try {
     await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
   } catch (_) {}
+  notifyCrossTabSync("auth_changed");
   invalidateApiCache();
   state.employees = [];
   state.employeesLoaded = false;
@@ -5101,6 +5174,25 @@ async function loadHrInitialData() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  if (_hrTdBroadcast) {
+    _hrTdBroadcast.onmessage = (ev) => handleExternalSyncSignal(ev.data);
+  }
+  window.addEventListener("storage", (ev) => {
+    if (ev.key === _HR_TD_SYNC_STORAGE_KEY && ev.newValue) {
+      try { handleExternalSyncSignal(JSON.parse(ev.newValue)); } catch (_) {}
+    }
+  });
+  let _lastHrVisRefresh = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.auth.authenticated) {
+      const now = Date.now();
+      if (now - _lastHrVisRefresh > 1200) {
+        _lastHrVisRefresh = now;
+        handleExternalSyncSignal({ source: "system", type: "visibility_refresh", ts: now });
+      }
+    }
+  });
+
   document.addEventListener("click", (e) => {
     const wrap = document.getElementById("hr-account-wrap");
     if (wrap && !wrap.contains(e.target)) closeHrAccountMenu();

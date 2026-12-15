@@ -186,6 +186,7 @@ async function handleTdRenameSubmit(e) {
         if (data.source) serverAuthState.source = data.source;
         if (data.company) serverAuthState.company = data.company;
         applyTdCompanyBranding();
+        notifyHrCrossTabSync("auth_changed");
         closeModal("td-account-modal");
         notify(`Đã đổi tên công ty thành "${serverAuthState.username}".`);
     } catch (_) {
@@ -270,6 +271,7 @@ async function handleTdDeleteAccountSubmit(e) {
         serverAuthState = { authenticated: false, username: "", source: "default", company: null };
         clearInMemoryWorkspace();
         applyTdCompanyBranding();
+        notifyHrCrossTabSync("auth_changed");
         const loginUserInp = document.getElementById("login-username-input");
         if (loginUserInp) loginUserInp.value = "";
         showTdLoginScreen("login");
@@ -554,6 +556,7 @@ function resolvePositionMapping(positionText) {
 function normalizeStageValue(rawStage) {
     const s = (rawStage || "").toLowerCase().trim();
     if (!s) return "Đang đánh giá";
+    if (s.includes("đã nhận việc")) return "Đã nhận việc";
     if (s.includes("hẹn phỏng vấn") || s.includes("mời phỏng vấn")) return "Hẹn phỏng vấn";
     if (s.includes("trúng tuyển") || s === "đạt") return "Trúng tuyển";
     if (s.includes("từ chối")) return "Từ chối nhận việc";
@@ -586,8 +589,70 @@ function getPythonApiBase() {
     return defaults.hrEndpoint;
 }
 
+const _TD_SYNC_CHANNEL_NAME = "hr_td_sync_v1";
+const _TD_SYNC_STORAGE_KEY = "__hr_td_sync_ping__";
+let _tdBroadcast = null;
+let pendingCloudSync = null;
+try {
+    if (typeof BroadcastChannel !== "undefined") {
+        _tdBroadcast = new BroadcastChannel(_TD_SYNC_CHANNEL_NAME);
+    }
+} catch (_) {}
+
+function notifyHrCrossTabSync(kind = "candidates_changed") {
+    const payload = {
+        source: "td",
+        type: kind,
+        companyId: (serverAuthState && serverAuthState.company && serverAuthState.company.id) || 0,
+        ts: Date.now(),
+    };
+    try {
+        if (_tdBroadcast) _tdBroadcast.postMessage(payload);
+    } catch (_) {}
+    try {
+        localStorage.setItem(_TD_SYNC_STORAGE_KEY, JSON.stringify(payload));
+    } catch (_) {}
+}
+
+let _tdExtSyncTimer = null;
+function handleExternalTdSyncSignal(payload) {
+    if (!payload || payload.source === "td") return;
+    clearTimeout(_tdExtSyncTimer);
+    _tdExtSyncTimer = setTimeout(async () => {
+        try {
+            const prevCid = (serverAuthState && serverAuthState.company && serverAuthState.company.id) || 0;
+            const prevUser = (serverAuthState && serverAuthState.username) || "";
+            const prevAuth = Boolean(serverAuthState && serverAuthState.authenticated);
+            await checkServerAuthStatus();
+            if (!serverAuthState.authenticated) {
+                if (prevAuth) {
+                    clearInMemoryWorkspace();
+                    applyTdCompanyBranding();
+                    refreshAllViewsAfterSync();
+                    showTdLoginScreen("login");
+                }
+                return;
+            }
+            const nextCid = (serverAuthState.company && serverAuthState.company.id) || 0;
+            if (!prevAuth || (prevCid && nextCid && prevCid !== nextCid)) {
+                loadScopedLocalWorkspace(serverAuthState.company);
+                hideTdLoginScreen();
+            } else if (prevUser !== (serverAuthState.username || "")) {
+                applyTdCompanyBranding();
+            }
+            if (hasRemoteSync(getCloudConfig())) {
+                await syncWithCloud({ pushLocal: false });
+            }
+        } catch (_) {}
+    }, 180);
+}
+
 function getCloudConfig() {
     const defaults = getSingleCompanyDefaults();
+    // Always prioritize Python backend when hosted with Web Quản trị so both apps share one database per company
+    if (defaults.usePythonBackend) {
+        return { mode: "python", endpoint: getPythonApiBase(), workspace: defaults.workspace };
+    }
     let savedEndpoint = "";
     try {
         const saved = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || "{}");
@@ -598,9 +663,6 @@ function getCloudConfig() {
 
     if (savedEndpoint) {
         return { mode: "firebase", endpoint: savedEndpoint, workspace: defaults.workspace };
-    }
-    if (defaults.usePythonBackend) {
-        return { mode: "python", endpoint: getPythonApiBase(), workspace: defaults.workspace };
     }
     if (defaults.endpoint) {
         return { mode: "firebase", endpoint: defaults.endpoint, workspace: defaults.workspace };
@@ -682,7 +744,10 @@ async function syncWithPythonBackend({ pushLocal = true, createCloudSnapshot = f
     const useForceRestore = nextSyncForceRestore;
 
     if (!pushLocal && !useForceRestore) {
-        const res = await fetch(`${base}/api/tuyen-dung/workspace`, { credentials: "same-origin" });
+        const res = await fetch(`${base}/api/tuyen-dung/workspace`, {
+            credentials: "same-origin",
+            cache: "no-store",
+        });
         if (!res.ok) {
             if (res.status === 401) {
                 serverAuthState.authenticated = false;
@@ -692,29 +757,31 @@ async function syncWithPythonBackend({ pushLocal = true, createCloudSnapshot = f
             return { ok: false, reason: `Backend Python báo lỗi HTTP ${res.status}.` };
         }
         const remotePlain = await res.json();
-
-        const mergedRes = SyncPin.mergeWorkspaces(localState, {
+        const remoteState = {
             data: Array.isArray(remotePlain.data) ? remotePlain.data : [],
             customBank: remotePlain.customBank || {},
             deletedIds: remotePlain.deletedIds || {}
-        }, lastSyncTs, SEVEN_DAYS_MS);
+        };
 
-        applyMergedWorkspaceState(mergedRes);
-
-        const localHadData = localState.data.length > 0 || Object.keys(localState.deletedIds).length > 0;
-        const serverCount = Array.isArray(remotePlain.data) ? remotePlain.data.length : 0;
-        if (localHadData && mergedRes.data.length > serverCount) {
+        let conflicts = 0;
+        if (hasUnsavedCloudChanges) {
+            const mergedRes = SyncPin.mergeWorkspaces(localState, remoteState, lastSyncTs, SEVEN_DAYS_MS);
+            applyMergedWorkspaceState(mergedRes);
+            conflicts = mergedRes.conflicts || 0;
             return syncWithPythonBackend({ pushLocal: true, createCloudSnapshot: false, snapshotLabel: "Đồng bộ dữ liệu cục bộ" }, cfg);
+        } else {
+            // Authoritative pull from shared Python DB so edits/deletions/resets from Web Quản trị sync cleanly
+            applyMergedWorkspaceState(remoteState);
         }
 
         const nowTs = Number(remotePlain.timestamp || Date.now());
         hasUnsavedCloudChanges = false;
         localStorage.setItem(LAST_SYNC_TS_KEY, String(nowTs));
         const timeLabel = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-        setSyncStatus("ok", `SQLite Python ${timeLabel}`);
+        setSyncStatus("ok", `Đã đồng bộ ${timeLabel}`);
         refreshAllViewsAfterSync();
-        if (mergedRes.conflicts > 0) {
-            notify(`Đã gộp dữ liệu (${mergedRes.conflicts} hồ sơ trùng sửa, giữ bản mới nhất).`, "warn");
+        if (conflicts > 0) {
+            notify(`Đã gộp dữ liệu (${conflicts} hồ sơ trùng sửa, giữ bản mới nhất).`, "warn");
         }
         return { ok: true };
     }
@@ -722,6 +789,7 @@ async function syncWithPythonBackend({ pushLocal = true, createCloudSnapshot = f
     const res = await fetch(`${base}/api/tuyen-dung/sync`, {
         method: "POST",
         credentials: "same-origin",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             ...localState,
@@ -752,8 +820,9 @@ async function syncWithPythonBackend({ pushLocal = true, createCloudSnapshot = f
     hasUnsavedCloudChanges = false;
     localStorage.setItem(LAST_SYNC_TS_KEY, String(nowTs));
     const timeLabel = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-    setSyncStatus("ok", `SQLite Python ${timeLabel}`);
+    setSyncStatus("ok", `Đã đồng bộ ${timeLabel}`);
     refreshAllViewsAfterSync();
+    notifyHrCrossTabSync("candidates_changed");
 
     if (result.conflicts > 0) {
         notify(`Đã gộp dữ liệu (${result.conflicts} hồ sơ trùng sửa, giữ bản mới nhất).`, "warn");
@@ -767,10 +836,21 @@ async function syncWithCloud({ pushLocal = true, createCloudSnapshot = false, sn
         setSyncStatus("", "Lưu cục bộ");
         return { ok: false, reason: "Chưa cấu hình kho đồng bộ" };
     }
-    if (isSyncInFlight) return { ok: false, reason: "Đang đồng bộ..." };
+    if (isSyncInFlight) {
+        if (pushLocal) {
+            pendingCloudSync = {
+                pushLocal: true,
+                createCloudSnapshot: Boolean(createCloudSnapshot || (pendingCloudSync && pendingCloudSync.createCloudSnapshot)),
+                snapshotLabel: snapshotLabel || (pendingCloudSync && pendingCloudSync.snapshotLabel) || "Tự động sao lưu",
+            };
+        } else if (!pendingCloudSync) {
+            pendingCloudSync = { pushLocal: false, createCloudSnapshot: false, snapshotLabel };
+        }
+        return { ok: true, queued: true };
+    }
 
     isSyncInFlight = true;
-    setSyncStatus("warn", cfg.mode === "python" ? "Đang lưu SQLite..." : "Đang sao lưu...");
+    setSyncStatus("warn", cfg.mode === "python" ? "Đang đồng bộ..." : "Đang sao lưu...");
 
     try {
         if (cfg.mode === "python") {
@@ -861,6 +941,11 @@ async function syncWithCloud({ pushLocal = true, createCloudSnapshot = false, sn
         return { ok: false, reason: cfg.mode === "python" ? "Chưa kết nối được Backend Python (hãy chạy run.sh / uvicorn)." : "Không có mạng hoặc không kết nối được tới kho sao lưu." };
     } finally {
         isSyncInFlight = false;
+        if (pendingCloudSync) {
+            const nextOpts = pendingCloudSync;
+            pendingCloudSync = null;
+            setTimeout(() => syncWithCloud(nextOpts), 50);
+        }
     }
 }
 
@@ -874,6 +959,7 @@ function flushCloudKeepaliveIfDirty() {
         if (cfg.mode === "python") {
             fetch(`${cfg.endpoint}/api/tuyen-dung/sync`, {
                 method: "POST",
+                credentials: "same-origin",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     ...localState,
@@ -885,6 +971,7 @@ function flushCloudKeepaliveIfDirty() {
                 }),
                 keepalive: true
             }).catch(() => {});
+            notifyHrCrossTabSync("candidates_changed");
         } else {
             const payload = {
                 timestamp: nowTs,
@@ -912,7 +999,7 @@ async function fetchCloudSnapshots() {
     }
     try {
         if (cfg.mode === "python") {
-            const res = await fetch(`${cfg.endpoint}/api/tuyen-dung/snapshots`);
+            const res = await fetch(`${cfg.endpoint}/api/tuyen-dung/snapshots`, { credentials: "same-origin", cache: "no-store" });
             if (!res.ok) {
                 return { ok: false, items: [], reason: `Backend Python báo lỗi HTTP ${res.status}.` };
             }
@@ -1199,6 +1286,7 @@ async function handleTdLoginSubmit(e) {
         if (passInp) passInp.value = "";
         loadScopedLocalWorkspace(serverAuthState.company);
         hideTdLoginScreen();
+        notifyHrCrossTabSync("auth_changed");
         notify(`Đăng nhập thành công (${(data.company && (data.company.short_name || data.company.name)) || data.username}).`);
         if (hasRemoteSync(getCloudConfig())) {
             await syncWithCloud({ pushLocal: false });
@@ -1278,6 +1366,7 @@ async function handleTdLogout() {
     serverAuthState = { authenticated: false, username: "", source: "default", company: null };
     clearInMemoryWorkspace();
     applyTdCompanyBranding();
+    notifyHrCrossTabSync("auth_changed");
     refreshAllViewsAfterSync();
     showTdLoginScreen("login");
     notify("Đã đăng xuất.");
@@ -1926,7 +2015,8 @@ function renderFunnelStats() {
 
 function getStageSelectClass(stage) {
     switch (stage) {
-        case "Trúng tuyển": return "stage-select stage-pass";
+        case "Trúng tuyển":
+        case "Đã nhận việc": return "stage-select stage-pass";
         case "Không đạt": return "stage-select stage-fail";
         case "Từ chối nhận việc":
         case "Không đến phỏng vấn": return "stage-select stage-warn";
@@ -2019,7 +2109,7 @@ function renderCandidatesList() {
                         </td>
                         <td style="white-space:nowrap;">
                             <select data-action="stage-inline" data-id="${escapeHtml(c.id)}" class="${getStageSelectClass(c.stage)}" aria-label="Giai đoạn của ${escapeHtml(c.name)}">
-                                ${["Đang đánh giá", "Hẹn phỏng vấn", "Trúng tuyển", "Cân nhắc thêm", "Không đạt", "Từ chối nhận việc", "Không đến phỏng vấn"].map(st =>
+                                ${["Đang đánh giá", "Hẹn phỏng vấn", "Trúng tuyển", "Đã nhận việc", "Cân nhắc thêm", "Không đạt", "Từ chối nhận việc", "Không đến phỏng vấn"].map(st =>
                                     `<option value="${escapeHtml(st)}" ${c.stage === st ? "selected" : ""}>${escapeHtml(st)}</option>`
                                 ).join("")}
                             </select>
@@ -3907,8 +3997,25 @@ function bindEvents() {
    ===================================================================== */
 async function initApp() {
     window.addEventListener("beforeunload", flushCloudKeepaliveIfDirty);
+    if (_tdBroadcast) {
+        _tdBroadcast.onmessage = (ev) => handleExternalTdSyncSignal(ev.data);
+    }
+    window.addEventListener("storage", (ev) => {
+        if (ev.key === _TD_SYNC_STORAGE_KEY && ev.newValue) {
+            try { handleExternalTdSyncSignal(JSON.parse(ev.newValue)); } catch (_) {}
+        }
+    });
+    let _lastTdVisRefresh = 0;
     document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden") flushCloudKeepaliveIfDirty();
+        if (document.visibilityState === "hidden") {
+            flushCloudKeepaliveIfDirty();
+        } else if (document.visibilityState === "visible") {
+            const now = Date.now();
+            if (now - _lastTdVisRefresh > 1200) {
+                _lastTdVisRefresh = now;
+                handleExternalTdSyncSignal({ source: "system", type: "visibility_refresh", ts: now });
+            }
+        }
     });
 
     try {

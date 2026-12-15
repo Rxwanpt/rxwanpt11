@@ -194,12 +194,12 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(sync_res.status_code, 200)
         sync_body = sync_res.json()
         self.assertTrue(sync_body["ok"])
-        self.assertEqual(len(sync_body["data"]), 1)
+        self.assertTrue(any(x["id"] == "UV-PY01" for x in sync_body["data"]))
         self.assertEqual(sync_body["pinHash"], "sha256_demo_hash")
 
-        # Verify workspace reads everything back from SQLite
+        # Verify workspace reads everything back from SQLite (including candidates synced from HR!)
         ws = self.client.get("/api/tuyen-dung/workspace").json()
-        self.assertEqual(ws["data"][0]["id"], "UV-PY01")
+        self.assertTrue(any(x["id"] == "UV-PY01" for x in ws["data"]))
         self.assertEqual(ws["customBank"]["roles"][0]["key"], "ROLE-01")
         self.assertEqual(ws["customBank"]["overrides"]["questions"][0]["id"], "SYS-Q1")
         self.assertEqual(ws["pinHash"], "sha256_demo_hash")
@@ -215,13 +215,13 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
 
         # Verify deletion propagation removes unconverted candidate from both tables
         del_res = self.client.post("/api/tuyen-dung/sync", json={
-            "data": [],
+            "data": [x for x in ws["data"] if x["id"] != "UV-PY01"],
             "customBank": ws["customBank"],
             "deletedIds": {"UV-PY01": now_ms + 500},
             "lastSyncTs": sync_body["timestamp"],
             "createSnapshot": False,
         })
-        self.assertEqual(len(del_res.json()["data"]), 0)
+        self.assertFalse(any(x["id"] == "UV-PY01" for x in del_res.json()["data"]))
         hr_cands_after = self.client.get("/api/candidates").json()
         self.assertFalse(any(c.get("external_id") == "UV-PY01" for c in hr_cands_after))
         # Converted candidate UV-TEST01 must still exist
@@ -633,7 +633,10 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertGreaterEqual(clr.json()["deleted"], 1)
         self.assertEqual(self.client.get("/api/employees").json(), [])
         self.assertEqual(self.client.get("/api/requests").json(), [])
-        self.assertEqual(len(self.client.get("/api/tuyen-dung/workspace").json()["data"]), 1)
+        ws_after_clr = self.client.get("/api/tuyen-dung/workspace").json()["data"]
+        ws_names_after_clr = {x["name"] for x in ws_after_clr}
+        self.assertIn("Ứng viên Clear", ws_names_after_clr)
+        self.assertIn("Ứng viên TD Clear", ws_names_after_clr)
 
         # 3) Reset all system data
         self.client.post("/api/employees", json={
@@ -1660,7 +1663,8 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(td2.status_code, 200)
         self.assertEqual(len(c2.get("/api/tuyen-dung/workspace").json()["data"]), 1)
         self.assertEqual(c2.get("/api/tuyen-dung/workspace").json()["data"][0]["name"], "Ứng Viên TD Cty 2")
-        self.assertEqual(self.client.get("/api/tuyen-dung/workspace").json()["data"][0]["name"], "Ứng Viên TD Cty 1")
+        c1_ws_names = {x["name"] for x in self.client.get("/api/tuyen-dung/workspace").json()["data"]}
+        self.assertEqual(c1_ws_names, {"Ứng Viên Cty 1", "Ứng Viên TD Cty 1"})
 
         # Public portals (/nop-don/ & /quan-ly/) are cleanly scoped by company_slug!
         pub_info = c2.get("/api/public/company-info?c=minh-phat").json()
@@ -1728,7 +1732,7 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(len(self.client.get("/api/employees").json()), 2)
         self.assertEqual(len(self.client.get("/api/contracts").json()), 1)
         self.assertEqual(len(self.client.get("/api/candidates").json()), 2)
-        self.assertEqual(len(self.client.get("/api/tuyen-dung/workspace").json()["data"]), 1)
+        self.assertEqual(len(self.client.get("/api/tuyen-dung/workspace").json()["data"]), 2)
 
         # Verify Company 1 logs in cleanly with either default 'admin' or its company name 'Auto Đông Nam'
         c1_alias = TestClient(fastapi_app)
@@ -1899,6 +1903,91 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
             raw_conn.commit()
             self.assertEqual(raw_conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0], 2)
             raw_conn.close()
+
+    def test_24_bidirectional_hr_recruitment_sync(self):
+        """Verify full 2-way real-time sync between Web Quản trị (/) and Web Tuyển dụng (/tuyen-dung/)."""
+        self.client.delete("/api/system/reset-data")
+
+        # 1) Create candidate in Web Quản trị -> IMMEDIATELY appears in Web Tuyển dụng workspace
+        c_hr = self.client.post("/api/candidates", json={
+            "full_name": "Lê Thị Đồng Bộ",
+            "phone": "0912345678",
+            "email": "dongbo@example.com",
+            "position": "Nhân viên Kinh doanh",
+            "department": "CN Mê Linh",
+            "status": "Hẹn phỏng vấn",
+            "notes": "Hồ sơ từ HR",
+        })
+        self.assertEqual(c_hr.status_code, 200, c_hr.text)
+        hr_cid = c_hr.json()["id"]
+
+        ws1 = self.client.get("/api/tuyen-dung/workspace").json()
+        self.assertEqual(len(ws1["data"]), 1)
+        td_item = ws1["data"][0]
+        self.assertEqual(td_item["name"], "Lê Thị Đồng Bộ")
+        self.assertEqual(td_item["stage"], "Hẹn phỏng vấn")
+        self.assertEqual(td_item["phone"], "0912345678")
+
+        # 2) Score & update candidate in Web Tuyển dụng -> IMMEDIATELY updates Web Quản trị
+        td_item["stage"] = "Trúng tuyển"
+        td_item["totalScore"] = "92/100"
+        td_item["scores"] = {"attitude": 9, "test": 9, "exp": 9, "fit": 10}
+        td_item["updatedAtTs"] = int(time.time() * 1000) + 1000
+        s1 = self.client.post("/api/tuyen-dung/sync", json={"data": [td_item]})
+        self.assertEqual(s1.status_code, 200, s1.text)
+
+        hr_list = self.client.get("/api/candidates").json()
+        self.assertEqual(len(hr_list), 1)
+        self.assertEqual(hr_list[0]["status"], "Trúng tuyển")
+        self.assertEqual(hr_list[0]["score_summary"], "92/100")
+
+        # 3) Edit candidate in Web Quản trị -> IMMEDIATELY updates Web Tuyển dụng while preserving STAR scores!
+        upd = self.client.put(f"/api/candidates/{hr_cid}", json={
+            "full_name": "Lê Thị Đồng Bộ (Đã sửa)",
+            "phone": "0912345999",
+            "email": "dongbo@example.com",
+            "position": "Trưởng nhóm Kinh doanh",
+            "department": "CN Mê Linh",
+            "status": "Trúng tuyển",
+            "notes": "Đã cập nhật từ HR",
+        })
+        self.assertEqual(upd.status_code, 200, upd.text)
+        ws2 = self.client.get("/api/tuyen-dung/workspace").json()
+        self.assertEqual(ws2["data"][0]["name"], "Lê Thị Đồng Bộ (Đã sửa)")
+        self.assertEqual(ws2["data"][0]["phone"], "0912345999")
+        self.assertEqual(ws2["data"][0]["position"], "Trưởng nhóm Kinh doanh")
+        self.assertEqual(ws2["data"][0]["scores"]["fit"], 10)  # STAR scores preserved!
+
+        # 4) Hire candidate in Web Quản trị -> IMMEDIATELY marks "Đã nhận việc" in Web Tuyển dụng!
+        hire = self.client.post(f"/api/candidates/{hr_cid}/hire", json={
+            "department": "CN Mê Linh",
+            "position": "Trưởng nhóm Kinh doanh",
+            "base_salary": 15000000,
+        })
+        self.assertEqual(hire.status_code, 200, hire.text)
+        ws3 = self.client.get("/api/tuyen-dung/workspace").json()
+        self.assertEqual(ws3["data"][0]["stage"], "Đã nhận việc")
+
+        # 5) Create & delete a 2nd candidate in Web Quản trị -> removed from Web Tuyển dụng and won't resurrect on stale sync!
+        c_hr2 = self.client.post("/api/candidates", json={
+            "full_name": "Ứng Viên Sắp Xóa",
+            "phone": "0900111222",
+            "position": "Kế toán",
+            "status": "Đang đánh giá",
+        }).json()
+        ws4 = self.client.get("/api/tuyen-dung/workspace").json()
+        stale_item = [x for x in ws4["data"] if x["name"] == "Ứng Viên Sắp Xóa"][0]
+        self.assertEqual(self.client.delete(f"/api/candidates/{c_hr2['id']}").status_code, 200)
+
+        ws5 = self.client.get("/api/tuyen-dung/workspace").json()
+        self.assertNotIn("Ứng Viên Sắp Xóa", [x["name"] for x in ws5["data"]])
+        self.assertIn(stale_item["id"], ws5["deletedIds"])
+
+        # Stale browser sync pushing the old deleted item does NOT resurrect it!
+        stale_sync = self.client.post("/api/tuyen-dung/sync", json={"data": [stale_item]})
+        self.assertEqual(stale_sync.status_code, 200)
+        self.assertNotIn("Ứng Viên Sắp Xóa", [x["name"] for x in stale_sync.json()["data"]])
+        self.assertNotIn("Ứng Viên Sắp Xóa", [x["full_name"] for x in self.client.get("/api/candidates").json()])
 
 
 if __name__ == "__main__":
