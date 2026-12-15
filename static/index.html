@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261215_4" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215_6" />
 </head>
 <body>
   <div id="hr-login-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="hr-login-title">
@@ -21,21 +21,21 @@
       <div style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:#eef2ff;color:#4f46e5;font-size:11.5px;font-weight:600;margin-bottom:10px;">
         Quản trị Nhân sự &amp; Tuyển dụng
       </div>
-      <h2 id="hr-login-title" style="margin:0 0 4px;font-size:20px;font-weight:700;color:#0f172a;">Đăng nhập tài khoản</h2>
+      <h2 id="hr-login-title" style="margin:0 0 4px;font-size:20px;font-weight:700;color:#0f172a;">Đăng nhập</h2>
       <p id="hr-login-subtitle" style="margin:0 0 14px;font-size:12.5px;color:#64748b;line-height:1.5;">
-        Nhập tên đăng nhập và mật khẩu để vào không gian dữ liệu riêng của công ty bạn.
+        Nhập tên công ty và mật khẩu để vào không gian dữ liệu riêng của công ty bạn.
       </p>
 
       <div class="auth-tabs" role="tablist">
         <button type="button" class="auth-tab-btn active" id="auth-tab-login" data-auth-mode="login">Đăng nhập</button>
-        <button type="button" class="auth-tab-btn" id="auth-tab-register" data-auth-mode="register">Đăng ký tài khoản</button>
+        <button type="button" class="auth-tab-btn" id="auth-tab-register" data-auth-mode="register">Đăng ký công ty</button>
       </div>
 
       <form id="hr-login-form" style="display:flex;flex-direction:column;gap:12px;">
         <div id="hr-login-notice" class="hidden" style="padding:10px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;color:#15803d;font-size:12.5px;font-weight:600;line-height:1.45;"></div>
         <div>
-          <label for="hr-login-user" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên đăng nhập *</label>
-          <input type="text" id="hr-login-user" autocomplete="username" required placeholder="Nhập tên đăng nhập..." class="text-input" style="width:100%;height:40px;font-size:14px;" />
+          <label for="hr-login-user" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên công ty *</label>
+          <input type="text" id="hr-login-user" autocomplete="username" required placeholder="Nhập tên công ty..." class="text-input" style="width:100%;height:40px;font-size:14px;" />
         </div>
         <div>
           <label for="hr-login-pass" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Mật khẩu *</label>
@@ -53,8 +53,8 @@
 
       <form id="hr-register-form" class="hidden" style="display:flex;flex-direction:column;gap:11px;">
         <div>
-          <label for="hr-reg-user" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên đăng nhập *</label>
-          <input type="text" id="hr-reg-user" autocomplete="username" required minlength="3" placeholder="VD: congty_b hoặc hr@congtyb.vn" class="text-input" style="width:100%;height:40px;font-size:14px;" />
+          <label for="hr-reg-user" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên công ty *</label>
+          <input type="text" id="hr-reg-user" autocomplete="username" required maxlength="100" placeholder="VD: Công ty TNHH Minh Phát" class="text-input" style="width:100%;height:40px;font-size:14px;" />
         </div>
         <div>
           <label for="hr-reg-pass" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Mật khẩu *</label>
@@ -64,12 +64,8 @@
           <label for="hr-reg-pass2" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Nhập lại mật khẩu *</label>
           <input type="password" id="hr-reg-pass2" autocomplete="new-password" required minlength="6" placeholder="Nhập lại mật khẩu để xác nhận..." class="text-input" style="width:100%;height:40px;font-size:14px;" />
         </div>
-        <div>
-          <label for="hr-reg-company" style="display:block;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:4px;">Tên công ty <span style="font-weight:400;color:#94a3b8;">(tùy chọn)</span></label>
-          <input type="text" id="hr-reg-company" placeholder="VD: Công ty TNHH Minh Phát" class="text-input" style="width:100%;height:39px;font-size:14px;" />
-        </div>
         <div id="hr-reg-error" class="hidden" style="font-size:12.5px;color:#b91c1c;font-weight:600;"></div>
-        <button type="submit" id="btn-hr-register" class="btn btn-primary" style="width:100%;height:40px;">Đăng ký tài khoản</button>
+        <button type="submit" id="btn-hr-register" class="btn btn-primary" style="width:100%;height:40px;">Đăng ký công ty</button>
         <div style="text-align:center;font-size:12.5px;color:#64748b;">
           Đã có tài khoản? <a href="#" id="link-goto-login" style="color:#4f46e5;font-weight:600;text-decoration:none;">Đăng nhập</a>
         </div>
@@ -179,7 +175,7 @@
               <div class="account-dropdown-sep"></div>
               <button type="button" class="account-dropdown-item" role="menuitem" onclick="closeHrAccountMenu();openHrAccountModal('username')">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                <span>Đổi tên tài khoản</span>
+                <span>Đổi tên công ty</span>
               </button>
               <button type="button" class="account-dropdown-item" role="menuitem" onclick="closeHrAccountMenu();openHrAccountModal('password')">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -213,6 +209,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/static/app.js?v=20261215_4"></script>
+  <script src="/static/app.js?v=20261215_6"></script>
 </body>
 </html>

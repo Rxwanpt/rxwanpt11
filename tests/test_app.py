@@ -1713,13 +1713,18 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(len(self.client.get("/api/candidates").json()), 2)
         self.assertEqual(len(self.client.get("/api/tuyen-dung/workspace").json()["data"]), 1)
 
-        # Verify Company 1 still logs in cleanly as admin
+        # Verify Company 1 logs in cleanly with either default 'admin' or its company name 'Auto Đông Nam'
+        c1_alias = TestClient(fastapi_app)
+        l1_alias = c1_alias.post("/api/auth/login", json={"username": "Auto Đông Nam", "password": DEFAULT_ADMIN_PASSWORD})
+        self.assertEqual(l1_alias.status_code, 200)
+        self.assertEqual(l1_alias.json()["company"]["slug"], "auto-dong-nam")
+
         c1_fresh = TestClient(fastapi_app)
         l1 = c1_fresh.post("/api/auth/login", json={"username": DEFAULT_ADMIN_USER, "password": DEFAULT_ADMIN_PASSWORD})
         self.assertEqual(l1.status_code, 200)
         self.assertEqual(l1.json()["company"]["slug"], "auto-dong-nam")
 
-        # Verify pure username+password registration (company_name omitted, auto_login=False -> must login)
+        # Verify unified Tên công ty registration (auto_login=False -> must login)
         c3 = TestClient(fastapi_app)
         reg3 = c3.post("/api/auth/register", json={
             "username": "cty_moi_03",
@@ -1728,6 +1733,7 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         })
         self.assertEqual(reg3.status_code, 200, reg3.text)
         self.assertFalse(reg3.json()["auto_logged_in"])
+        self.assertEqual(reg3.json()["company"]["name"], "cty_moi_03")
         self.assertEqual(c3.get("/api/employees").status_code, 401)
 
         login3 = c3.post("/api/auth/login", json={"username": "cty_moi_03", "password": "Password03!"})
@@ -1735,17 +1741,43 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(login3.json()["username"], "cty_moi_03")
         self.assertEqual(c3.get("/api/employees").json(), [])
 
-        # Verify BOTH / and /tuyen-dung/ serve the updated username+password login & register UI with no-cache
+        # Rename company name via /api/auth/change-username -> syncs BOTH login name and company.name
+        self.assertEqual(c3.post("/api/auth/change-username", json={"new_username": "minhphat_hr"}).status_code, 400)
+        ren3 = c3.post("/api/auth/change-username", json={"new_username": "Công ty Số 3: HCM"})
+        self.assertEqual(ren3.status_code, 200, ren3.text)
+        self.assertEqual(ren3.json()["username"], "Công ty Số 3: HCM")
+        self.assertEqual(ren3.json()["company"]["name"], "Công ty Số 3: HCM")
+        self.assertEqual(c3.get("/api/auth/status").json()["username"], "Công ty Số 3: HCM")
+        c3.post("/api/auth/logout")
+        self.assertEqual(c3.post("/api/auth/login", json={"username": "cty_moi_03", "password": "Password03!"}).status_code, 401)
+        # Case-insensitive Vietnamese login works cleanly
+        self.assertEqual(c3.post("/api/auth/login", json={"username": "công ty số 3: hcm", "password": "Password03!"}).status_code, 200)
+        self.assertEqual(c3.get("/api/employees").status_code, 200)
+
+        # Company #1 admin can also rename freely (Vietnamese with spaces & 1-char), then restore
+        ren1 = c1_fresh.post("/api/auth/change-username", json={"new_username": "Auto Đông Nam"})
+        self.assertEqual(ren1.status_code, 200, ren1.text)
+        self.assertEqual(ren1.json()["username"], "Auto Đông Nam")
+        self.assertEqual(c1_fresh.get("/api/auth/status").json()["username"], "Auto Đông Nam")
+        self.assertEqual(c1_fresh.post("/api/auth/change-username", json={"new_username": "A"}).status_code, 200)
+        self.assertEqual(c1_fresh.get("/api/auth/status").json()["username"], "A")
+        self.assertEqual(c1_fresh.post("/api/auth/change-username", json={"new_username": DEFAULT_ADMIN_USER}).status_code, 200)
+
+        # Verify BOTH / and /tuyen-dung/ serve the unified Tên công ty UI with no-cache
         hr_page = c3.get("/")
         self.assertEqual(hr_page.status_code, 200)
         self.assertIn("hr-login-user", hr_page.text)
         self.assertIn("hr-register-form", hr_page.text)
+        self.assertNotIn("hr-reg-company", hr_page.text)
+        self.assertIn("account-pill", hr_page.text)
         self.assertIn("no-cache", hr_page.headers.get("cache-control", ""))
 
         td_page = c3.get("/tuyen-dung/")
         self.assertEqual(td_page.status_code, 200)
         self.assertIn("login-username-input", td_page.text)
         self.assertIn("td-register-form", td_page.text)
+        self.assertNotIn("td-reg-company", td_page.text)
+        self.assertIn("account-pill", td_page.text)
         self.assertIn("no-cache", td_page.headers.get("cache-control", ""))
 
     def test_23_legacy_v1_database_auto_migration(self):

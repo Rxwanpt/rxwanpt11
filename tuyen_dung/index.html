@@ -9,11 +9,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="styles.css?v=20261215_4">
+    <link rel="stylesheet" href="styles.css?v=20261215_6">
     <script src="config.js?v=20261202_8" defer></script>
     <script src="data.js?v=20261202_8" defer></script>
     <script src="sync_pin.js?v=20261202_8" defer></script>
-    <script src="app.js?v=20261215_4" defer></script>
+    <script src="app.js?v=20261215_6" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
@@ -23,18 +23,18 @@
         <div class="card card-lg modal-box-sm stack-md" style="width:100%;max-width:440px;">
             <div class="stack-xs">
                 <span class="pill pill-navy">Hệ thống Tuyển dụng</span>
-                <h2 id="lock-screen-title" class="h2-title">Đăng nhập tài khoản</h2>
-                <p id="lock-screen-sub" class="text-xs text-muted">Nhập tên đăng nhập và mật khẩu để vào kho tuyển dụng riêng của bạn.</p>
+                <h2 id="lock-screen-title" class="h2-title">Đăng nhập</h2>
+                <p id="lock-screen-sub" class="text-xs text-muted">Nhập tên công ty và mật khẩu để vào kho tuyển dụng riêng của bạn.</p>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#f1f5f9;padding:4px;border-radius:10px;">
                 <button type="button" id="td-tab-login" data-td-auth="login" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.08);">Đăng nhập</button>
-                <button type="button" id="td-tab-register" data-td-auth="register" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:transparent;color:#64748b;">Đăng ký tài khoản</button>
+                <button type="button" id="td-tab-register" data-td-auth="register" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:transparent;color:#64748b;">Đăng ký công ty</button>
             </div>
             <form id="unlock-form" class="stack-sm">
                 <div id="td-login-notice" class="hidden" style="padding:10px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;color:#15803d;font-size:12.5px;font-weight:600;line-height:1.45;"></div>
                 <div>
-                    <label for="login-username-input" class="field-label">Tên đăng nhập *</label>
-                    <input type="text" id="login-username-input" class="input input-white" autocomplete="username" required placeholder="Nhập tên đăng nhập...">
+                    <label for="login-username-input" class="field-label">Tên công ty *</label>
+                    <input type="text" id="login-username-input" class="input input-white" autocomplete="username" required placeholder="Nhập tên công ty...">
                 </div>
                 <div>
                     <label for="login-password-input" class="field-label">Mật khẩu *</label>
@@ -45,8 +45,8 @@
             </form>
             <form id="td-register-form" class="stack-sm hidden">
                 <div>
-                    <label for="td-reg-user" class="field-label">Tên đăng nhập *</label>
-                    <input type="text" id="td-reg-user" class="input input-white" autocomplete="username" required minlength="3" placeholder="VD: congty_b hoặc hr@congtyb.vn">
+                    <label for="td-reg-user" class="field-label">Tên công ty *</label>
+                    <input type="text" id="td-reg-user" class="input input-white" autocomplete="username" required maxlength="100" placeholder="VD: Công ty TNHH Minh Phát">
                 </div>
                 <div>
                     <label for="td-reg-pass" class="field-label">Mật khẩu *</label>
@@ -56,12 +56,8 @@
                     <label for="td-reg-pass2" class="field-label">Nhập lại mật khẩu *</label>
                     <input type="password" id="td-reg-pass2" class="input input-white" autocomplete="new-password" required minlength="6" placeholder="Xác nhận mật khẩu">
                 </div>
-                <div>
-                    <label for="td-reg-company" class="field-label">Tên công ty <span class="text-muted" style="font-weight:400;">(tùy chọn)</span></label>
-                    <input type="text" id="td-reg-company" class="input input-white" placeholder="VD: Công ty TNHH Minh Phát">
-                </div>
                 <p id="td-reg-error-msg" class="text-xs hidden" style="color:#BE123C;font-weight:600;"></p>
-                <button type="submit" id="btn-td-register" class="btn btn-primary btn-lg btn-full">Đăng ký tài khoản</button>
+                <button type="submit" id="btn-td-register" class="btn btn-primary btn-lg btn-full">Đăng ký công ty</button>
             </form>
         </div>
     </div>
@@ -93,7 +89,7 @@
                         <div class="account-dropdown-sep"></div>
                         <button type="button" class="account-dropdown-item" id="btn-td-rename" role="menuitem">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                            <span>Đổi tên tài khoản</span>
+                            <span>Đổi tên công ty</span>
                         </button>
                         <button type="button" class="account-dropdown-item" id="btn-td-chpass" role="menuitem">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -1137,7 +1133,7 @@
         </div>
     </div>
 
-    <!-- Modal Quản lý tài khoản (Đổi tên tài khoản & Đổi mật khẩu) -->
+    <!-- Modal Quản lý tài khoản (Đổi tên công ty & Đổi mật khẩu) -->
     <div id="td-account-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true">
         <div class="modal-box" style="max-width:440px;">
             <div class="modal-head">
@@ -1149,23 +1145,22 @@
                     <span class="account-avatar account-avatar--lg" id="td-acc-hero-avatar">A</span>
                     <div style="min-width:0;flex:1;">
                         <div class="account-modal-hero-name" id="td-acc-hero-name">admin</div>
-                        <div class="account-modal-hero-sub">Tài khoản đăng nhập hiện tại</div>
+                        <div class="account-modal-hero-sub">Công ty đang đăng nhập</div>
                     </div>
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#f1f5f9;padding:4px;border-radius:10px;">
-                    <button type="button" id="td-acc-tab-username" data-td-acc-tab="username" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.08);">Đổi tên tài khoản</button>
+                    <button type="button" id="td-acc-tab-username" data-td-acc-tab="username" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.08);">Đổi tên công ty</button>
                     <button type="button" id="td-acc-tab-password" data-td-acc-tab="password" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:transparent;color:#64748b;">Đổi mật khẩu</button>
                 </div>
                 <form id="td-rename-form" class="stack-sm">
                     <div>
-                        <label for="td-new-username" class="field-label">Tên tài khoản mới *</label>
-                        <input type="text" id="td-new-username" class="input input-white" autocomplete="username" required minlength="3" maxlength="64" placeholder="Nhập tên tài khoản mới...">
-                        <p class="text-xxs text-muted" style="margin-top:4px;">Từ 3–64 ký tự, không khoảng trắng (chữ, số, ., _, -, @).</p>
+                        <label for="td-new-username" class="field-label">Tên công ty mới *</label>
+                        <input type="text" id="td-new-username" class="input input-white" autocomplete="username" required maxlength="100" placeholder="Nhập tên công ty mới...">
                     </div>
                     <p id="td-rename-error" class="text-xs hidden" style="color:#BE123C;font-weight:600;"></p>
                     <div class="flex-row-wrap" style="justify-content:flex-end;padding-top:0.5rem;border-top:1px solid var(--border-hairline);">
                         <button type="button" data-close-modal="td-account-modal" class="btn btn-white">Hủy</button>
-                        <button type="submit" id="btn-td-save-username" class="btn btn-primary">Lưu tên tài khoản</button>
+                        <button type="submit" id="btn-td-save-username" class="btn btn-primary">Lưu tên công ty</button>
                     </div>
                 </form>
                 <form id="td-chpass-form" class="stack-sm hidden">

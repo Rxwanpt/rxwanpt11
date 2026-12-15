@@ -337,12 +337,12 @@ function applyHrAuthUiState(st) {
 function getAccountInitials(username) {
   const raw = String(username || "").trim();
   if (!raw) return "U";
-  const base = raw.split("@")[0];
-  const parts = base.split(/[._-]+/).filter(Boolean);
+  const base = raw.includes("@") && !raw.includes(" ") ? raw.split("@")[0] : raw;
+  const parts = base.split(/[\s._-]+/).filter(Boolean);
   if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
+    return (Array.from(parts[0])[0] + Array.from(parts[parts.length - 1])[0]).toUpperCase();
   }
-  return base.slice(0, 1).toUpperCase();
+  return Array.from(base)[0].toUpperCase();
 }
 
 function toggleHrAccountMenu(ev) {
@@ -4814,11 +4814,11 @@ function switchHrAuthMode(mode, opts = {}) {
   });
   if (loginForm) loginForm.classList.toggle("hidden", isReg);
   if (regForm) regForm.classList.toggle("hidden", !isReg);
-  if (titleEl) titleEl.textContent = isReg ? "Đăng ký tài khoản" : "Đăng nhập tài khoản";
+  if (titleEl) titleEl.textContent = isReg ? "Đăng ký công ty" : "Đăng nhập";
   if (subEl) {
     subEl.textContent = isReg
-      ? "Mỗi tài khoản tạo ra một không gian web & dữ liệu tách biệt hoàn toàn cho từng công ty."
-      : "Nhập tên đăng nhập và mật khẩu để vào không gian dữ liệu riêng của công ty bạn.";
+      ? "Mỗi công ty có một không gian web & dữ liệu tách biệt hoàn toàn."
+      : "Nhập tên công ty và mật khẩu để vào không gian dữ liệu riêng của công ty bạn.";
   }
   if (noticeEl) {
     if (!isReg && opts.notice) {
@@ -4894,24 +4894,23 @@ async function openHrAccountModal(defaultTab = "username") {
       <span class="account-avatar account-avatar--lg">${esc(initials)}</span>
       <div style="min-width:0;flex:1;">
         <div class="account-modal-hero-name" id="hr-acc-hero-name">${esc(curUser)}</div>
-        <div class="account-modal-hero-sub">Tài khoản đăng nhập hiện tại</div>
+        <div class="account-modal-hero-sub">Công ty đang đăng nhập</div>
       </div>
     </div>
 
     <div class="auth-tabs" role="tablist" style="margin-bottom:14px;">
-      <button type="button" class="auth-tab-btn ${initialTab === "username" ? "active" : ""}" data-acc-tab="username">Đổi tên tài khoản</button>
+      <button type="button" class="auth-tab-btn ${initialTab === "username" ? "active" : ""}" data-acc-tab="username">Đổi tên công ty</button>
       <button type="button" class="auth-tab-btn ${initialTab === "password" ? "active" : ""}" data-acc-tab="password">Đổi mật khẩu</button>
     </div>
 
     <form id="hr-username-form" class="${initialTab === "username" ? "" : "hidden"}" style="display:flex;flex-direction:column;gap:12px;">
       <div class="form-field">
-        <label>Tên tài khoản mới *</label>
-        <input type="text" id="hr-new-username-inp" name="new_username" class="text-input" autocomplete="username" value="${esc(curUser)}" minlength="3" maxlength="64" required placeholder="Nhập tên tài khoản mới..." />
-        <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">Từ 3–64 ký tự, không khoảng trắng (chữ, số, dấu ., _, -, @).</div>
+        <label>Tên công ty mới *</label>
+        <input type="text" id="hr-new-username-inp" name="new_username" class="text-input" autocomplete="username" value="${esc(curUser)}" maxlength="100" required placeholder="Nhập tên công ty mới..." />
       </div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary" id="btn-save-username">Lưu tên tài khoản</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-username">Lưu tên công ty</button>
       </div>
     </form>
 
@@ -4978,8 +4977,8 @@ async function openHrAccountModal(defaultTab = "username") {
     userForm.onsubmit = async (ev) => {
       ev.preventDefault();
       const new_username = String(unameInp ? unameInp.value : "").trim();
-      if (new_username.length < 3) {
-        toast("Tên tài khoản cần ít nhất 3 ký tự", "error");
+      if (!new_username) {
+        toast("Vui lòng nhập tên công ty", "error");
         return;
       }
       const btn = document.getElementById("btn-save-username");
@@ -4992,11 +4991,11 @@ async function openHrAccountModal(defaultTab = "username") {
         });
         applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company || state.company });
         closeModal();
-        toast(`Đã đổi tên tài khoản thành "${res.username}"`, "success");
+        toast(`Đã đổi tên công ty thành "${res.username}"`, "success");
       } catch (err) {
-        toast(err.message || "Không đổi được tên tài khoản", "error");
+        toast(err.message || "Không đổi được tên công ty", "error");
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "Lưu tên tài khoản"; }
+        if (btn) { btn.disabled = false; btn.textContent = "Lưu tên công ty"; }
       }
     };
   }
@@ -5143,8 +5142,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (regForm) {
     regForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      const company_name = (document.getElementById("hr-reg-company")?.value || "").trim();
-      const username = (document.getElementById("hr-reg-user")?.value || "").trim();
+      const companyName = (document.getElementById("hr-reg-user")?.value || "").trim();
       const password = document.getElementById("hr-reg-pass").value;
       const password2 = document.getElementById("hr-reg-pass2").value;
       const errEl = document.getElementById("hr-reg-error");
@@ -5159,30 +5157,30 @@ document.addEventListener("DOMContentLoaded", async () => {
         return;
       }
 
-      if (btn) { btn.disabled = true; btn.textContent = "Đang tạo tài khoản..."; }
+      if (btn) { btn.disabled = true; btn.textContent = "Đang đăng ký..."; }
       try {
         const res = await api("/api/auth/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ company_name, username, password, auto_login: false }),
+          body: JSON.stringify({ company_name: companyName, username: companyName, password, auto_login: false }),
         });
         regForm.reset();
         const loginUserInp = document.getElementById("hr-login-user");
         const loginPassInp = document.getElementById("hr-login-pass");
-        if (loginUserInp) loginUserInp.value = res.username || username;
+        if (loginUserInp) loginUserInp.value = res.username || companyName;
         if (loginPassInp) loginPassInp.value = "";
         switchHrAuthMode("login", {
-          notice: `Đăng ký tài khoản "${res.username || username}" thành công! Hãy nhập mật khẩu để đăng nhập vào hệ thống.`,
+          notice: `Đăng ký "${res.username || companyName}" thành công! Hãy nhập mật khẩu để đăng nhập vào hệ thống.`,
           focusPass: true,
         });
-        toast("Đăng ký tài khoản thành công! Vui lòng đăng nhập.", "success");
+        toast("Đăng ký thành công! Vui lòng đăng nhập.", "success");
       } catch (err) {
         if (errEl) {
-          errEl.textContent = err.message || "Không đăng ký được tài khoản mới";
+          errEl.textContent = err.message || "Không đăng ký được công ty mới";
           errEl.classList.remove("hidden");
         }
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "Đăng ký tài khoản"; }
+        if (btn) { btn.disabled = false; btn.textContent = "Đăng ký công ty"; }
       }
     });
   }

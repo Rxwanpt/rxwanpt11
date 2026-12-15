@@ -393,7 +393,7 @@ def get_app_auth_config(conn_factory: Any) -> Dict[str, Any]:
     env_pass = os.environ.get("HR_ACCESS_PASSWORD", "").strip()
     env_user = os.environ.get("HR_ACCESS_USER", "").strip()
     if env_pass:
-        uname = env_user or DEFAULT_ADMIN_USER
+        uname = env_user or state["db_user"] or DEFAULT_ADMIN_USER
         cred_ver = hashlib.sha256(f"env:{uname.lower()}:{env_pass}".encode("utf-8")).hexdigest()[:12]
         return {
             "company_id": DEFAULT_COMPANY_ID,
@@ -420,7 +420,7 @@ def get_app_auth_config(conn_factory: Any) -> Dict[str, Any]:
             "password_hash": state["db_pass_hash"],
             "company": state["default_company"],
         }
-    uname = env_user or DEFAULT_ADMIN_USER
+    uname = state["db_user"] or env_user or DEFAULT_ADMIN_USER
     cred_ver = hashlib.sha256(f"default:{uname.lower()}:{DEFAULT_ADMIN_PASSWORD}".encode("utf-8")).hexdigest()[:12]
     return {
         "company_id": DEFAULT_COMPANY_ID,
@@ -441,18 +441,18 @@ def verify_app_password(cfg: Dict[str, Any], password_input: str) -> bool:
         return False
     if cfg.get("source") == "db":
         return verify_pin_pbkdf2(p, cfg.get("password_hash", ""))
-    return hmac.compare_digest(p, cfg.get("password_plain", ""))
+    return hmac.compare_digest(p.encode("utf-8"), str(cfg.get("password_plain", "")).encode("utf-8"))
 
 
 def verify_app_credentials(cfg: Dict[str, Any], username_input: str, password_input: str) -> bool:
-    u = str(username_input or "").strip().lower()
+    u = str(username_input or "").strip().casefold()
     pass_ok = verify_app_password(cfg, password_input)
     if not u:
         return pass_ok
-    expected_u = str(cfg.get("username") or "").strip().lower()
+    expected_u = str(cfg.get("username") or "").strip().casefold()
     if not expected_u:
         return False
-    user_ok = hmac.compare_digest(u, expected_u)
+    user_ok = hmac.compare_digest(u.encode("utf-8"), expected_u.encode("utf-8"))
     return bool(user_ok and pass_ok)
 
 
@@ -542,8 +542,16 @@ def authenticate_user_credentials(
             }
         return None
 
-    # 2. Check Company #1 default/env/db admin first if username matches
-    if hmac.compare_digest(u_raw.lower(), str(cfg["username"] or "").strip().lower()):
+    # 2. Check Company #1 default/env/db admin first (accepts username, and when default 'admin' also accepts company name/short_name)
+    c1_candidates = {str(cfg["username"] or "").strip().casefold()}
+    if str(cfg["username"] or "").strip().casefold() == DEFAULT_ADMIN_USER.casefold():
+        c1_comp = cfg.get("company") or {}
+        if c1_comp.get("short_name"):
+            c1_candidates.add(str(c1_comp["short_name"]).strip().casefold())
+        if c1_comp.get("name"):
+            c1_candidates.add(str(c1_comp["name"]).strip().casefold())
+    u_cf_bytes = u_raw.casefold().encode("utf-8")
+    if any(cand and hmac.compare_digest(u_cf_bytes, cand.encode("utf-8")) for cand in c1_candidates):
         if verify_app_password(cfg, pw):
             return {
                 "authenticated": True,
@@ -558,7 +566,7 @@ def authenticate_user_credentials(
                 "company": dict(cfg["company"]),
             }
 
-    # 3. Check registered company_users accounts
+    # 3. Check registered company_users accounts (Unicode case-insensitive)
     conn = conn_factory()
     try:
         row = conn.execute(
@@ -572,6 +580,20 @@ def authenticate_user_credentials(
             """,
             (u_raw,),
         ).fetchone()
+        if not row:
+            target_cf = u_raw.casefold()
+            all_rows = conn.execute(
+                """
+                SELECT u.id as user_id, u.company_id, u.username, u.display_name, u.password_hash, u.role, u.cred_ver,
+                       c.slug, c.name, c.short_name, c.code_prefix, c.address, c.hotline, c.director_name, c.work_hours
+                FROM company_users u
+                JOIN companies c ON u.company_id = c.id
+                """
+            ).fetchall()
+            for r in all_rows:
+                if str(r["username"] or "").strip().casefold() == target_cf:
+                    row = r
+                    break
     finally:
         conn.close()
 
@@ -614,7 +636,9 @@ def sign_session_token(
     ttl_seconds: int = 7 * 86400,
 ) -> str:
     exp = int(time.time()) + ttl_seconds
-    msg = f"appsess2:{int(company_id)}:{int(user_id)}:{username}:{cred_ver}:{exp}"
+    # Base64url-encode username so cookies stay pure ASCII regardless of spaces, colons, or Unicode accents
+    u_b64 = base64.urlsafe_b64encode(str(username).encode("utf-8")).decode("ascii").rstrip("=")
+    msg = f"appsess3:{int(company_id)}:{int(user_id)}:{u_b64}:{cred_ver}:{exp}"
     sig = hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{msg}:{sig}"
 
@@ -640,9 +664,9 @@ def verify_session_token(conn_factory: Any, token: str) -> Optional[Dict[str, An
     if not secret:
         return None
 
-    # v2 multi-company token: appsess2:{company_id}:{user_id}:{username}:{cred_ver}:{exp}:{sig}
-    if len(parts) == 7 and parts[0] == "appsess2":
-        _, cid_str, uid_str, uname, cred_ver, exp_str, sig = parts
+    # v3 (base64url username) & v2 (raw ASCII username) multi-company tokens
+    if len(parts) == 7 and parts[0] in ("appsess3", "appsess2"):
+        prefix, cid_str, uid_str, uname_part, cred_ver, exp_str, sig = parts
         try:
             company_id = int(cid_str)
             user_id = int(uid_str)
@@ -651,7 +675,7 @@ def verify_session_token(conn_factory: Any, token: str) -> Optional[Dict[str, An
             return None
         if exp < int(time.time()):
             return None
-        msg = f"appsess2:{company_id}:{user_id}:{uname}:{cred_ver}:{exp}"
+        msg = f"{prefix}:{company_id}:{user_id}:{uname_part}:{cred_ver}:{exp}"
         expected = hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, expected):
             return None

@@ -58,6 +58,7 @@ from app.mailer import (
 )
 from app.normalizer import normalize_employee_fields, strip_accents_key
 from app.security import (
+    DEFAULT_ADMIN_USER,
     authenticate_user_credentials,
     check_rate_limit,
     get_allowed_cors_origins,
@@ -251,10 +252,14 @@ class CompanyUpdateIn(BaseModel):
     work_hours: str = "Thứ Hai – Thứ Bảy, 08:00 – 17:00"
 
 
+class ChangeUsernameIn(BaseModel):
+    new_username: str
+
+
 class ChangePasswordIn(BaseModel):
     current_password: str
     new_username: str = ""
-    new_password: str
+    new_password: str = ""
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -288,48 +293,57 @@ def auth_status(request: Request):
     }
 
 
+def _validate_account_username(raw_username: str) -> str:
+    uname = re.sub(r"[\r\n\t\x00]+", " ", str(raw_username or "")).strip()
+    if not uname:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập tên công ty")
+    if len(uname) > 100:
+        raise HTTPException(status_code=400, detail="Tên công ty tối đa 100 ký tự")
+    return uname
+
+
+def _company_user_username_exists(conn: Any, username: str, exclude_uid: Optional[int] = None) -> bool:
+    target_cf = str(username or "").strip().casefold()
+    rows = conn.execute("SELECT id, username FROM company_users").fetchall()
+    for r in rows:
+        if exclude_uid is not None and int(r["id"]) == int(exclude_uid):
+            continue
+        if str(r["username"] or "").strip().casefold() == target_cf:
+            return True
+    return False
+
+
 @app.post("/api/auth/register")
 def auth_register(payload: RegisterCompanyIn, request: Request, response: Response):
     check_rate_limit(f"app_register:{get_client_ip(request)}", max_requests=15, window_seconds=300)
-    username = (payload.username or "").strip()
-    if len(username) < 3 or len(username) > 64 or not re.match(r"^[A-Za-z0-9._@-]+$", username):
-        raise HTTPException(
-            status_code=400,
-            detail="Tên đăng nhập cần từ 3–64 ký tự, không khoảng trắng (chỉ gồm chữ, số, ., _, -, @)",
-        )
+    raw_u = (payload.username or "").strip() or (payload.company_name or "").strip()
+    username = _validate_account_username(raw_u)
     password = str(payload.password or "")
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="Mật khẩu phải có ít nhất 6 ký tự")
 
     raw_comp_name = re.sub(r"\s+", " ", (payload.company_name or "")).strip()
-    comp_name = raw_comp_name or f"Công ty {username}"
-    if len(comp_name) < 2:
-        raise HTTPException(status_code=400, detail="Tên công ty cần tối thiểu 2 ký tự")
-
-    short_name = re.sub(r"\s+", " ", (payload.short_name or "")).strip() or raw_comp_name or username
+    comp_name = raw_comp_name or username
+    short_name = re.sub(r"\s+", " ", (payload.short_name or "")).strip() or comp_name
     raw_prefix = re.sub(r"[^A-Za-z0-9-]", "", (payload.code_prefix or "").strip().upper())
     if raw_prefix:
         code_prefix = raw_prefix if raw_prefix.endswith("-") else f"{raw_prefix}-"
     else:
-        code_prefix = derive_code_prefix(raw_comp_name or username)
+        code_prefix = derive_code_prefix(comp_name)
 
     explicit_slug = (payload.company_slug or "").strip()
-    base_slug = slugify_company_name(explicit_slug or raw_comp_name or username)
+    base_slug = slugify_company_name(explicit_slug or comp_name)
     if len(base_slug) < 2:
         base_slug = slugify_company_name(username) or "cong-ty"
 
     default_cfg = get_app_auth_config(get_conn)
-    if username.lower() == str(default_cfg["username"] or "").strip().lower() or username.lower() == "admin":
-        raise HTTPException(status_code=400, detail="Tên đăng nhập này đã được sử dụng, vui lòng chọn tên khác")
+    if username.casefold() == str(default_cfg["username"] or "").strip().casefold():
+        raise HTTPException(status_code=400, detail="Tên công ty này đã được đăng ký, vui lòng chọn tên khác")
 
     conn = get_conn()
     try:
-        dup_user = conn.execute(
-            "SELECT id FROM company_users WHERE LOWER(username)=LOWER(?) LIMIT 1",
-            (username,),
-        ).fetchone()
-        if dup_user:
-            raise HTTPException(status_code=400, detail="Tên đăng nhập này đã tồn tại, vui lòng chọn tên khác")
+        if _company_user_username_exists(conn, username):
+            raise HTTPException(status_code=400, detail="Tên công ty này đã được đăng ký, vui lòng chọn tên khác")
 
         slug = base_slug
         if explicit_slug:
@@ -434,6 +448,96 @@ def auth_logout(response: Response):
     return {"ok": True}
 
 
+@app.post("/api/auth/change-username")
+def auth_change_username(payload: ChangeUsernameIn, request: Request, response: Response):
+    sess = get_authenticated_session(request, get_conn)
+    if not sess:
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập trước khi đổi tên công ty")
+
+    new_user = _validate_account_username(payload.new_username)
+    cid = int(sess["company_id"])
+    uid = int(sess["user_id"])
+
+    if new_user == str(sess["username"] or ""):
+        return {
+            "ok": True,
+            "username": new_user,
+            "source": sess["source"],
+            "company": sess["company"],
+        }
+
+    # Registered multi-company account
+    if uid > 0:
+        conn = get_conn()
+        try:
+            u_row = conn.execute(
+                "SELECT * FROM company_users WHERE id=? AND company_id=?",
+                (uid, cid),
+            ).fetchone()
+            if not u_row:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
+            if new_user.casefold() != str(u_row["username"]).strip().casefold():
+                default_cfg = get_app_auth_config(get_conn)
+                if new_user.casefold() == str(default_cfg["username"] or "").strip().casefold():
+                    raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
+                if _company_user_username_exists(conn, new_user, exclude_uid=uid):
+                    raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
+
+            new_ver = secrets.token_hex(6)
+            conn.execute(
+                "UPDATE company_users SET username=?, display_name=?, cred_ver=? WHERE id=? AND company_id=?",
+                (new_user, new_user, new_ver, uid, cid),
+            )
+            conn.execute(
+                "UPDATE companies SET name=?, short_name=? WHERE id=?",
+                (new_user, new_user, cid),
+            )
+            updated_comp = get_company_by_id(conn, cid) or sess["company"]
+            sec = get_or_create_token_secret(conn)
+            log_audit(conn, new_user, "username_changed", "auth", uid, f"Đổi tên công ty từ {u_row['username']} sang {new_user}", company_id=cid)
+            conn.commit()
+        finally:
+            conn.close()
+
+        invalidate_auth_cache()
+        tok = sign_session_token(sec, cid, uid, new_user, new_ver)
+        _set_session_cookie(response, tok)
+        return {"ok": True, "username": new_user, "source": "account", "company": updated_comp, "token": tok}
+
+    # Company #1 admin (default / db / env-without-HR_ACCESS_USER)
+    if os.environ.get("HR_ACCESS_USER", "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Tên công ty đang được cố định qua biến môi trường HR_ACCESS_USER trên Render.",
+        )
+
+    conn = get_conn()
+    try:
+        if _company_user_username_exists(conn, new_user):
+            raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
+
+        conn.execute(
+            "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'admin_username', ?) "
+            "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
+            (DEFAULT_COMPANY_ID, new_user),
+        )
+        if new_user.casefold() != DEFAULT_ADMIN_USER.casefold():
+            conn.execute(
+                "UPDATE companies SET name=?, short_name=? WHERE id=?",
+                (new_user, new_user, DEFAULT_COMPANY_ID),
+            )
+        log_audit(conn, new_user, "username_changed", "auth", "", f"Đổi tên công ty từ {sess['username']} sang {new_user}", company_id=DEFAULT_COMPANY_ID)
+        conn.commit()
+    finally:
+        conn.close()
+
+    invalidate_auth_cache()
+    new_cfg = get_app_auth_config(get_conn)
+    tok = sign_app_session_token(new_cfg)
+    _set_session_cookie(response, tok)
+    return {"ok": True, "username": new_cfg["username"], "source": new_cfg["source"], "company": new_cfg["company"], "token": tok}
+
+
 @app.post("/api/auth/change-password")
 def auth_change_password(payload: ChangePasswordIn, request: Request, response: Response):
     sess = get_authenticated_session(request, get_conn)
@@ -441,7 +545,8 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
         raise HTTPException(status_code=401, detail="Vui lòng đăng nhập trước khi đổi mật khẩu")
 
     new_pw = str(payload.new_password or "")
-    if len(new_pw) < 6:
+    wants_pw_change = bool(new_pw)
+    if wants_pw_change and len(new_pw) < 6:
         raise HTTPException(status_code=400, detail="Mật khẩu mới phải có ít nhất 6 ký tự")
 
     cid = int(sess["company_id"])
@@ -458,28 +563,29 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
             if not u_row or not verify_pin_pbkdf2(payload.current_password, str(u_row["password_hash"] or "")):
                 raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác")
 
-            new_user = (payload.new_username or u_row["username"]).strip()
-            if len(new_user) < 3 or len(new_user) > 64 or not re.match(r"^[A-Za-z0-9._@-]+$", new_user):
-                raise HTTPException(status_code=400, detail="Tên đăng nhập phải có từ 3–64 ký tự và không chứa khoảng trắng")
-            if new_user.lower() != str(u_row["username"]).lower():
-                default_cfg = get_app_auth_config(get_conn)
-                if new_user.lower() == str(default_cfg["username"] or "").lower() or new_user.lower() == "admin":
-                    raise HTTPException(status_code=400, detail="Tên đăng nhập đã được sử dụng")
-                dup = conn.execute(
-                    "SELECT id FROM company_users WHERE LOWER(username)=LOWER(?) AND id != ?",
-                    (new_user, uid),
-                ).fetchone()
-                if dup:
-                    raise HTTPException(status_code=400, detail="Tên đăng nhập đã được sử dụng")
+            new_user = _validate_account_username(payload.new_username or u_row["username"])
+            wants_user_change = new_user != str(u_row["username"])
+            if not wants_pw_change and not wants_user_change:
+                raise HTTPException(status_code=400, detail="Vui lòng nhập mật khẩu mới (tối thiểu 6 ký tự) hoặc tên công ty mới")
 
-            hashed = hash_pin_pbkdf2(new_pw)
+            if new_user.casefold() != str(u_row["username"]).strip().casefold():
+                default_cfg = get_app_auth_config(get_conn)
+                if new_user.casefold() == str(default_cfg["username"] or "").strip().casefold():
+                    raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
+                if _company_user_username_exists(conn, new_user, exclude_uid=uid):
+                    raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
+
+            hashed = hash_pin_pbkdf2(new_pw) if wants_pw_change else str(u_row["password_hash"])
             new_ver = secrets.token_hex(6)
             conn.execute(
-                "UPDATE company_users SET username=?, password_hash=?, cred_ver=? WHERE id=? AND company_id=?",
-                (new_user, hashed, new_ver, uid, cid),
+                "UPDATE company_users SET username=?, display_name=?, password_hash=?, cred_ver=? WHERE id=? AND company_id=?",
+                (new_user, new_user, hashed, new_ver, uid, cid),
             )
+            if wants_user_change:
+                conn.execute("UPDATE companies SET name=?, short_name=? WHERE id=?", (new_user, new_user, cid))
+            updated_comp = get_company_by_id(conn, cid) or sess["company"]
             sec = get_or_create_token_secret(conn)
-            log_audit(conn, new_user, "password_changed", "auth", uid, "Đổi mật khẩu tài khoản", company_id=cid)
+            log_audit(conn, new_user, "password_changed" if wants_pw_change else "username_changed", "auth", uid, "Cập nhật thông tin tài khoản", company_id=cid)
             conn.commit()
         finally:
             conn.close()
@@ -487,11 +593,11 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
         invalidate_auth_cache()
         tok = sign_session_token(sec, cid, uid, new_user, new_ver)
         _set_session_cookie(response, tok)
-        return {"ok": True, "username": new_user, "source": "account", "company": sess["company"], "token": tok}
+        return {"ok": True, "username": new_user, "source": "account", "company": updated_comp, "token": tok}
 
     # Company #1 default / sync_meta / env admin
     auth_cfg = get_app_auth_config(get_conn)
-    if auth_cfg["source"] == "env":
+    if wants_pw_change and auth_cfg["source"] == "env":
         raise HTTPException(
             status_code=400,
             detail="Mật khẩu đang được cố định qua biến môi trường HR_ACCESS_PASSWORD trên Render — hãy đổi trực tiếp trên Render Environment.",
@@ -499,30 +605,37 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
     if not verify_app_password(auth_cfg, payload.current_password):
         raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác")
 
-    new_user = (payload.new_username or auth_cfg["username"]).strip()
-    if len(new_user) < 3 or any(ch.isspace() for ch in new_user) or ":" in new_user:
-        raise HTTPException(status_code=400, detail="Tên đăng nhập phải có ít nhất 3 ký tự và không chứa khoảng trắng")
+    new_user = _validate_account_username(payload.new_username or auth_cfg["username"])
+    wants_user_change = new_user != str(auth_cfg["username"])
+    if not wants_pw_change and not wants_user_change:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập mật khẩu mới (tối thiểu 6 ký tự) hoặc tên công ty mới")
+    if wants_user_change and os.environ.get("HR_ACCESS_USER", "").strip():
+        raise HTTPException(status_code=400, detail="Tên công ty đang được cố định qua biến môi trường HR_ACCESS_USER trên Render.")
 
     conn = get_conn()
     try:
-        hashed = hash_pin_pbkdf2(new_pw)
-        exec_batch(
-            conn,
-            [
-                (
-                    "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'admin_username', ?) "
-                    "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
-                    (DEFAULT_COMPANY_ID, new_user),
-                ),
+        if wants_user_change and _company_user_username_exists(conn, new_user):
+            raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
+
+        stmts = [
+            (
+                "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'admin_username', ?) "
+                "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
+                (DEFAULT_COMPANY_ID, new_user),
+            ),
+        ]
+        if wants_pw_change:
+            hashed = hash_pin_pbkdf2(new_pw)
+            stmts.extend([
                 (
                     "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'admin_password_hash', ?) "
                     "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
                     (DEFAULT_COMPANY_ID, hashed),
                 ),
                 ("DELETE FROM sync_meta WHERE company_id=? AND key='admin_pin_hash'", (DEFAULT_COMPANY_ID,)),
-            ],
-        )
-        log_audit(conn, new_user, "password_changed", "auth", "", "Đổi mật khẩu đăng nhập hệ thống", company_id=DEFAULT_COMPANY_ID)
+            ])
+        exec_batch(conn, stmts)
+        log_audit(conn, new_user, "password_changed" if wants_pw_change else "username_changed", "auth", "", "Cập nhật thông tin tài khoản hệ thống", company_id=DEFAULT_COMPANY_ID)
         conn.commit()
     finally:
         conn.close()
@@ -531,7 +644,7 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
     new_cfg = get_app_auth_config(get_conn)
     tok = sign_app_session_token(new_cfg)
     _set_session_cookie(response, tok)
-    return {"ok": True, "username": new_cfg["username"], "source": "db", "company": new_cfg["company"], "token": tok}
+    return {"ok": True, "username": new_cfg["username"], "source": new_cfg["source"], "company": new_cfg["company"], "token": tok}
 
 
 @app.get("/api/company")

@@ -61,10 +61,10 @@ function getTdCompanyInfo() {
 function getTdAccountInitials(username) {
     const raw = String(username || "").trim();
     if (!raw) return "U";
-    const base = raw.split("@")[0];
-    const parts = base.split(/[._-]+/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return base.slice(0, 1).toUpperCase();
+    const base = raw.includes("@") && !raw.includes(" ") ? raw.split("@")[0] : raw;
+    const parts = base.split(/[\s._-]+/).filter(Boolean);
+    if (parts.length >= 2) return (Array.from(parts[0])[0] + Array.from(parts[parts.length - 1])[0]).toUpperCase();
+    return Array.from(base)[0].toUpperCase();
 }
 
 function toggleTdAccountMenu(ev) {
@@ -181,18 +181,19 @@ async function handleTdRenameSubmit(e) {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-            if (errEl) { errEl.textContent = data.detail || "Không đổi được tên tài khoản."; errEl.classList.remove("hidden"); }
+            if (errEl) { errEl.textContent = data.detail || "Không đổi được tên công ty."; errEl.classList.remove("hidden"); }
             return;
         }
         serverAuthState.username = data.username || new_username;
         if (data.source) serverAuthState.source = data.source;
+        if (data.company) serverAuthState.company = data.company;
         applyTdCompanyBranding();
         closeModal("td-account-modal");
-        notify(`Đã đổi tên tài khoản thành "${serverAuthState.username}".`);
+        notify(`Đã đổi tên công ty thành "${serverAuthState.username}".`);
     } catch (_) {
         if (errEl) { errEl.textContent = "Không kết nối được máy chủ."; errEl.classList.remove("hidden"); }
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "Lưu tên tài khoản"; }
+        if (btn) { btn.disabled = false; btn.textContent = "Lưu tên công ty"; }
     }
 }
 
@@ -1074,10 +1075,10 @@ function switchTdAuthTab(mode, opts = {}) {
         tabReg.style.color = isReg ? "#0f172a" : "#64748b";
         tabReg.style.boxShadow = isReg ? "0 1px 3px rgba(15,23,42,.08)" : "none";
     }
-    if (titleEl) titleEl.textContent = isReg ? "Đăng ký tài khoản" : "Đăng nhập tài khoản";
+    if (titleEl) titleEl.textContent = isReg ? "Đăng ký công ty" : "Đăng nhập";
     if (subEl) subEl.textContent = isReg
-        ? "Mỗi tài khoản tạo ra một kho dữ liệu tuyển dụng & nhân sự riêng biệt hoàn toàn."
-        : "Nhập tên đăng nhập và mật khẩu để vào kho tuyển dụng riêng của bạn.";
+        ? "Mỗi công ty có một kho dữ liệu tuyển dụng & nhân sự riêng biệt hoàn toàn."
+        : "Nhập tên công ty và mật khẩu để vào kho tuyển dụng riêng của bạn.";
     if (noticeEl) {
         if (!isReg && opts.notice) {
             noticeEl.textContent = opts.notice;
@@ -1174,15 +1175,13 @@ async function handleTdLoginSubmit(e) {
 
 async function handleTdRegisterSubmit(e) {
     e.preventDefault();
-    const compInp = document.getElementById("td-reg-company");
     const userInp = document.getElementById("td-reg-user");
     const passInp = document.getElementById("td-reg-pass");
     const pass2Inp = document.getElementById("td-reg-pass2");
     const errEl = document.getElementById("td-reg-error-msg");
     const btn = document.getElementById("btn-td-register");
 
-    const company_name = (compInp ? compInp.value : "").trim();
-    const username = (userInp ? userInp.value : "").trim();
+    const companyName = (userInp ? userInp.value : "").trim();
     const password = passInp ? passInp.value : "";
     const password2 = pass2Inp ? pass2Inp.value : "";
 
@@ -1197,12 +1196,12 @@ async function handleTdRegisterSubmit(e) {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ company_name, username, password, auto_login: false }),
+            body: JSON.stringify({ company_name: companyName, username: companyName, password, auto_login: false }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
             if (errEl) {
-                errEl.textContent = data.detail || "Không đăng ký được tài khoản mới.";
+                errEl.textContent = data.detail || "Không đăng ký được công ty mới.";
                 errEl.classList.remove("hidden");
             }
             return;
@@ -1210,20 +1209,20 @@ async function handleTdRegisterSubmit(e) {
         if (e.target) e.target.reset();
         const loginUserInp = document.getElementById("login-username-input");
         const loginPassInp = document.getElementById("login-password-input");
-        if (loginUserInp) loginUserInp.value = data.username || username;
+        if (loginUserInp) loginUserInp.value = data.username || companyName;
         if (loginPassInp) loginPassInp.value = "";
         switchTdAuthTab("login", {
-            notice: `Đăng ký tài khoản "${data.username || username}" thành công! Hãy nhập mật khẩu để đăng nhập.`,
+            notice: `Đăng ký "${data.username || companyName}" thành công! Hãy nhập mật khẩu để đăng nhập.`,
             focusPass: true,
         });
-        notify("Đăng ký tài khoản thành công! Vui lòng đăng nhập.");
+        notify("Đăng ký thành công! Vui lòng đăng nhập.");
     } catch (_) {
         if (errEl) {
             errEl.textContent = "Không kết nối được máy chủ.";
             errEl.classList.remove("hidden");
         }
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "Đăng ký tài khoản"; }
+        if (btn) { btn.disabled = false; btn.textContent = "Đăng ký công ty"; }
     }
 }
 
