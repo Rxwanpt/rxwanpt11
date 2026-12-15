@@ -262,6 +262,10 @@ class ChangePasswordIn(BaseModel):
     new_password: str = ""
 
 
+class DeleteAccountIn(BaseModel):
+    current_password: str
+
+
 def _set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key="hr_session",
@@ -337,7 +341,7 @@ def auth_register(payload: RegisterCompanyIn, request: Request, response: Respon
         base_slug = slugify_company_name(username) or "cong-ty"
 
     default_cfg = get_app_auth_config(get_conn)
-    if username.casefold() == str(default_cfg["username"] or "").strip().casefold():
+    if not default_cfg.get("disabled") and username.casefold() == str(default_cfg["username"] or "").strip().casefold():
         raise HTTPException(status_code=400, detail="Tên công ty này đã được đăng ký, vui lòng chọn tên khác")
 
     conn = get_conn()
@@ -478,7 +482,7 @@ def auth_change_username(payload: ChangeUsernameIn, request: Request, response: 
                 raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản")
             if new_user.casefold() != str(u_row["username"]).strip().casefold():
                 default_cfg = get_app_auth_config(get_conn)
-                if new_user.casefold() == str(default_cfg["username"] or "").strip().casefold():
+                if not default_cfg.get("disabled") and new_user.casefold() == str(default_cfg["username"] or "").strip().casefold():
                     raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
                 if _company_user_username_exists(conn, new_user, exclude_uid=uid):
                     raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
@@ -504,13 +508,7 @@ def auth_change_username(payload: ChangeUsernameIn, request: Request, response: 
         _set_session_cookie(response, tok)
         return {"ok": True, "username": new_user, "source": "account", "company": updated_comp, "token": tok}
 
-    # Company #1 admin (default / db / env-without-HR_ACCESS_USER)
-    if os.environ.get("HR_ACCESS_USER", "").strip():
-        raise HTTPException(
-            status_code=400,
-            detail="Tên công ty đang được cố định qua biến môi trường HR_ACCESS_USER trên Render.",
-        )
-
+    # Company #1 admin (saved in DB, taking precedence over any env/default)
     conn = get_conn()
     try:
         if _company_user_username_exists(conn, new_user):
@@ -570,7 +568,7 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
 
             if new_user.casefold() != str(u_row["username"]).strip().casefold():
                 default_cfg = get_app_auth_config(get_conn)
-                if new_user.casefold() == str(default_cfg["username"] or "").strip().casefold():
+                if not default_cfg.get("disabled") and new_user.casefold() == str(default_cfg["username"] or "").strip().casefold():
                     raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
                 if _company_user_username_exists(conn, new_user, exclude_uid=uid):
                     raise HTTPException(status_code=400, detail="Tên công ty này đã được sử dụng")
@@ -595,13 +593,8 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
         _set_session_cookie(response, tok)
         return {"ok": True, "username": new_user, "source": "account", "company": updated_comp, "token": tok}
 
-    # Company #1 default / sync_meta / env admin
+    # Company #1 admin (DB changes always take precedence over env/default)
     auth_cfg = get_app_auth_config(get_conn)
-    if wants_pw_change and auth_cfg["source"] == "env":
-        raise HTTPException(
-            status_code=400,
-            detail="Mật khẩu đang được cố định qua biến môi trường HR_ACCESS_PASSWORD trên Render — hãy đổi trực tiếp trên Render Environment.",
-        )
     if not verify_app_password(auth_cfg, payload.current_password):
         raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác")
 
@@ -609,8 +602,6 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
     wants_user_change = new_user != str(auth_cfg["username"])
     if not wants_pw_change and not wants_user_change:
         raise HTTPException(status_code=400, detail="Vui lòng nhập mật khẩu mới (tối thiểu 6 ký tự) hoặc tên công ty mới")
-    if wants_user_change and os.environ.get("HR_ACCESS_USER", "").strip():
-        raise HTTPException(status_code=400, detail="Tên công ty đang được cố định qua biến môi trường HR_ACCESS_USER trên Render.")
 
     conn = get_conn()
     try:
@@ -624,6 +615,13 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
                 (DEFAULT_COMPANY_ID, new_user),
             ),
         ]
+        if wants_user_change and new_user.casefold() != DEFAULT_ADMIN_USER.casefold():
+            stmts.append(
+                (
+                    "UPDATE companies SET name=?, short_name=? WHERE id=?",
+                    (new_user, new_user, DEFAULT_COMPANY_ID),
+                )
+            )
         if wants_pw_change:
             hashed = hash_pin_pbkdf2(new_pw)
             stmts.extend([
@@ -645,6 +643,69 @@ def auth_change_password(payload: ChangePasswordIn, request: Request, response: 
     tok = sign_app_session_token(new_cfg)
     _set_session_cookie(response, tok)
     return {"ok": True, "username": new_cfg["username"], "source": new_cfg["source"], "company": new_cfg["company"], "token": tok}
+
+
+@app.post("/api/auth/delete-account")
+def auth_delete_account(payload: DeleteAccountIn, request: Request, response: Response):
+    sess = get_authenticated_session(request, get_conn)
+    if not sess:
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập trước khi xóa tài khoản")
+
+    cid = int(sess["company_id"])
+    uid = int(sess["user_id"])
+
+    conn = get_conn()
+    try:
+        if uid > 0:
+            u_row = conn.execute(
+                "SELECT * FROM company_users WHERE id=? AND company_id=?",
+                (uid, cid),
+            ).fetchone()
+            if not u_row or not verify_pin_pbkdf2(payload.current_password, str(u_row["password_hash"] or "")):
+                raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác")
+        else:
+            auth_cfg = get_app_auth_config(get_conn)
+            if not verify_app_password(auth_cfg, payload.current_password):
+                raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác")
+
+        stmts = [
+            ("DELETE FROM payroll WHERE company_id=?", (cid,)),
+            ("DELETE FROM rewards_discipline WHERE company_id=?", (cid,)),
+            ("DELETE FROM kpi_evaluations WHERE company_id=?", (cid,)),
+            ("DELETE FROM hr_requests WHERE company_id=?", (cid,)),
+            ("DELETE FROM attendance WHERE company_id=?", (cid,)),
+            ("DELETE FROM social_insurance WHERE company_id=?", (cid,)),
+            ("DELETE FROM contracts WHERE company_id=?", (cid,)),
+            ("DELETE FROM candidates WHERE company_id=?", (cid,)),
+            ("DELETE FROM resignation_documents WHERE company_id=?", (cid,)),
+            ("DELETE FROM employees WHERE company_id=?", (cid,)),
+            ("DELETE FROM recruitment_candidates WHERE company_id=?", (cid,)),
+            ("DELETE FROM recruitment_bank WHERE company_id=?", (cid,)),
+            ("DELETE FROM recruitment_deleted WHERE company_id=?", (cid,)),
+            ("DELETE FROM recruitment_snapshots WHERE company_id=?", (cid,)),
+            ("DELETE FROM recruitment_settings WHERE company_id=?", (cid,)),
+            ("DELETE FROM audit_logs WHERE company_id=?", (cid,)),
+            ("DELETE FROM sync_meta WHERE company_id=?", (cid,)),
+            ("DELETE FROM company_users WHERE company_id=?", (cid,)),
+            ("DELETE FROM companies WHERE id=?", (cid,)),
+        ]
+        if uid == 0:
+            stmts.append(
+                (
+                    "INSERT INTO system_meta (key, value) VALUES ('default_admin_disabled', '1') "
+                    "ON CONFLICT(key) DO UPDATE SET value='1'",
+                    (),
+                )
+            )
+        exec_batch(conn, stmts)
+        conn.commit()
+    finally:
+        conn.close()
+
+    invalidate_auth_cache()
+    response.delete_cookie(key="hr_session", path="/")
+    response.delete_cookie(key="hr_pin_session", path="/")
+    return {"ok": True, "deleted": True}
 
 
 @app.get("/api/company")

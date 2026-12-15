@@ -592,6 +592,11 @@ def ensure_default_company(conn: Any) -> Dict[str, Any]:
     row = conn.execute("SELECT * FROM companies WHERE id=?", (DEFAULT_COMPANY_ID,)).fetchone()
     if row:
         return dict(row)
+    disabled_row = conn.execute(
+        "SELECT value FROM system_meta WHERE key='default_admin_disabled'"
+    ).fetchone()
+    if disabled_row and str(disabled_row["value"] or "").strip() == "1":
+        return dict(DEFAULT_COMPANY_INFO)
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     conn.execute(
         """

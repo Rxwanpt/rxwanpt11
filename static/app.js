@@ -4884,10 +4884,9 @@ async function logoutHrApp() {
 
 async function openHrAccountModal(defaultTab = "username") {
   const st = await refreshHrAuthUi();
-  const isEnv = st.source === "env";
   const curUser = st.username || "";
   const initials = getAccountInitials(curUser);
-  const initialTab = defaultTab === "password" ? "password" : "username";
+  const initialTab = defaultTab === "password" || defaultTab === "delete" ? defaultTab : "username";
 
   openModal("Quản lý tài khoản", `
     <div class="account-modal-hero">
@@ -4898,9 +4897,10 @@ async function openHrAccountModal(defaultTab = "username") {
       </div>
     </div>
 
-    <div class="auth-tabs" role="tablist" style="margin-bottom:14px;">
+    <div class="auth-tabs auth-tabs--3" role="tablist" style="margin-bottom:14px;">
       <button type="button" class="auth-tab-btn ${initialTab === "username" ? "active" : ""}" data-acc-tab="username">Đổi tên công ty</button>
       <button type="button" class="auth-tab-btn ${initialTab === "password" ? "active" : ""}" data-acc-tab="password">Đổi mật khẩu</button>
+      <button type="button" class="auth-tab-btn auth-tab-btn--danger ${initialTab === "delete" ? "active" : ""}" data-acc-tab="delete">Xóa tài khoản</button>
     </div>
 
     <form id="hr-username-form" class="${initialTab === "username" ? "" : "hidden"}" style="display:flex;flex-direction:column;gap:12px;">
@@ -4915,55 +4915,68 @@ async function openHrAccountModal(defaultTab = "username") {
     </form>
 
     <div id="hr-password-panel" class="${initialTab === "password" ? "" : "hidden"}">
-      ${isEnv ? `
-        <div style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:13px;color:#3730a3;line-height:1.5;">
-          Mật khẩu tài khoản mặc định đang được cố định qua biến môi trường <strong>HR_ACCESS_PASSWORD</strong> trên Render. Để đổi mật khẩu, bạn sửa trực tiếp trong mục Environment của Render.
+      <form id="hr-password-form" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="form-field">
+          <label>Mật khẩu hiện tại *</label>
+          <input type="password" name="current_password" class="text-input" autocomplete="current-password" placeholder="Nhập mật khẩu đang dùng..." required />
         </div>
-        <div class="form-actions" style="margin-top:12px;">
-          <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+        <div class="form-field">
+          <label>Mật khẩu mới (tối thiểu 6 ký tự) *</label>
+          <input type="password" name="new_password" class="text-input" autocomplete="new-password" placeholder="Nhập mật khẩu mới..." minlength="6" required />
         </div>
-      ` : `
-        <form id="hr-password-form" style="display:flex;flex-direction:column;gap:12px;">
-          <div class="form-field">
-            <label>Mật khẩu hiện tại *</label>
-            <input type="password" name="current_password" class="text-input" autocomplete="current-password" placeholder="Nhập mật khẩu đang dùng..." required />
-          </div>
-          <div class="form-field">
-            <label>Mật khẩu mới (tối thiểu 6 ký tự) *</label>
-            <input type="password" name="new_password" class="text-input" autocomplete="new-password" placeholder="Nhập mật khẩu mới..." minlength="6" required />
-          </div>
-          <div class="form-field">
-            <label>Nhập lại mật khẩu mới *</label>
-            <input type="password" name="confirm_password" class="text-input" autocomplete="new-password" placeholder="Nhập lại để xác nhận..." minlength="6" required />
-          </div>
-          <div class="form-actions">
-            <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-            <button type="submit" class="btn btn-primary" id="btn-save-password">Cập nhật mật khẩu</button>
-          </div>
-        </form>
-      `}
+        <div class="form-field">
+          <label>Nhập lại mật khẩu mới *</label>
+          <input type="password" name="confirm_password" class="text-input" autocomplete="new-password" placeholder="Nhập lại để xác nhận..." minlength="6" required />
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-password">Cập nhật mật khẩu</button>
+        </div>
+      </form>
     </div>
-  `, 460);
+
+    <div id="hr-delete-panel" class="${initialTab === "delete" ? "" : "hidden"}">
+      <div style="padding:12px 14px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;font-size:12.5px;color:#991b1b;line-height:1.55;margin-bottom:12px;">
+        <strong>Cảnh báo:</strong> Xóa vĩnh viễn tài khoản <strong>${esc(curUser)}</strong> và toàn bộ dữ liệu liên quan (nhân sự, hợp đồng, chấm công, đơn từ, KPI, lương, tuyển dụng). Không ảnh hưởng các công ty khác và <strong>không thể khôi phục</strong>.
+      </div>
+      <form id="hr-delete-form" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="form-field">
+          <label>Nhập mật khẩu hiện tại để xác nhận xóa *</label>
+          <input type="password" name="current_password" class="text-input" autocomplete="current-password" placeholder="Nhập mật khẩu của tài khoản này..." required />
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+          <button type="submit" class="btn btn-danger" id="btn-delete-account">Xóa vĩnh viễn tài khoản</button>
+        </div>
+      </form>
+    </div>
+  `, 480);
 
   const userForm = document.getElementById("hr-username-form");
   const passPanel = document.getElementById("hr-password-panel");
   const passForm = document.getElementById("hr-password-form");
+  const delPanel = document.getElementById("hr-delete-panel");
+  const delForm = document.getElementById("hr-delete-form");
   const unameInp = document.getElementById("hr-new-username-inp");
 
   const setAccTab = (tab) => {
-    const isPw = tab === "password";
+    const active = tab === "password" || tab === "delete" ? tab : "username";
     document.querySelectorAll("[data-acc-tab]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.accTab === (isPw ? "password" : "username"));
+      b.classList.toggle("active", b.dataset.accTab === active);
     });
-    if (userForm) userForm.classList.toggle("hidden", isPw);
-    if (passPanel) passPanel.classList.toggle("hidden", !isPw);
+    if (userForm) userForm.classList.toggle("hidden", active !== "username");
+    if (passPanel) passPanel.classList.toggle("hidden", active !== "password");
+    if (delPanel) delPanel.classList.toggle("hidden", active !== "delete");
     setTimeout(() => {
-      if (!isPw && unameInp) {
+      if (active === "username" && unameInp) {
         unameInp.focus();
         unameInp.select();
-      } else if (isPw && passForm) {
+      } else if (active === "password" && passForm) {
         const firstPw = passForm.querySelector('input[name="current_password"]');
         if (firstPw) firstPw.focus();
+      } else if (active === "delete" && delForm) {
+        const firstDel = delForm.querySelector('input[name="current_password"]');
+        if (firstDel) firstDel.focus();
       }
     }, 30);
   };
@@ -5033,6 +5046,49 @@ async function openHrAccountModal(defaultTab = "username") {
         toast(err.message || "Không đổi được mật khẩu", "error");
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = "Cập nhật mật khẩu"; }
+      }
+    };
+  }
+
+  if (delForm) {
+    delForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(delForm);
+      const cur = String(fd.get("current_password") || "");
+      if (!cur) {
+        toast("Vui lòng nhập mật khẩu hiện tại để xác nhận", "error");
+        return;
+      }
+      if (!window.confirm(`Bạn chắc chắn muốn xóa vĩnh viễn tài khoản "${curUser}" cùng toàn bộ dữ liệu không?`)) {
+        return;
+      }
+      const btn = document.getElementById("btn-delete-account");
+      if (btn) { btn.disabled = true; btn.textContent = "Đang xóa..."; }
+      try {
+        await api("/api/auth/delete-account", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ current_password: cur }),
+        });
+        closeModal();
+        invalidateApiCache();
+        state.employees = [];
+        state.employeesLoaded = false;
+        state.kpiMonths = [];
+        state.initialDash = null;
+        state.company = null;
+        state.auth = { authenticated: false, username: "", source: "default" };
+        applyHrAuthUiState(state.auth);
+        const content = document.getElementById("content-area");
+        if (content) content.innerHTML = "";
+        const loginUserInp = document.getElementById("hr-login-user");
+        if (loginUserInp) loginUserInp.value = "";
+        showHrLoginScreen("login");
+        toast(`Đã xóa vĩnh viễn tài khoản "${curUser}"`, "info");
+      } catch (err) {
+        toast(err.message || "Không xóa được tài khoản", "error");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Xóa vĩnh viễn tài khoản"; }
       }
     };
   }

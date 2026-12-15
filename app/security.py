@@ -296,6 +296,7 @@ _AUTH_CACHE: Dict[str, Any] = {
     "key": None,
     "db_user": "",
     "db_pass_hash": "",
+    "default_disabled": False,
     "secret": "",
     "default_company": None,
     "users": {},
@@ -316,6 +317,7 @@ def invalidate_auth_cache() -> None:
         _AUTH_CACHE["ts"] = 0.0
         _AUTH_CACHE["db_user"] = ""
         _AUTH_CACHE["db_pass_hash"] = ""
+        _AUTH_CACHE["default_disabled"] = False
         _AUTH_CACHE["secret"] = ""
         _AUTH_CACHE["default_company"] = None
         _AUTH_CACHE["users"] = {}
@@ -352,6 +354,7 @@ def _get_cached_auth_db_state(conn_factory: Any) -> Dict[str, Any]:
             return {
                 "db_user": str(_AUTH_CACHE["db_user"]),
                 "db_pass_hash": str(_AUTH_CACHE["db_pass_hash"]),
+                "default_disabled": bool(_AUTH_CACHE["default_disabled"]),
                 "secret": str(_AUTH_CACHE["secret"]),
                 "default_company": dict(_AUTH_CACHE["default_company"]),
             }
@@ -363,6 +366,10 @@ def _get_cached_auth_db_state(conn_factory: Any) -> Dict[str, Any]:
             (DEFAULT_COMPANY_ID,),
         ).fetchall()
         meta = {str(r["key"]): str(r["value"] or "") for r in rows}
+        dis_row = conn.execute(
+            "SELECT value FROM system_meta WHERE key='default_admin_disabled'"
+        ).fetchone()
+        default_disabled = bool(dis_row and str(dis_row["value"] or "").strip() == "1")
         sec = get_or_create_token_secret(conn)
         comp = _serialize_company(ensure_default_company(conn))
         db_user = meta.get("admin_username", "").strip()
@@ -377,56 +384,61 @@ def _get_cached_auth_db_state(conn_factory: Any) -> Dict[str, Any]:
         _AUTH_CACHE["key"] = db_key
         _AUTH_CACHE["db_user"] = db_user
         _AUTH_CACHE["db_pass_hash"] = db_pass_hash
+        _AUTH_CACHE["default_disabled"] = default_disabled
         _AUTH_CACHE["secret"] = sec
         _AUTH_CACHE["default_company"] = comp
     return {
         "db_user": db_user,
         "db_pass_hash": db_pass_hash,
+        "default_disabled": default_disabled,
         "secret": sec,
         "default_company": dict(comp),
     }
 
 
 def get_app_auth_config(conn_factory: Any) -> Dict[str, Any]:
-    """Resolve Company #1 default admin credentials (env > DB > default) plus global signing secret."""
+    """Resolve Company #1 admin credentials (DB > env > default) plus global signing secret."""
     state = _get_cached_auth_db_state(conn_factory)
     env_pass = os.environ.get("HR_ACCESS_PASSWORD", "").strip()
     env_user = os.environ.get("HR_ACCESS_USER", "").strip()
-    if env_pass:
-        uname = env_user or state["db_user"] or DEFAULT_ADMIN_USER
-        cred_ver = hashlib.sha256(f"env:{uname.lower()}:{env_pass}".encode("utf-8")).hexdigest()[:12]
-        return {
-            "company_id": DEFAULT_COMPANY_ID,
-            "user_id": 0,
-            "username": uname,
-            "source": "env",
-            "secret": state["secret"],
-            "cred_ver": cred_ver,
-            "password_plain": env_pass,
-            "password_hash": "",
-            "company": state["default_company"],
-        }
+    uname = state["db_user"] or env_user or DEFAULT_ADMIN_USER
+    disabled = bool(state["default_disabled"])
+
     if state["db_pass_hash"]:
-        uname = state["db_user"] or env_user or DEFAULT_ADMIN_USER
-        cred_ver = hashlib.sha256(f"db:{uname.lower()}:{state['db_pass_hash']}".encode("utf-8")).hexdigest()[:12]
+        cred_ver = hashlib.sha256(f"db:{uname.casefold()}:{state['db_pass_hash']}".encode("utf-8")).hexdigest()[:12]
         return {
             "company_id": DEFAULT_COMPANY_ID,
             "user_id": 0,
             "username": uname,
             "source": "db",
+            "disabled": disabled,
             "secret": state["secret"],
             "cred_ver": cred_ver,
             "password_plain": "",
             "password_hash": state["db_pass_hash"],
             "company": state["default_company"],
         }
-    uname = state["db_user"] or env_user or DEFAULT_ADMIN_USER
-    cred_ver = hashlib.sha256(f"default:{uname.lower()}:{DEFAULT_ADMIN_PASSWORD}".encode("utf-8")).hexdigest()[:12]
+    if env_pass:
+        cred_ver = hashlib.sha256(f"env:{uname.casefold()}:{env_pass}".encode("utf-8")).hexdigest()[:12]
+        return {
+            "company_id": DEFAULT_COMPANY_ID,
+            "user_id": 0,
+            "username": uname,
+            "source": "env",
+            "disabled": disabled,
+            "secret": state["secret"],
+            "cred_ver": cred_ver,
+            "password_plain": env_pass,
+            "password_hash": "",
+            "company": state["default_company"],
+        }
+    cred_ver = hashlib.sha256(f"default:{uname.casefold()}:{DEFAULT_ADMIN_PASSWORD}".encode("utf-8")).hexdigest()[:12]
     return {
         "company_id": DEFAULT_COMPANY_ID,
         "user_id": 0,
         "username": uname,
         "source": "default",
+        "disabled": disabled,
         "secret": state["secret"],
         "cred_ver": cred_ver,
         "password_plain": DEFAULT_ADMIN_PASSWORD,
@@ -527,7 +539,7 @@ def authenticate_user_credentials(
 
     # 1. Password-only login (backward compatibility for Company #1)
     if not u_raw:
-        if verify_app_password(cfg, pw):
+        if not cfg.get("disabled") and verify_app_password(cfg, pw):
             return {
                 "authenticated": True,
                 "company_id": DEFAULT_COMPANY_ID,
@@ -543,28 +555,29 @@ def authenticate_user_credentials(
         return None
 
     # 2. Check Company #1 default/env/db admin first (accepts username, and when default 'admin' also accepts company name/short_name)
-    c1_candidates = {str(cfg["username"] or "").strip().casefold()}
-    if str(cfg["username"] or "").strip().casefold() == DEFAULT_ADMIN_USER.casefold():
-        c1_comp = cfg.get("company") or {}
-        if c1_comp.get("short_name"):
-            c1_candidates.add(str(c1_comp["short_name"]).strip().casefold())
-        if c1_comp.get("name"):
-            c1_candidates.add(str(c1_comp["name"]).strip().casefold())
-    u_cf_bytes = u_raw.casefold().encode("utf-8")
-    if any(cand and hmac.compare_digest(u_cf_bytes, cand.encode("utf-8")) for cand in c1_candidates):
-        if verify_app_password(cfg, pw):
-            return {
-                "authenticated": True,
-                "company_id": DEFAULT_COMPANY_ID,
-                "user_id": 0,
-                "username": cfg["username"],
-                "display_name": cfg["username"],
-                "role": "admin",
-                "source": cfg["source"],
-                "cred_ver": cfg["cred_ver"],
-                "secret": cfg["secret"],
-                "company": dict(cfg["company"]),
-            }
+    if not cfg.get("disabled"):
+        c1_candidates = {str(cfg["username"] or "").strip().casefold()}
+        if str(cfg["username"] or "").strip().casefold() == DEFAULT_ADMIN_USER.casefold():
+            c1_comp = cfg.get("company") or {}
+            if c1_comp.get("short_name"):
+                c1_candidates.add(str(c1_comp["short_name"]).strip().casefold())
+            if c1_comp.get("name"):
+                c1_candidates.add(str(c1_comp["name"]).strip().casefold())
+        u_cf_bytes = u_raw.casefold().encode("utf-8")
+        if any(cand and hmac.compare_digest(u_cf_bytes, cand.encode("utf-8")) for cand in c1_candidates):
+            if verify_app_password(cfg, pw):
+                return {
+                    "authenticated": True,
+                    "company_id": DEFAULT_COMPANY_ID,
+                    "user_id": 0,
+                    "username": cfg["username"],
+                    "display_name": cfg["username"],
+                    "role": "admin",
+                    "source": cfg["source"],
+                    "cred_ver": cfg["cred_ver"],
+                    "secret": cfg["secret"],
+                    "company": dict(cfg["company"]),
+                }
 
     # 3. Check registered company_users accounts (Unicode case-insensitive)
     conn = conn_factory()
@@ -681,7 +694,7 @@ def verify_session_token(conn_factory: Any, token: str) -> Optional[Dict[str, An
             return None
 
         if user_id == 0:
-            if company_id != DEFAULT_COMPANY_ID:
+            if company_id != DEFAULT_COMPANY_ID or cfg.get("disabled"):
                 return None
             if not hmac.compare_digest(cred_ver, str(cfg.get("cred_ver") or "")):
                 return None

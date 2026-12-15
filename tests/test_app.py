@@ -1289,26 +1289,43 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
             )
             self.assertEqual(anon.get("/api/employees").status_code, 200)
 
-            # Verify HR_ACCESS_PASSWORD env override enforces immediately (password-only login)
+            # Clear DB creds first to test HR_ACCESS_USER / HR_ACCESS_PASSWORD as initial Render env defaults
+            conn = db_mod.get_conn()
+            try:
+                conn.execute("DELETE FROM sync_meta WHERE key IN ('admin_username', 'admin_password_hash')")
+                conn.commit()
+            finally:
+                conn.close()
             with mock.patch.dict(os.environ, {"HR_ACCESS_USER": "ceo", "HR_ACCESS_PASSWORD": "EnvPass2026!"}):
                 invalidate_auth_cache()
                 anon2 = TestClient(fastapi_app)
                 self.assertEqual(anon2.get("/api/candidates").status_code, 401)
                 self.assertEqual(
-                    anon2.post("/api/auth/login", json={"password": "EnvPass2026!"}).status_code,
+                    anon2.post("/api/auth/login", json={"username": "ceo", "password": "EnvPass2026!"}).status_code,
                     200,
                 )
                 self.assertEqual(anon2.get("/api/candidates").status_code, 200)
-                # Cannot overwrite env-managed credentials via web API
+                # Web UI can freely override env-seeded company name & password without touching Render!
+                env_ren = anon2.post("/api/auth/change-username", json={"new_username": "CEO Đông Nam"})
+                self.assertEqual(env_ren.status_code, 200, env_ren.text)
+                self.assertEqual(env_ren.json()["username"], "CEO Đông Nam")
                 env_chg = anon2.post(
                     "/api/auth/change-password",
                     json={"current_password": "EnvPass2026!", "new_password": "Other2026!"},
                 )
-                self.assertEqual(env_chg.status_code, 400)
+                self.assertEqual(env_chg.status_code, 200, env_chg.text)
+                self.assertEqual(env_chg.json()["source"], "db")
+                anon2.post("/api/auth/logout")
+                self.assertEqual(anon2.post("/api/auth/login", json={"username": "CEO Đông Nam", "password": "EnvPass2026!"}).status_code, 401)
+                self.assertEqual(anon2.post("/api/auth/login", json={"username": "CEO Đông Nam", "password": "Other2026!"}).status_code, 200)
         finally:
             conn = db_mod.get_conn()
             try:
                 conn.execute("DELETE FROM sync_meta WHERE key IN ('admin_username', 'admin_password_hash')")
+                conn.execute(
+                    "UPDATE companies SET name=?, short_name=? WHERE id=1",
+                    (db_mod.DEFAULT_COMPANY_INFO["name"], db_mod.DEFAULT_COMPANY_INFO["short_name"]),
+                )
                 conn.commit()
             finally:
                 conn.close()
@@ -1754,6 +1771,22 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(c3.post("/api/auth/login", json={"username": "công ty số 3: hcm", "password": "Password03!"}).status_code, 200)
         self.assertEqual(c3.get("/api/employees").status_code, 200)
 
+        # Delete account (wrong password rejected; correct password deletes account + its data without touching Company 1)
+        c3.post("/api/employees", json={"full_name": "NV Sắp Xóa", "department": "Kinh doanh", "position": "NV"})
+        self.assertEqual(c3.post("/api/auth/delete-account", json={"current_password": "WrongPassword"}).status_code, 400)
+        del3 = c3.post("/api/auth/delete-account", json={"current_password": "Password03!"})
+        self.assertEqual(del3.status_code, 200, del3.text)
+        self.assertTrue(del3.json()["deleted"])
+        self.assertEqual(c3.get("/api/employees").status_code, 401)
+        self.assertEqual(c3.post("/api/auth/login", json={"username": "Công ty Số 3: HCM", "password": "Password03!"}).status_code, 401)
+        # Company 1's employees are still 100% untouched after Company 3 is deleted
+        self.assertEqual(len(self.client.get("/api/employees").json()), 2)
+        # Deleted company name is freed up and can be registered again cleanly
+        rereg3 = c3.post("/api/auth/register", json={"username": "Công ty Số 3: HCM", "password": "NewPass03!"})
+        self.assertEqual(rereg3.status_code, 200, rereg3.text)
+        self.assertEqual(c3.get("/api/employees").json(), [])
+        self.assertEqual(c3.post("/api/auth/delete-account", json={"current_password": "NewPass03!"}).status_code, 200)
+
         # Company #1 admin can also rename freely (Vietnamese with spaces & 1-char), then restore
         ren1 = c1_fresh.post("/api/auth/change-username", json={"new_username": "Auto Đông Nam"})
         self.assertEqual(ren1.status_code, 200, ren1.text)
@@ -1763,13 +1796,14 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(c1_fresh.get("/api/auth/status").json()["username"], "A")
         self.assertEqual(c1_fresh.post("/api/auth/change-username", json={"new_username": DEFAULT_ADMIN_USER}).status_code, 200)
 
-        # Verify BOTH / and /tuyen-dung/ serve the unified Tên công ty UI with no-cache
+        # Verify BOTH / and /tuyen-dung/ serve the unified Tên công ty + delete account UI with no-cache
         hr_page = c3.get("/")
         self.assertEqual(hr_page.status_code, 200)
         self.assertIn("hr-login-user", hr_page.text)
         self.assertIn("hr-register-form", hr_page.text)
         self.assertNotIn("hr-reg-company", hr_page.text)
         self.assertIn("account-pill", hr_page.text)
+        self.assertIn("Xóa tài khoản", hr_page.text)
         self.assertIn("no-cache", hr_page.headers.get("cache-control", ""))
 
         td_page = c3.get("/tuyen-dung/")
@@ -1778,6 +1812,8 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertIn("td-register-form", td_page.text)
         self.assertNotIn("td-reg-company", td_page.text)
         self.assertIn("account-pill", td_page.text)
+        self.assertIn("Xóa tài khoản", td_page.text)
+        self.assertNotIn("HR_ACCESS_PASSWORD", td_page.text)
         self.assertIn("no-cache", td_page.headers.get("cache-control", ""))
 
     def test_23_legacy_v1_database_auto_migration(self):

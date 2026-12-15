@@ -9,11 +9,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="styles.css?v=20261215_6">
+    <link rel="stylesheet" href="styles.css?v=20261215_7">
     <script src="config.js?v=20261202_8" defer></script>
     <script src="data.js?v=20261202_8" defer></script>
     <script src="sync_pin.js?v=20261202_8" defer></script>
-    <script src="app.js?v=20261215_6" defer></script>
+    <script src="app.js?v=20261215_7" defer></script>
 </head>
 <body>
     <div id="toast-container" class="toast-container no-print" aria-live="polite"></div>
@@ -96,7 +96,11 @@
                             <span>Đổi mật khẩu</span>
                         </button>
                         <div class="account-dropdown-sep"></div>
-                        <button type="button" class="account-dropdown-item account-dropdown-item--danger" id="btn-td-logout" role="menuitem">
+                        <button type="button" class="account-dropdown-item account-dropdown-item--danger" id="btn-td-delete-acc" role="menuitem">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                            <span>Xóa tài khoản</span>
+                        </button>
+                        <button type="button" class="account-dropdown-item" id="btn-td-logout" role="menuitem">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                             <span>Đăng xuất</span>
                         </button>
@@ -1133,9 +1137,9 @@
         </div>
     </div>
 
-    <!-- Modal Quản lý tài khoản (Đổi tên công ty & Đổi mật khẩu) -->
+    <!-- Modal Quản lý tài khoản (Đổi tên công ty, Đổi mật khẩu & Xóa tài khoản) -->
     <div id="td-account-modal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true">
-        <div class="modal-box" style="max-width:440px;">
+        <div class="modal-box" style="max-width:460px;">
             <div class="modal-head">
                 <h3 class="h3-title">Quản lý tài khoản</h3>
                 <button type="button" data-close-modal="td-account-modal" class="modal-close-btn" aria-label="Đóng">✕</button>
@@ -1148,9 +1152,10 @@
                         <div class="account-modal-hero-sub">Công ty đang đăng nhập</div>
                     </div>
                 </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#f1f5f9;padding:4px;border-radius:10px;">
-                    <button type="button" id="td-acc-tab-username" data-td-acc-tab="username" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.08);">Đổi tên công ty</button>
-                    <button type="button" id="td-acc-tab-password" data-td-acc-tab="password" style="border:none;padding:7px 10px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;background:transparent;color:#64748b;">Đổi mật khẩu</button>
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:#f1f5f9;padding:4px;border-radius:10px;">
+                    <button type="button" id="td-acc-tab-username" data-td-acc-tab="username" style="border:none;padding:7px 8px;border-radius:8px;font-weight:600;font-size:12.5px;cursor:pointer;background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.08);">Đổi tên công ty</button>
+                    <button type="button" id="td-acc-tab-password" data-td-acc-tab="password" style="border:none;padding:7px 8px;border-radius:8px;font-weight:600;font-size:12.5px;cursor:pointer;background:transparent;color:#64748b;">Đổi mật khẩu</button>
+                    <button type="button" id="td-acc-tab-delete" data-td-acc-tab="delete" style="border:none;padding:7px 8px;border-radius:8px;font-weight:600;font-size:12.5px;cursor:pointer;background:transparent;color:#dc2626;">Xóa tài khoản</button>
                 </div>
                 <form id="td-rename-form" class="stack-sm">
                     <div>
@@ -1164,9 +1169,6 @@
                     </div>
                 </form>
                 <form id="td-chpass-form" class="stack-sm hidden">
-                    <div id="td-chpass-env-note" class="hidden" style="padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px;font-size:12.5px;color:#3730a3;line-height:1.5;">
-                        Mật khẩu tài khoản mặc định đang được cố định qua biến môi trường <strong>HR_ACCESS_PASSWORD</strong> trên Render.
-                    </div>
                     <div id="td-chpass-fields" class="stack-sm">
                         <div>
                             <label for="td-cur-pass" class="field-label">Mật khẩu hiện tại *</label>
@@ -1185,6 +1187,20 @@
                     <div class="flex-row-wrap" style="justify-content:flex-end;padding-top:0.5rem;border-top:1px solid var(--border-hairline);">
                         <button type="button" data-close-modal="td-account-modal" class="btn btn-white">Hủy</button>
                         <button type="submit" id="btn-td-save-pass" class="btn btn-primary">Cập nhật mật khẩu</button>
+                    </div>
+                </form>
+                <form id="td-delete-form" class="stack-sm hidden">
+                    <div style="padding:12px 14px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;font-size:12.5px;color:#991b1b;line-height:1.55;">
+                        <strong>Cảnh báo:</strong> Xóa vĩnh viễn tài khoản <strong id="td-delete-acc-name"></strong> và toàn bộ dữ liệu liên quan (nhân sự, hợp đồng, chấm công, đơn từ, KPI, lương, tuyển dụng). Không ảnh hưởng các công ty khác và <strong>không thể khôi phục</strong>.
+                    </div>
+                    <div>
+                        <label for="td-del-pass" class="field-label">Nhập mật khẩu hiện tại để xác nhận xóa *</label>
+                        <input type="password" id="td-del-pass" class="input input-white" autocomplete="current-password" required placeholder="Nhập mật khẩu của tài khoản này...">
+                    </div>
+                    <p id="td-delete-error" class="text-xs hidden" style="color:#BE123C;font-weight:600;"></p>
+                    <div class="flex-row-wrap" style="justify-content:flex-end;padding-top:0.5rem;border-top:1px solid var(--border-hairline);">
+                        <button type="button" data-close-modal="td-account-modal" class="btn btn-white">Hủy</button>
+                        <button type="submit" id="btn-td-confirm-delete" class="btn" style="background:#dc2626;color:#fff;border-color:#dc2626;">Xóa vĩnh viễn tài khoản</button>
                     </div>
                 </form>
             </div>

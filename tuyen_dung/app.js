@@ -110,33 +110,34 @@ function applyTdCompanyBranding() {
 }
 
 function switchTdAccountModalTab(tab) {
-    const isPw = tab === "password";
-    const tU = document.getElementById("td-acc-tab-username");
-    const tP = document.getElementById("td-acc-tab-password");
-    const fU = document.getElementById("td-rename-form");
-    const fP = document.getElementById("td-chpass-form");
-    if (tU) {
-        tU.style.background = isPw ? "transparent" : "#fff";
-        tU.style.color = isPw ? "#64748b" : "#0f172a";
-        tU.style.boxShadow = isPw ? "none" : "0 1px 3px rgba(15,23,42,.08)";
-    }
-    if (tP) {
-        tP.style.background = isPw ? "#fff" : "transparent";
-        tP.style.color = isPw ? "#0f172a" : "#64748b";
-        tP.style.boxShadow = isPw ? "0 1px 3px rgba(15,23,42,.08)" : "none";
-    }
-    if (fU) fU.classList.toggle("hidden", isPw);
-    if (fP) fP.classList.toggle("hidden", !isPw);
-    const e1 = document.getElementById("td-rename-error");
-    const e2 = document.getElementById("td-chpass-error");
-    if (e1) { e1.textContent = ""; e1.classList.add("hidden"); }
-    if (e2) { e2.textContent = ""; e2.classList.add("hidden"); }
+    const active = tab === "password" || tab === "delete" ? tab : "username";
+    const tabs = [
+        { key: "username", btn: document.getElementById("td-acc-tab-username"), form: document.getElementById("td-rename-form"), danger: false },
+        { key: "password", btn: document.getElementById("td-acc-tab-password"), form: document.getElementById("td-chpass-form"), danger: false },
+        { key: "delete", btn: document.getElementById("td-acc-tab-delete"), form: document.getElementById("td-delete-form"), danger: true },
+    ];
+    tabs.forEach(item => {
+        const isAct = item.key === active;
+        if (item.btn) {
+            item.btn.style.background = isAct ? "#fff" : "transparent";
+            item.btn.style.color = isAct ? (item.danger ? "#dc2626" : "#0f172a") : (item.danger ? "#dc2626" : "#64748b");
+            item.btn.style.boxShadow = isAct ? "0 1px 3px rgba(15,23,42,.08)" : "none";
+        }
+        if (item.form) item.form.classList.toggle("hidden", !isAct);
+    });
+    ["td-rename-error", "td-chpass-error", "td-delete-error"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.textContent = ""; el.classList.add("hidden"); }
+    });
     setTimeout(() => {
-        if (!isPw) {
+        if (active === "username") {
             const inp = document.getElementById("td-new-username");
             if (inp) { inp.focus(); inp.select(); }
-        } else {
+        } else if (active === "password") {
             const inp = document.getElementById("td-cur-pass");
+            if (inp) inp.focus();
+        } else if (active === "delete") {
+            const inp = document.getElementById("td-del-pass");
             if (inp) inp.focus();
         }
     }, 30);
@@ -145,21 +146,18 @@ function switchTdAccountModalTab(tab) {
 function openTdAccountModal(defaultTab = "username") {
     closeTdAccountMenu();
     const uname = (serverAuthState && serverAuthState.username) || "";
-    const isEnv = serverAuthState && serverAuthState.source === "env";
     const heroName = document.getElementById("td-acc-hero-name");
     const heroAv = document.getElementById("td-acc-hero-avatar");
+    const delName = document.getElementById("td-delete-acc-name");
     const newUInp = document.getElementById("td-new-username");
-    const envNote = document.getElementById("td-chpass-env-note");
-    const pwFields = document.getElementById("td-chpass-fields");
-    const pwSubmit = document.getElementById("btn-td-save-pass");
     const pwForm = document.getElementById("td-chpass-form");
+    const delForm = document.getElementById("td-delete-form");
     if (heroName) heroName.textContent = uname || "admin";
     if (heroAv) heroAv.textContent = getTdAccountInitials(uname);
+    if (delName) delName.textContent = uname || "này";
     if (newUInp) newUInp.value = uname;
     if (pwForm) pwForm.reset();
-    if (envNote) envNote.classList.toggle("hidden", !isEnv);
-    if (pwFields) pwFields.classList.toggle("hidden", isEnv);
-    if (pwSubmit) pwSubmit.classList.toggle("hidden", isEnv);
+    if (delForm) delForm.reset();
     openModal("td-account-modal");
     switchTdAccountModalTab(defaultTab);
 }
@@ -233,6 +231,53 @@ async function handleTdChangePassSubmit(e) {
         if (errEl) { errEl.textContent = "Không kết nối được máy chủ."; errEl.classList.remove("hidden"); }
     } finally {
         if (btn) { btn.disabled = false; btn.textContent = "Cập nhật mật khẩu"; }
+    }
+}
+
+async function handleTdDeleteAccountSubmit(e) {
+    e.preventDefault();
+    const cur = (document.getElementById("td-del-pass") || {}).value || "";
+    const errEl = document.getElementById("td-delete-error");
+    const btn = document.getElementById("btn-td-confirm-delete");
+    const uname = (serverAuthState && serverAuthState.username) || "";
+    if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
+    if (!cur) {
+        if (errEl) { errEl.textContent = "Vui lòng nhập mật khẩu hiện tại để xác nhận."; errEl.classList.remove("hidden"); }
+        return;
+    }
+    if (!window.confirm(`Bạn chắc chắn muốn xóa vĩnh viễn tài khoản "${uname}" cùng toàn bộ dữ liệu không?`)) {
+        return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "Đang xóa..."; }
+    try {
+        const res = await fetch("/api/auth/delete-account", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ current_password: cur }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            if (errEl) { errEl.textContent = data.detail || "Không xóa được tài khoản."; errEl.classList.remove("hidden"); }
+            return;
+        }
+        try {
+            [STORAGE_KEY, CUSTOM_BANK_KEY, DELETED_MAP_KEY, SNAPSHOTS_KEY, LAST_SYNC_TS_KEY].forEach(k => {
+                if (k) localStorage.removeItem(k);
+            });
+        } catch (_) {}
+        closeModal("td-account-modal");
+        serverAuthState = { authenticated: false, username: "", source: "default", company: null };
+        clearInMemoryWorkspace();
+        applyTdCompanyBranding();
+        const loginUserInp = document.getElementById("login-username-input");
+        if (loginUserInp) loginUserInp.value = "";
+        showTdLoginScreen("login");
+        notify(`Đã xóa vĩnh viễn tài khoản "${uname}".`);
+    } catch (_) {
+        if (errEl) { errEl.textContent = "Không kết nối được máy chủ."; errEl.classList.remove("hidden"); }
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Xóa vĩnh viễn tài khoản"; }
     }
 }
 
@@ -3369,6 +3414,8 @@ function bindEvents() {
     if (renameMenuBtn) renameMenuBtn.addEventListener("click", () => openTdAccountModal("username"));
     const chpassMenuBtn = document.getElementById("btn-td-chpass");
     if (chpassMenuBtn) chpassMenuBtn.addEventListener("click", () => openTdAccountModal("password"));
+    const deleteMenuBtn = document.getElementById("btn-td-delete-acc");
+    if (deleteMenuBtn) deleteMenuBtn.addEventListener("click", () => openTdAccountModal("delete"));
     const logoutBtn = document.getElementById("btn-td-logout");
     if (logoutBtn) logoutBtn.addEventListener("click", () => { closeTdAccountMenu(); handleTdLogout(); });
     document.querySelectorAll("[data-td-acc-tab]").forEach(btn => {
@@ -3378,6 +3425,8 @@ function bindEvents() {
     if (tdRenameForm) tdRenameForm.addEventListener("submit", handleTdRenameSubmit);
     const tdChpassForm = document.getElementById("td-chpass-form");
     if (tdChpassForm) tdChpassForm.addEventListener("submit", handleTdChangePassSubmit);
+    const tdDeleteForm = document.getElementById("td-delete-form");
+    if (tdDeleteForm) tdDeleteForm.addEventListener("submit", handleTdDeleteAccountSubmit);
     document.addEventListener("click", e => {
         const wrap = document.getElementById("td-account-wrap");
         if (wrap && !wrap.contains(e.target)) closeTdAccountMenu();

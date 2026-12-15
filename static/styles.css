@@ -1273,6 +1273,12 @@ tbody tr:last-child td { border-bottom: none; }
   color: #0f172a;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
+.auth-tabs--3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.auth-tab-btn--danger.active {
+  color: #dc2626;
+}
 
 /* Account Pill & Dropdown */
 .account-menu-wrap {

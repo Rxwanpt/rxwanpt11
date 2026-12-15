@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261215_6" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215_7" />
 </head>
 <body>
   <div id="hr-login-screen" class="lock-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="hr-login-title">
@@ -182,7 +182,11 @@
                 <span>Đổi mật khẩu</span>
               </button>
               <div class="account-dropdown-sep"></div>
-              <button type="button" class="account-dropdown-item account-dropdown-item--danger" role="menuitem" onclick="closeHrAccountMenu();logoutHrApp()">
+              <button type="button" class="account-dropdown-item account-dropdown-item--danger" role="menuitem" onclick="closeHrAccountMenu();openHrAccountModal('delete')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                <span>Xóa tài khoản</span>
+              </button>
+              <button type="button" class="account-dropdown-item" role="menuitem" onclick="closeHrAccountMenu();logoutHrApp()">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                 <span>Đăng xuất</span>
               </button>
@@ -209,6 +213,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/static/app.js?v=20261215_6"></script>
+  <script src="/static/app.js?v=20261215_7"></script>
 </body>
 </html>
