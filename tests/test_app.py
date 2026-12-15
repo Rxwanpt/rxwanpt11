@@ -1719,6 +1719,35 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(l1.status_code, 200)
         self.assertEqual(l1.json()["company"]["slug"], "auto-dong-nam")
 
+        # Verify pure username+password registration (company_name omitted, auto_login=False -> must login)
+        c3 = TestClient(fastapi_app)
+        reg3 = c3.post("/api/auth/register", json={
+            "username": "cty_moi_03",
+            "password": "Password03!",
+            "auto_login": False,
+        })
+        self.assertEqual(reg3.status_code, 200, reg3.text)
+        self.assertFalse(reg3.json()["auto_logged_in"])
+        self.assertEqual(c3.get("/api/employees").status_code, 401)
+
+        login3 = c3.post("/api/auth/login", json={"username": "cty_moi_03", "password": "Password03!"})
+        self.assertEqual(login3.status_code, 200)
+        self.assertEqual(login3.json()["username"], "cty_moi_03")
+        self.assertEqual(c3.get("/api/employees").json(), [])
+
+        # Verify BOTH / and /tuyen-dung/ serve the updated username+password login & register UI with no-cache
+        hr_page = c3.get("/")
+        self.assertEqual(hr_page.status_code, 200)
+        self.assertIn("hr-login-user", hr_page.text)
+        self.assertIn("hr-register-form", hr_page.text)
+        self.assertIn("no-cache", hr_page.headers.get("cache-control", ""))
+
+        td_page = c3.get("/tuyen-dung/")
+        self.assertEqual(td_page.status_code, 200)
+        self.assertIn("login-username-input", td_page.text)
+        self.assertIn("td-register-form", td_page.text)
+        self.assertIn("no-cache", td_page.headers.get("cache-control", ""))
+
     def test_23_legacy_v1_database_auto_migration(self):
         """Verify an existing single-tenant v1 SQLite database upgrades seamlessly without losing any records."""
         with tempfile.TemporaryDirectory() as td:

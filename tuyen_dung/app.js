@@ -887,7 +887,7 @@ async function checkServerAuthStatus() {
     return serverAuthState;
 }
 
-function switchTdAuthTab(mode) {
+function switchTdAuthTab(mode, opts = {}) {
     const isReg = mode === "register";
     const loginForm = document.getElementById("unlock-form");
     const regForm = document.getElementById("td-register-form");
@@ -895,6 +895,7 @@ function switchTdAuthTab(mode) {
     const tabReg = document.getElementById("td-tab-register");
     const titleEl = document.getElementById("lock-screen-title");
     const subEl = document.getElementById("lock-screen-sub");
+    const noticeEl = document.getElementById("td-login-notice");
     if (loginForm) loginForm.classList.toggle("hidden", isReg);
     if (regForm) regForm.classList.toggle("hidden", !isReg);
     if (tabLogin) {
@@ -907,12 +908,23 @@ function switchTdAuthTab(mode) {
         tabReg.style.color = isReg ? "#0f172a" : "#64748b";
         tabReg.style.boxShadow = isReg ? "0 1px 3px rgba(15,23,42,.08)" : "none";
     }
-    if (titleEl) titleEl.textContent = isReg ? "Đăng ký công ty mới" : "Đăng nhập công ty";
+    if (titleEl) titleEl.textContent = isReg ? "Đăng ký tài khoản" : "Đăng nhập tài khoản";
     if (subEl) subEl.textContent = isReg
-        ? "Tạo tài khoản và kho tuyển dụng tách biệt hoàn toàn cho công ty của bạn."
-        : "Đăng nhập để vào dữ liệu tuyển dụng riêng của công ty bạn.";
+        ? "Mỗi tài khoản tạo ra một kho dữ liệu tuyển dụng & nhân sự riêng biệt hoàn toàn."
+        : "Nhập tên đăng nhập và mật khẩu để vào kho tuyển dụng riêng của bạn.";
+    if (noticeEl) {
+        if (!isReg && opts.notice) {
+            noticeEl.textContent = opts.notice;
+            noticeEl.classList.remove("hidden");
+        } else {
+            noticeEl.textContent = "";
+            noticeEl.classList.add("hidden");
+        }
+    }
     setTimeout(() => {
-        const inp = document.getElementById(isReg ? "td-reg-company" : "login-username-input");
+        const inp = opts.focusPass
+            ? document.getElementById("login-password-input")
+            : document.getElementById(isReg ? "td-reg-user" : "login-username-input");
         if (inp) inp.focus();
     }, 50);
 }
@@ -1013,44 +1025,39 @@ async function handleTdRegisterSubmit(e) {
         if (errEl) { errEl.textContent = "Hai lần nhập mật khẩu không khớp."; errEl.classList.remove("hidden"); }
         return;
     }
-    if (btn) { btn.disabled = true; btn.textContent = "Đang khởi tạo..."; }
+    if (btn) { btn.disabled = true; btn.textContent = "Đang đăng ký..."; }
     try {
         const res = await fetch("/api/auth/register", {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ company_name, username, password }),
+            body: JSON.stringify({ company_name, username, password, auto_login: false }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
             if (errEl) {
-                errEl.textContent = data.detail || "Không đăng ký được công ty mới.";
+                errEl.textContent = data.detail || "Không đăng ký được tài khoản mới.";
                 errEl.classList.remove("hidden");
             }
             return;
         }
-        serverAuthState = {
-            authenticated: true,
-            username: data.username || "",
-            source: data.source || "account",
-            company: data.company || null,
-        };
         if (e.target) e.target.reset();
-        loadScopedLocalWorkspace(serverAuthState.company);
-        hideTdLoginScreen();
-        notify(`Đã tạo không gian công ty ${(data.company && data.company.name) || company_name}!`);
-        if (hasRemoteSync(getCloudConfig())) {
-            await syncWithCloud({ pushLocal: false });
-        } else {
-            refreshAllViewsAfterSync();
-        }
+        const loginUserInp = document.getElementById("login-username-input");
+        const loginPassInp = document.getElementById("login-password-input");
+        if (loginUserInp) loginUserInp.value = data.username || username;
+        if (loginPassInp) loginPassInp.value = "";
+        switchTdAuthTab("login", {
+            notice: `Đăng ký tài khoản "${data.username || username}" thành công! Hãy nhập mật khẩu để đăng nhập.`,
+            focusPass: true,
+        });
+        notify("Đăng ký tài khoản thành công! Vui lòng đăng nhập.");
     } catch (_) {
         if (errEl) {
             errEl.textContent = "Không kết nối được máy chủ.";
             errEl.classList.remove("hidden");
         }
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "Tạo công ty & Vào hệ thống"; }
+        if (btn) { btn.disabled = false; btn.textContent = "Đăng ký tài khoản"; }
     }
 }
 

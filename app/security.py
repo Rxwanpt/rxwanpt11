@@ -680,33 +680,6 @@ def verify_session_token(conn_factory: Any, token: str) -> Optional[Dict[str, An
             return None
         return user_ctx
 
-    # Legacy v1 token: appsess:{uname}:{cred_ver}:{exp}:{sig} -> Company #1
-    if len(parts) == 5 and parts[0] == "appsess":
-        _, uname, cred_ver, exp_str, sig = parts
-        try:
-            exp = int(exp_str)
-        except ValueError:
-            return None
-        if exp < int(time.time()):
-            return None
-        if not hmac.compare_digest(cred_ver, str(cfg.get("cred_ver") or "")):
-            return None
-        msg = f"appsess:{uname}:{cred_ver}:{exp}"
-        expected = hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, expected):
-            return None
-        return {
-            "authenticated": True,
-            "company_id": DEFAULT_COMPANY_ID,
-            "user_id": 0,
-            "username": cfg["username"],
-            "display_name": cfg["username"],
-            "role": "admin",
-            "source": cfg["source"],
-            "cred_ver": cfg["cred_ver"],
-            "company": dict(cfg["company"]),
-        }
-
     return None
 
 

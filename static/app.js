@@ -338,6 +338,7 @@ function applyCompanyBranding() {
   const comp = state.company;
   const nameEl = document.getElementById("sidebar-company-name");
   const userEl = document.getElementById("sidebar-company-user");
+  const accBtn = document.getElementById("btn-hr-account");
   if (comp && comp.name) {
     const label = comp.short_name || comp.name;
     if (nameEl) nameEl.textContent = label;
@@ -348,6 +349,9 @@ function applyCompanyBranding() {
   }
   if (userEl) {
     userEl.textContent = state.auth.username ? `@${state.auth.username}` : "";
+  }
+  if (accBtn) {
+    accBtn.textContent = state.auth.username ? `Tài khoản: ${state.auth.username}` : "Tài khoản";
   }
 }
 
@@ -4788,29 +4792,41 @@ function slugifyClientText(raw) {
     .slice(0, 40);
 }
 
-function switchHrAuthMode(mode) {
+function switchHrAuthMode(mode, opts = {}) {
   const isReg = mode === "register";
   const loginForm = document.getElementById("hr-login-form");
   const regForm = document.getElementById("hr-register-form");
   const titleEl = document.getElementById("hr-login-title");
   const subEl = document.getElementById("hr-login-subtitle");
+  const noticeEl = document.getElementById("hr-login-notice");
   document.querySelectorAll(".auth-tab-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.authMode === (isReg ? "register" : "login"));
   });
   if (loginForm) loginForm.classList.toggle("hidden", isReg);
   if (regForm) regForm.classList.toggle("hidden", !isReg);
-  if (titleEl) titleEl.textContent = isReg ? "Đăng ký công ty mới" : "Đăng nhập công ty";
+  if (titleEl) titleEl.textContent = isReg ? "Đăng ký tài khoản" : "Đăng nhập tài khoản";
   if (subEl) {
     subEl.textContent = isReg
-      ? "Tạo tài khoản & không gian dữ liệu độc lập hoàn toàn cho công ty của bạn."
-      : "Mỗi công ty có không gian và dữ liệu nhân sự tách biệt hoàn toàn.";
+      ? "Mỗi tài khoản tạo ra một không gian web & dữ liệu tách biệt hoàn toàn cho từng công ty."
+      : "Nhập tên đăng nhập và mật khẩu để vào không gian dữ liệu riêng của công ty bạn.";
+  }
+  if (noticeEl) {
+    if (!isReg && opts.notice) {
+      noticeEl.textContent = opts.notice;
+      noticeEl.classList.remove("hidden");
+    } else if (!opts.keepNotice) {
+      noticeEl.textContent = "";
+      noticeEl.classList.add("hidden");
+    }
   }
   const err1 = document.getElementById("hr-login-error");
   const err2 = document.getElementById("hr-reg-error");
   if (err1) { err1.textContent = ""; err1.classList.add("hidden"); }
   if (err2) { err2.textContent = ""; err2.classList.add("hidden"); }
   setTimeout(() => {
-    const focusEl = document.getElementById(isReg ? "hr-reg-company" : "hr-login-user");
+    const focusEl = opts.focusPass
+      ? document.getElementById("hr-login-pass")
+      : document.getElementById(isReg ? "hr-reg-user" : "hr-login-user");
     if (focusEl) focusEl.focus();
   }, 50);
 }
@@ -4975,6 +4991,10 @@ async function openHrAccountModal() {
     ` : `
       <form id="hr-account-form" style="display:flex;flex-direction:column;gap:12px">
         <div class="form-field">
+          <label>Tên đăng nhập *</label>
+          <input type="text" name="new_username" class="text-input" autocomplete="username" value="${esc(st.username || "")}" minlength="3" required />
+        </div>
+        <div class="form-field">
           <label>Mật khẩu hiện tại *</label>
           <input type="password" name="current_password" class="text-input" autocomplete="current-password" placeholder="Nhập mật khẩu đang dùng..." required />
         </div>
@@ -4988,7 +5008,8 @@ async function openHrAccountModal() {
         </div>
         <div class="form-actions">
           <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-          <button type="submit" class="btn btn-primary">Lưu mật khẩu mới</button>
+          <button type="button" class="btn btn-danger" onclick="closeModal();logoutHrApp()">Đăng xuất / Đổi tài khoản</button>
+          <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
         </div>
       </form>
     `}
@@ -4999,6 +5020,7 @@ async function openHrAccountModal() {
   form.onsubmit = async (ev) => {
     ev.preventDefault();
     const fd = new FormData(form);
+    const new_username = String(fd.get("new_username") || "").trim();
     const cur = String(fd.get("current_password") || "");
     const p1 = String(fd.get("new_password") || "");
     const p2 = String(fd.get("confirm_password") || "");
@@ -5015,15 +5037,16 @@ async function openHrAccountModal() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          new_username,
           current_password: cur,
           new_password: p1,
         }),
       });
       applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company || state.company });
       closeModal();
-      toast("Đã đổi mật khẩu đăng nhập thành công", "success");
+      toast("Đã cập nhật tài khoản & mật khẩu thành công", "success");
     } catch (err) {
-      toast(err.message || "Không đổi được mật khẩu", "error");
+      toast(err.message || "Không đổi được thông tin tài khoản", "error");
     }
   };
 }
@@ -5047,15 +5070,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     btn.addEventListener("click", () => switchHrAuthMode(btn.dataset.authMode));
   });
 
-  const regCompInp = document.getElementById("hr-reg-company");
-  const regSlugInp = document.getElementById("hr-reg-slug");
-  let slugTouched = false;
-  if (regSlugInp) {
-    regSlugInp.addEventListener("input", () => { slugTouched = Boolean(regSlugInp.value.trim()); });
-  }
-  if (regCompInp && regSlugInp) {
-    regCompInp.addEventListener("input", () => {
-      if (!slugTouched) regSlugInp.value = slugifyClientText(regCompInp.value);
+  const gotoRegLink = document.getElementById("link-goto-register");
+  if (gotoRegLink) gotoRegLink.addEventListener("click", (ev) => { ev.preventDefault(); switchHrAuthMode("register"); });
+  const gotoLoginLink = document.getElementById("link-goto-login");
+  if (gotoLoginLink) gotoLoginLink.addEventListener("click", (ev) => { ev.preventDefault(); switchHrAuthMode("login"); });
+
+  const togglePassBtn = document.getElementById("btn-toggle-login-pass");
+  if (togglePassBtn) {
+    togglePassBtn.addEventListener("click", () => {
+      const p = document.getElementById("hr-login-pass");
+      if (!p) return;
+      const showing = p.type === "text";
+      p.type = showing ? "password" : "text";
+      togglePassBtn.textContent = showing ? "Hiện" : "Ẩn";
     });
   }
 
@@ -5121,8 +5148,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     regForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const company_name = (document.getElementById("hr-reg-company")?.value || "").trim();
-      const company_slug = (document.getElementById("hr-reg-slug")?.value || "").trim();
-      const code_prefix = (document.getElementById("hr-reg-prefix")?.value || "").trim();
       const username = (document.getElementById("hr-reg-user")?.value || "").trim();
       const password = document.getElementById("hr-reg-pass").value;
       const password2 = document.getElementById("hr-reg-pass2").value;
@@ -5138,30 +5163,30 @@ document.addEventListener("DOMContentLoaded", async () => {
         return;
       }
 
-      if (btn) { btn.disabled = true; btn.textContent = "Đang khởi tạo công ty..."; }
+      if (btn) { btn.disabled = true; btn.textContent = "Đang tạo tài khoản..."; }
       try {
         const res = await api("/api/auth/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ company_name, company_slug, code_prefix, username, password }),
+          body: JSON.stringify({ company_name, username, password, auto_login: false }),
         });
-        invalidateApiCache();
-        state.employees = [];
-        state.employeesLoaded = false;
-        state.tab = "dashboard";
-        applyHrAuthUiState({ authenticated: true, username: res.username, source: res.source, company: res.company });
         regForm.reset();
-        slugTouched = false;
-        hideHrLoginScreen();
-        await loadHrInitialData();
-        toast(`Đã tạo không gian cho ${res.company?.name || company_name}!`, "success");
+        const loginUserInp = document.getElementById("hr-login-user");
+        const loginPassInp = document.getElementById("hr-login-pass");
+        if (loginUserInp) loginUserInp.value = res.username || username;
+        if (loginPassInp) loginPassInp.value = "";
+        switchHrAuthMode("login", {
+          notice: `Đăng ký tài khoản "${res.username || username}" thành công! Hãy nhập mật khẩu để đăng nhập vào hệ thống.`,
+          focusPass: true,
+        });
+        toast("Đăng ký tài khoản thành công! Vui lòng đăng nhập.", "success");
       } catch (err) {
         if (errEl) {
-          errEl.textContent = err.message || "Không đăng ký được công ty mới";
+          errEl.textContent = err.message || "Không đăng ký được tài khoản mới";
           errEl.classList.remove("hidden");
         }
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = "Tạo không gian công ty & Vào hệ thống"; }
+        if (btn) { btn.disabled = false; btn.textContent = "Đăng ký tài khoản"; }
       }
     });
   }

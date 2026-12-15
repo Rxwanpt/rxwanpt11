@@ -96,9 +96,9 @@ from app.services import (
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
-_SIBLING_RECRUITMENT_DIR = BASE_DIR.parent / "he-thong-tuyen-dung"
 _EMBEDDED_RECRUITMENT_DIR = BASE_DIR / "tuyen_dung"
-RECRUITMENT_DIR = _SIBLING_RECRUITMENT_DIR if _SIBLING_RECRUITMENT_DIR.exists() else _EMBEDDED_RECRUITMENT_DIR
+_SIBLING_RECRUITMENT_DIR = BASE_DIR.parent / "he-thong-tuyen-dung"
+RECRUITMENT_DIR = _EMBEDDED_RECRUITMENT_DIR if _EMBEDDED_RECRUITMENT_DIR.exists() else _SIBLING_RECRUITMENT_DIR
 
 _TD_SYNC_LOCK = threading.Lock()
 
@@ -189,13 +189,19 @@ async def security_and_auth_middleware(request: Request, call_next):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    if request.method == "GET" and (path.startswith("/static/") or path.startswith("/tuyen-dung/")):
-        if path.endswith(".html") or path.endswith("/"):
-            resp.headers.setdefault("Cache-Control", "no-cache")
-        elif "/vendor/" in path or "v=" in (request.url.query or ""):
-            resp.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
-        else:
-            resp.headers.setdefault("Cache-Control", "public, max-age=300")
+    if request.method == "GET":
+        is_html_entry = (
+            path in ("/", "/nop-don", "/nop-don/", "/quan-ly", "/quan-ly/", "/tuyen-dung", "/tuyen-dung/")
+            or path.endswith(".html")
+        )
+        if is_html_entry:
+            resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            resp.headers["Pragma"] = "no-cache"
+        elif path.startswith("/static/") or path.startswith("/tuyen-dung/"):
+            if "/vendor/" in path or "v=" in (request.url.query or ""):
+                resp.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+            else:
+                resp.headers.setdefault("Cache-Control", "public, max-age=300")
     return resp
 
 
@@ -222,7 +228,7 @@ class LoginIn(BaseModel):
 
 
 class RegisterCompanyIn(BaseModel):
-    company_name: str
+    company_name: str = ""
     company_slug: str = ""
     short_name: str = ""
     code_prefix: str = ""
@@ -232,6 +238,7 @@ class RegisterCompanyIn(BaseModel):
     address: str = ""
     hotline: str = ""
     director_name: str = ""
+    auto_login: bool = True
 
 
 class CompanyUpdateIn(BaseModel):
@@ -284,10 +291,6 @@ def auth_status(request: Request):
 @app.post("/api/auth/register")
 def auth_register(payload: RegisterCompanyIn, request: Request, response: Response):
     check_rate_limit(f"app_register:{get_client_ip(request)}", max_requests=15, window_seconds=300)
-    comp_name = re.sub(r"\s+", " ", (payload.company_name or "")).strip()
-    if len(comp_name) < 2:
-        raise HTTPException(status_code=400, detail="Tên công ty cần tối thiểu 2 ký tự")
-
     username = (payload.username or "").strip()
     if len(username) < 3 or len(username) > 64 or not re.match(r"^[A-Za-z0-9._@-]+$", username):
         raise HTTPException(
@@ -298,17 +301,22 @@ def auth_register(payload: RegisterCompanyIn, request: Request, response: Respon
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="Mật khẩu phải có ít nhất 6 ký tự")
 
-    short_name = re.sub(r"\s+", " ", (payload.short_name or "")).strip() or comp_name
+    raw_comp_name = re.sub(r"\s+", " ", (payload.company_name or "")).strip()
+    comp_name = raw_comp_name or f"Công ty {username}"
+    if len(comp_name) < 2:
+        raise HTTPException(status_code=400, detail="Tên công ty cần tối thiểu 2 ký tự")
+
+    short_name = re.sub(r"\s+", " ", (payload.short_name or "")).strip() or raw_comp_name or username
     raw_prefix = re.sub(r"[^A-Za-z0-9-]", "", (payload.code_prefix or "").strip().upper())
     if raw_prefix:
         code_prefix = raw_prefix if raw_prefix.endswith("-") else f"{raw_prefix}-"
     else:
-        code_prefix = derive_code_prefix(comp_name)
+        code_prefix = derive_code_prefix(raw_comp_name or username)
 
     explicit_slug = (payload.company_slug or "").strip()
-    base_slug = slugify_company_name(explicit_slug or comp_name)
+    base_slug = slugify_company_name(explicit_slug or raw_comp_name or username)
     if len(base_slug) < 2:
-        raise HTTPException(status_code=400, detail="Mã công ty không hợp lệ")
+        base_slug = slugify_company_name(username) or "cong-ty"
 
     default_cfg = get_app_auth_config(get_conn)
     if username.lower() == str(default_cfg["username"] or "").strip().lower() or username.lower() == "admin":
@@ -370,14 +378,17 @@ def auth_register(payload: RegisterCompanyIn, request: Request, response: Respon
         conn.close()
 
     invalidate_auth_cache()
-    tok = sign_session_token(sec, new_cid, new_uid, username, cred_ver)
-    _set_session_cookie(response, tok)
+    tok = ""
+    if payload.auto_login:
+        tok = sign_session_token(sec, new_cid, new_uid, username, cred_ver)
+        _set_session_cookie(response, tok)
     return {
         "ok": True,
         "username": username,
         "source": "account",
         "company": comp_dict,
         "token": tok,
+        "auto_logged_in": bool(payload.auto_login),
     }
 
 
