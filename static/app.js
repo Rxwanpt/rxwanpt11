@@ -2765,6 +2765,108 @@ async function ensureDocTemplatesLoaded() {
   } catch (_) {}
 }
 
+const DOC_TEMPLATE_VAR_META = {
+  ho_ten:           { label: "Họ và tên",         group: "emp", sample: "Nguyễn Văn An" },
+  ma_nv:            { label: "Mã nhân viên",      group: "emp", sample: "ADN-001" },
+  ngay_sinh:        { label: "Ngày sinh",         group: "emp", sample: "15/08/1996" },
+  cccd:             { label: "Số CCCD",           group: "emp", sample: "001096012345" },
+  chuc_danh:        { label: "Chức danh",         group: "emp", sample: "Nhân viên Kinh doanh" },
+  phong_ban:        { label: "Phòng ban / CN",    group: "emp", sample: "CN Mê Linh" },
+  so_hd:            { label: "Số hợp đồng",       group: "doc", sample: "HĐLĐ-2026/001" },
+  loai_hd:          { label: "Loại hợp đồng",     group: "doc", sample: "XĐTH 1 năm" },
+  tu_ngay:          { label: "Từ ngày",           group: "doc", sample: "01/01/2026" },
+  den_ngay:         { label: "Đến ngày",          group: "doc", sample: "31/12/2026" },
+  den_ngay_text:    { label: "Thời hạn kết thúc", group: "doc", sample: "đến ngày 31/12/2026" },
+  luong:            { label: "Mức lương",         group: "doc", sample: "10.000.000" },
+  so_qd:            { label: "Số quyết định",     group: "doc", sample: "01/QĐ-2026" },
+  ngay_nghi:        { label: "Ngày nghỉ việc",    group: "doc", sample: "31/12/2026" },
+  ly_do:            { label: "Lý do",             group: "doc", sample: "Theo nguyện vọng cá nhân" },
+  phan_loai:        { label: "Loại quyết định",   group: "doc", sample: "Khen thưởng" },
+  hinh_thuc:        { label: "Hình thức",         group: "doc", sample: "Thưởng nóng doanh số" },
+  so_tien:          { label: "Số tiền",           group: "doc", sample: "2.000.000" },
+  thang_luong:      { label: "Kỳ lương",          group: "doc", sample: "Tháng 12/2026" },
+  ngay_ky:          { label: "Ngày ký",           group: "doc", sample: "16/12/2026" },
+  nguoi_duyet:      { label: "Người duyệt",       group: "doc", sample: "Giám đốc Kinh doanh" },
+  ten_cong_ty:      { label: "Tên công ty",       group: "org", sample: "Công ty TNHH Auto Đông Nam" },
+  dia_chi_cong_ty:  { label: "Địa chỉ công ty",   group: "org", sample: "Km 9 đường Võ Văn Kiệt, Mê Linh, Hà Nội" },
+  dai_dien:         { label: "Người đại diện",    group: "org", sample: "Nguyễn Văn Minh" },
+  chuc_vu_dai_dien: { label: "Chức vụ đại diện",  group: "org", sample: "Tổng Giám đốc" },
+};
+
+function buildDocTokenPillHtml(varKey) {
+  const key = String(varKey || "").trim();
+  const info = DOC_TEMPLATE_VAR_META[key] || { label: key, group: "emp" };
+  return `<span class="doc-token-pill doc-token-pill--${info.group}" contenteditable="false" data-var="${esc(key)}" title="Tự động điền: ${esc(info.label)}"><span class="doc-token-dot"></span>${esc(info.label)}<button type="button" class="doc-token-x" tabindex="-1" aria-label="Xóa">×</button></span>`;
+}
+
+function templateMarkupToRichHtml(rawText) {
+  const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+  return lines
+    .map((line) => {
+      let html = esc(line);
+      html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+      html = html.replace(/(^|[^*])\*([^*]+?)\*(?!\*)/g, "$1<em>$2</em>");
+      html = html.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => buildDocTokenPillHtml(k));
+      return html;
+    })
+    .join("<br>");
+}
+
+function richHtmlToTemplateMarkup(rootEl) {
+  if (!rootEl) return "";
+  const BLOCK_TAGS = new Set(["DIV", "P", "LI", "H1", "H2", "H3", "H4", "H5", "H6"]);
+  function walk(node) {
+    if (!node) return "";
+    if (node.nodeType === 3) {
+      return (node.nodeValue || "").replace(/\u00a0/g, " ").replace(/\u200b/g, "");
+    }
+    if (node.nodeType !== 1) return "";
+    if (node.dataset && node.dataset.var) {
+      return `{{${node.dataset.var}}}`;
+    }
+    const tag = node.tagName;
+    if (tag === "BR") return "\n";
+    if (tag === "BUTTON") return "";
+    let inner = "";
+    const children = Array.from(node.childNodes);
+    for (let i = 0; i < children.length; i++) {
+      const ch = children[i];
+      const part = walk(ch);
+      if (ch.nodeType === 1 && BLOCK_TAGS.has(ch.tagName)) {
+        if (inner.length > 0 && !inner.endsWith("\n")) inner += "\n";
+        if (part === "\n") {
+          inner += "\n";
+        } else {
+          inner += part;
+          if (i < children.length - 1 && !inner.endsWith("\n")) inner += "\n";
+        }
+      } else {
+        inner += part;
+      }
+    }
+    if (tag === "STRONG" || tag === "B") {
+      const trimmed = inner.trim();
+      if (!trimmed) return inner;
+      const lead = inner.match(/^\s*/)[0];
+      const trail = inner.match(/\s*$/)[0];
+      return `${lead}**${trimmed}**${trail}`;
+    }
+    if (tag === "EM" || tag === "I") {
+      const trimmed = inner.trim();
+      if (!trimmed) return inner;
+      const lead = inner.match(/^\s*/)[0];
+      const trail = inner.match(/\s*$/)[0];
+      return `${lead}*${trimmed}*${trail}`;
+    }
+    return inner;
+  }
+  return walk(rootEl)
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfterSave = null) {
   await ensureDocTemplatesLoaded();
   let activeKey = initialKey || "contract_hdld";
@@ -2772,14 +2874,14 @@ async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfte
   if (activeKey === "thu_viec") activeKey = "contract_thu_viec";
   if (activeKey === "dao_tao") activeKey = "contract_dao_tao";
 
-  const varChipsFor = (key) => {
+  const varKeysFor = (key) => {
     if (key === "resignation") {
-      return ["{{ho_ten}}", "{{ngay_sinh}}", "{{cccd}}", "{{chuc_danh}}", "{{phong_ban}}", "{{so_qd}}", "{{ngay_nghi}}", "{{ly_do}}", "{{ngay_ky}}", "{{ten_cong_ty}}", "{{dai_dien}}", "{{chuc_vu_dai_dien}}"];
+      return ["ho_ten", "ngay_sinh", "cccd", "chuc_danh", "phong_ban", "so_qd", "ngay_nghi", "ly_do", "ngay_ky", "ten_cong_ty", "dai_dien", "chuc_vu_dai_dien"];
     }
     if (key === "reward_discipline") {
-      return ["{{ho_ten}}", "{{ma_nv}}", "{{chuc_danh}}", "{{phong_ban}}", "{{so_qd}}", "{{phan_loai}}", "{{hinh_thuc}}", "{{so_tien}}", "{{thang_luong}}", "{{ly_do}}", "{{ngay_ky}}", "{{ten_cong_ty}}", "{{nguoi_duyet}}"];
+      return ["ho_ten", "ma_nv", "chuc_danh", "phong_ban", "so_qd", "phan_loai", "hinh_thuc", "so_tien", "thang_luong", "ly_do", "ngay_ky", "ten_cong_ty", "nguoi_duyet"];
     }
-    return ["{{ho_ten}}", "{{ma_nv}}", "{{chuc_danh}}", "{{phong_ban}}", "{{so_hd}}", "{{loai_hd}}", "{{tu_ngay}}", "{{den_ngay}}", "{{den_ngay_text}}", "{{luong}}", "{{ngay_ky}}", "{{ten_cong_ty}}", "{{dia_chi_cong_ty}}", "{{dai_dien}}", "{{chuc_vu_dai_dien}}"];
+    return ["ho_ten", "ma_nv", "chuc_danh", "phong_ban", "so_hd", "loai_hd", "tu_ngay", "den_ngay", "den_ngay_text", "luong", "ngay_ky", "ten_cong_ty", "dia_chi_cong_ty", "dai_dien", "chuc_vu_dai_dien"];
   };
 
   function renderManagerBody() {
@@ -2792,7 +2894,7 @@ async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfte
       { key: "resignation", label: getDocTemplate("resignation").label || "QĐ Thôi việc" },
       { key: "reward_discipline", label: getDocTemplate("reward_discipline").label || "QĐ Khen thưởng / Kỷ luật" },
     ];
-    const chips = varChipsFor(activeKey);
+    const chipKeys = varKeysFor(activeKey);
 
     document.getElementById("modal-body").innerHTML = `
       <div class="tpl-tabs-bar">
@@ -2826,7 +2928,9 @@ async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfte
           </div>
           <div class="form-field">
             <label>Dòng phụ / Trích yếu (tùy chọn)</label>
-            <textarea class="textarea-input" id="tpl-subtitle" rows="2" placeholder="VD: V/v: Nghỉ việc của nhân viên">${esc(tpl.subtitle || "")}</textarea>
+            <div class="doc-rich-wrap">
+              <div class="doc-rich-editor doc-rich-editor--sm" id="tpl-subtitle" contenteditable="true" data-rich-tpl="1" data-placeholder="VD: V/v: Nghỉ việc của nhân viên">${templateMarkupToRichHtml(tpl.subtitle || "")}</div>
+            </div>
           </div>
           <div class="form-field">
             <label>Chức danh chỗ ký (bên phải)</label>
@@ -2834,18 +2938,44 @@ async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfte
           </div>
           <div class="form-field full">
             <label>Căn cứ pháp lý</label>
-            <textarea class="textarea-input" id="tpl-legal" rows="2">${esc(tpl.legal_basis || "")}</textarea>
+            <div class="doc-rich-wrap">
+              <div class="doc-rich-editor doc-rich-editor--sm" id="tpl-legal" contenteditable="true" data-rich-tpl="1" data-placeholder="Nhập các căn cứ pháp lý...">${templateMarkupToRichHtml(tpl.legal_basis || "")}</div>
+            </div>
           </div>
           <div class="form-field full">
             <label>Nội dung điều khoản</label>
-            <div class="tpl-var-chips">
-              ${chips.map((ch) => `<button type="button" class="tpl-var-chip" data-insert-var="${esc(ch)}">${esc(ch)}</button>`).join("")}
+            <div class="doc-rich-wrap">
+              <div class="doc-rich-toolbar">
+                <div class="doc-rich-fmt">
+                  <button type="button" class="doc-fmt-btn" id="btn-doc-bold" title="In đậm (Ctrl/Cmd+B)"><strong>B</strong></button>
+                  <button type="button" class="doc-fmt-btn" id="btn-doc-italic" title="In nghiêng (Ctrl/Cmd+I)"><em>I</em></button>
+                  <span style="width:1px;height:16px;background:var(--border);margin:0 4px;"></span>
+                  <span style="font-size:11.5px;color:var(--text-muted);font-weight:500;">Chèn trường tự động điền bên dưới</span>
+                </div>
+                <div class="segmented">
+                  <button type="button" class="seg-btn active" id="btn-doc-mode-edit">Soạn thảo</button>
+                  <button type="button" class="seg-btn" id="btn-doc-mode-preview">Xem thử</button>
+                </div>
+              </div>
+              <div class="doc-rich-chips-bar" id="doc-chips-bar">
+                <div class="tpl-var-chips">
+                  ${chipKeys
+                    .map((k) => {
+                      const info = DOC_TEMPLATE_VAR_META[k] || { label: k, group: "emp" };
+                      return `<button type="button" class="tpl-var-chip tpl-var-chip--${info.group}" data-insert-var="${esc(k)}"><span class="tpl-chip-dot"></span>+ ${esc(info.label)}</button>`;
+                    })
+                    .join("")}
+                </div>
+              </div>
+              <div class="doc-rich-editor" id="tpl-body" contenteditable="true" data-rich-tpl="1" data-placeholder="Nhập nội dung điều khoản...">${templateMarkupToRichHtml(tpl.body || "")}</div>
+              <div class="doc-rich-preview hidden" id="tpl-body-preview"></div>
             </div>
-            <textarea class="textarea-input" id="tpl-body" rows="12" style="font-family:inherit;line-height:1.55;">${esc(tpl.body || "")}</textarea>
           </div>
           <div class="form-field full">
             <label>Dòng kết / Nơi nhận</label>
-            <textarea class="textarea-input" id="tpl-footer" rows="2">${esc(tpl.footer || "")}</textarea>
+            <div class="doc-rich-wrap">
+              <div class="doc-rich-editor doc-rich-editor--sm" id="tpl-footer" contenteditable="true" data-rich-tpl="1" data-placeholder="VD: Nơi nhận / địa điểm ký...">${templateMarkupToRichHtml(tpl.footer || "")}</div>
+            </div>
           </div>
         </div>
 
@@ -2894,17 +3024,112 @@ async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfte
       }
     };
 
-    const bodyArea = document.getElementById("tpl-body");
-    document.querySelectorAll("[data-insert-var]").forEach((chip) => {
-      chip.onclick = () => {
-        const token = chip.dataset.insertVar;
-        const start = bodyArea.selectionStart || bodyArea.value.length;
-        const end = bodyArea.selectionEnd || start;
-        bodyArea.value = bodyArea.value.slice(0, start) + token + bodyArea.value.slice(end);
-        bodyArea.focus();
-        bodyArea.setSelectionRange(start + token.length, start + token.length);
-      };
+    const bodyEd = document.getElementById("tpl-body");
+    const bodyPreview = document.getElementById("tpl-body-preview");
+    const chipsBar = document.getElementById("doc-chips-bar");
+    const richEditors = Array.from(document.querySelectorAll("[data-rich-tpl='1']"));
+    let activeEditor = bodyEd;
+    let savedRange = null;
+
+    const saveSelectionFor = (ed) => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && ed.contains(sel.anchorNode)) {
+        activeEditor = ed;
+        savedRange = sel.getRangeAt(0).cloneRange();
+      }
+    };
+
+    richEditors.forEach((ed) => {
+      ed.addEventListener("focus", () => { activeEditor = ed; });
+      ed.addEventListener("keyup", () => saveSelectionFor(ed));
+      ed.addEventListener("mouseup", () => saveSelectionFor(ed));
+      ed.addEventListener("click", (ev) => {
+        const xBtn = ev.target.closest(".doc-token-x");
+        if (xBtn) {
+          ev.preventDefault();
+          const pill = xBtn.closest(".doc-token-pill");
+          if (pill) pill.remove();
+          ed.focus();
+        }
+      });
+      ed.addEventListener("paste", (ev) => {
+        ev.preventDefault();
+        const plain = (ev.clipboardData || window.clipboardData).getData("text/plain");
+        document.execCommand("insertText", false, plain);
+      });
     });
+
+    const insertPillIntoEditor = (varKey) => {
+      const targetEd = activeEditor && document.body.contains(activeEditor) ? activeEditor : bodyEd;
+      if (targetEd === bodyEd && bodyEd.classList.contains("hidden")) {
+        document.getElementById("btn-doc-mode-edit").click();
+      }
+      targetEd.focus();
+      const sel = window.getSelection();
+      let range = null;
+      if (savedRange && targetEd.contains(savedRange.commonAncestorContainer)) {
+        range = savedRange.cloneRange();
+      } else if (sel && sel.rangeCount > 0 && targetEd.contains(sel.anchorNode)) {
+        range = sel.getRangeAt(0).cloneRange();
+      } else {
+        range = document.createRange();
+        range.selectNodeContents(targetEd);
+        range.collapse(false);
+      }
+      range.deleteContents();
+      const tmp = document.createElement("span");
+      tmp.innerHTML = buildDocTokenPillHtml(varKey);
+      const pillNode = tmp.firstElementChild;
+      const spacer = document.createTextNode("\u00a0");
+      range.insertNode(spacer);
+      range.insertNode(pillNode);
+      range.setStartAfter(spacer);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      savedRange = range.cloneRange();
+    };
+
+    document.querySelectorAll("[data-insert-var]").forEach((chip) => {
+      chip.onmousedown = (ev) => ev.preventDefault();
+      chip.onclick = () => insertPillIntoEditor(chip.dataset.insertVar);
+    });
+
+    const btnBold = document.getElementById("btn-doc-bold");
+    const btnItalic = document.getElementById("btn-doc-italic");
+    btnBold.onmousedown = (ev) => ev.preventDefault();
+    btnItalic.onmousedown = (ev) => ev.preventDefault();
+    btnBold.onclick = () => { (activeEditor || bodyEd).focus(); document.execCommand("bold"); };
+    btnItalic.onclick = () => { (activeEditor || bodyEd).focus(); document.execCommand("italic"); };
+
+    const btnEditMode = document.getElementById("btn-doc-mode-edit");
+    const btnPreviewMode = document.getElementById("btn-doc-mode-preview");
+    btnEditMode.onclick = () => {
+      btnEditMode.classList.add("active");
+      btnPreviewMode.classList.remove("active");
+      bodyEd.classList.remove("hidden");
+      bodyPreview.classList.add("hidden");
+      chipsBar.classList.remove("hidden");
+    };
+    btnPreviewMode.onclick = () => {
+      btnPreviewMode.classList.add("active");
+      btnEditMode.classList.remove("active");
+      const sampleVars = {};
+      Object.entries(DOC_TEMPLATE_VAR_META).forEach(([k, v]) => { sampleVars[k] = v.sample; });
+      const liveCName = document.getElementById("tpl-meta-cname").value.trim();
+      const liveCAddr = document.getElementById("tpl-meta-caddr").value.trim();
+      const liveDir = document.getElementById("tpl-meta-director").value.trim();
+      const liveDTitle = document.getElementById("tpl-meta-dtitle").value.trim();
+      if (liveCName) sampleVars.ten_cong_ty = liveCName;
+      if (liveCAddr) sampleVars.dia_chi_cong_ty = liveCAddr;
+      if (liveDir) sampleVars.dai_dien = liveDir;
+      if (liveDTitle) sampleVars.chuc_vu_dai_dien = liveDTitle;
+      const rawMarkup = richHtmlToTemplateMarkup(bodyEd);
+      bodyPreview.innerHTML = renderDocTemplateText(rawMarkup, sampleVars) || `<span style="color:var(--text-muted)">Chưa có nội dung</span>`;
+      bodyEd.classList.add("hidden");
+      bodyPreview.classList.remove("hidden");
+      chipsBar.classList.add("hidden");
+    };
 
     document.getElementById("btn-reset-or-del-tpl").onclick = async () => {
       const msg = isCustomContract
@@ -2936,10 +3161,10 @@ async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfte
         const tplPayload = {
           label: document.getElementById("tpl-label").value.trim() || tpl.label,
           title: document.getElementById("tpl-title").value.trim() || tpl.title,
-          subtitle: document.getElementById("tpl-subtitle").value.trim(),
-          legal_basis: document.getElementById("tpl-legal").value.trim(),
-          body: document.getElementById("tpl-body").value.trim(),
-          footer: document.getElementById("tpl-footer").value.trim(),
+          subtitle: richHtmlToTemplateMarkup(document.getElementById("tpl-subtitle")),
+          legal_basis: richHtmlToTemplateMarkup(document.getElementById("tpl-legal")),
+          body: richHtmlToTemplateMarkup(document.getElementById("tpl-body")),
+          footer: richHtmlToTemplateMarkup(document.getElementById("tpl-footer")),
           signer_title: document.getElementById("tpl-signer-title").value.trim(),
         };
         await api("/api/doc-templates/doc_meta", {
