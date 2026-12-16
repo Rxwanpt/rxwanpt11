@@ -89,6 +89,8 @@ from app.services import (
     read_recruitment_firebase_config,
     rollback_request_from_attendance,
     rows_to_dicts,
+    sync_all_employees_to_kpi,
+    sync_employee_to_kpi,
     sync_hr_candidate_to_workspace,
     td_insert_snapshot,
     td_merge_lists,
@@ -2016,9 +2018,11 @@ def create_employee(payload: EmployeeIn, request: Request):
                 payload.bank_name, clean["notes"],
             ),
         )
-        log_audit(conn, actor, "create", "employee", cur.lastrowid, f"{code} - {clean['full_name']}", company_id=cid)
+        new_emp_id = cur.lastrowid
+        sync_employee_to_kpi(conn, cid, new_emp_id)
+        log_audit(conn, actor, "create", "employee", new_emp_id, f"{code} - {clean['full_name']}", company_id=cid)
         conn.commit()
-        emp_dict = dict(conn.execute("SELECT * FROM employees WHERE id=? AND company_id=?", (cur.lastrowid, cid)).fetchone())
+        emp_dict = dict(conn.execute("SELECT * FROM employees WHERE id=? AND company_id=?", (new_emp_id, cid)).fetchone())
         emp_dict["has_manager_pin"] = bool(emp_dict.pop("manager_pin_hash", ""))
         return emp_dict
     finally:
@@ -2203,9 +2207,10 @@ def import_employees_bulk(payload: EmployeeImportIn, request: Request):
 
         if stmts:
             exec_batch(conn, stmts)
+        kpi_sync = sync_all_employees_to_kpi(conn, cid)
         log_audit(conn, actor, "bulk_import", "employee", "", f"created={created}, updated={updated}, skipped={skipped}", company_id=cid)
         conn.commit()
-        return {"ok": True, "created": created, "updated": updated, "skipped": skipped, "total": created + updated}
+        return {"ok": True, "created": created, "updated": updated, "skipped": skipped, "total": created + updated, "kpi_synced": kpi_sync["synced"], "kpi_removed": kpi_sync["removed"]}
     finally:
         conn.close()
 
@@ -2258,6 +2263,7 @@ def update_employee(emp_id: int, payload: EmployeeIn, request: Request):
                     payload.bank_name, clean["notes"], emp_id, cid,
                 ),
             )
+        sync_employee_to_kpi(conn, cid, emp_id)
         log_audit(conn, actor, "update", "employee", emp_id, clean["full_name"], company_id=cid)
         conn.commit()
         emp_dict = dict(conn.execute("SELECT * FROM employees WHERE id=? AND company_id=?", (emp_id, cid)).fetchone())
@@ -2295,6 +2301,7 @@ def normalize_existing_employees(request: Request):
                 ))
         if stmts:
             exec_batch(conn, stmts)
+        sync_all_employees_to_kpi(conn, cid)
         conn.commit()
         return {"ok": True, "updated": len(stmts), "total": len(rows)}
     finally:
@@ -2312,6 +2319,7 @@ def clear_all_employees(request: Request):
             conn,
             [
                 ("UPDATE candidates SET converted_employee_id = NULL WHERE company_id=? AND converted_employee_id IS NOT NULL", (cid,)),
+                ("DELETE FROM kpi_evaluations WHERE company_id=?", (cid,)),
                 ("DELETE FROM employees WHERE company_id=?", (cid,)),
             ],
         )
@@ -2366,7 +2374,13 @@ def delete_employee(emp_id: int, request: Request):
         emp = conn.execute("SELECT code, full_name FROM employees WHERE id=? AND company_id=?", (emp_id, cid)).fetchone()
         if not emp:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
-        conn.execute("DELETE FROM employees WHERE id=? AND company_id=?", (emp_id, cid))
+        exec_batch(
+            conn,
+            [
+                ("DELETE FROM kpi_evaluations WHERE company_id=? AND employee_id=?", (cid, emp_id)),
+                ("DELETE FROM employees WHERE id=? AND company_id=?", (emp_id, cid)),
+            ],
+        )
         log_audit(conn, actor, "delete", "employee", emp_id, f"{emp['code']} - {emp['full_name']}", company_id=cid)
         conn.commit()
         return {"ok": True}
@@ -3543,6 +3557,7 @@ def hire_candidate(cand_id: int, request: Request, background_tasks: BackgroundT
             ],
         )
         log_audit(conn, actor, "hire", "candidate", cand_id, f"{cand['full_name']} -> {code}", company_id=cid)
+        sync_employee_to_kpi(conn, cid, new_emp_id)
         hired_row = conn.execute("SELECT * FROM candidates WHERE id=? AND company_id=?", (cand_id, cid)).fetchone()
         if hired_row:
             sync_hr_candidate_to_workspace(conn, hired_row, company_id=cid)
@@ -4012,6 +4027,10 @@ def upsert_kpi_score(payload: KpiScoreIn, request: Request):
                 "UPDATE employees SET full_name=?, department=? WHERE id=? AND company_id=?",
                 (eff_name, eff_dept, emp["id"], cid),
             )
+            conn.execute(
+                "UPDATE kpi_evaluations SET employee_name=?, department=? WHERE company_id=? AND employee_id=?",
+                (eff_name, eff_dept, cid, emp["id"]),
+            )
 
         if payload.unranked:
             biz = mkt = disc = total = 0.0
@@ -4225,6 +4244,8 @@ def init_kpi_month(request: Request, month: str = Query(...)):
         ]
         if stmts:
             exec_batch(conn, stmts)
+        if month >= date.today().strftime("%Y-%m"):
+            sync_all_employees_to_kpi(conn, cid, target_month=month)
         conn.commit()
         return {"created": len(stmts), "month": month}
     finally:
@@ -4944,7 +4965,9 @@ def run_import_dong_nam_master(request: Request, update_existing: bool = True):
     conn = get_conn()
     try:
         res = import_dong_nam_master(conn, update_existing=update_existing, company_id=cid)
-        return {"ok": True, **res}
+        kpi_sync = sync_all_employees_to_kpi(conn, cid)
+        conn.commit()
+        return {"ok": True, **res, "kpi_synced": kpi_sync["synced"], "kpi_removed": kpi_sync["removed"]}
     finally:
         conn.close()
 

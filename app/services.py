@@ -9,6 +9,280 @@ from app.db import DEFAULT_COMPANY_ID, exec_batch
 
 TD_SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
 
+KPI_EXCLUDED_DEPARTMENTS = ("Ban Giám đốc", "Phòng HCNS")
+KPI_ACTIVE_STATUSES = ("Đang làm việc", "Thử việc")
+
+_KPI_SNAPSHOT_COLS = (
+    "company_id", "month", "employee_id", "employee_name", "department",
+    "c1_sales", "c2_care", "c3_info", "c4_hot",
+    "c5_mkt_daily", "c6_mkt_system", "c7_delivery",
+    "c8_late", "c9_absence", "c10_teamwork",
+    "unranked", "over_3_absences", "business_score", "mkt_score", "discipline_score",
+    "total_score", "grade", "comment",
+)
+
+_KPI_INSERT_UNRANKED_SQL = """
+    INSERT OR IGNORE INTO kpi_evaluations (
+        company_id, month, employee_id, employee_name, department,
+        c1_sales, c2_care, c3_info, c4_hot,
+        c5_mkt_daily, c6_mkt_system, c7_delivery,
+        c8_late, c9_absence, c10_teamwork,
+        unranked, over_3_absences, business_score, mkt_score, discipline_score,
+        total_score, grade, comment
+    ) VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 10, 5, 5, 1, 0, 0, 0, 0, 0, 'D', '')
+"""
+
+
+def _valid_ym(val: Optional[str], fallback: str) -> str:
+    s = str(val or "").strip()[:7]
+    return s if re.match(r"^\d{4}-\d{2}$", s) else fallback
+
+
+def sync_employee_to_kpi(
+    conn: Any,
+    company_id: int,
+    emp_id: int,
+    target_month: Optional[str] = None,
+    resign_month: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Automatically synchronize one employee's profile/status into kpi_evaluations.
+
+    Rules:
+    - Name & department changes propagate to KPI rows (keeping past branch if moved to excluded dept).
+    - Active eligible employee ('Đang làm việc' / 'Thử việc', not in Ban Giám đốc / Phòng HCNS):
+      auto-added as unranked (unranked=1, 0 score) into current month + any existing future KPI months,
+      never overwriting already-graded rows.
+    - Resigned ('Đã nghỉ việc'): removed from cutoff_month onward while preserving historical months (< cutoff_month).
+    - Temporary leave ('Tạm nghỉ') or moved into excluded department: unranked rows from cutoff_month onward removed.
+    """
+    cid = int(company_id)
+    emp = conn.execute(
+        "SELECT id, full_name, department, status FROM employees WHERE id=? AND company_id=?",
+        (emp_id, cid),
+    ).fetchone()
+    if not emp:
+        return {"synced": 0, "removed": 0, "removed_rows": []}
+
+    cur_month = _valid_ym(target_month, date.today().strftime("%Y-%m"))
+    full_name = str(emp["full_name"] or "").strip()
+    department = str(emp["department"] or "").strip()
+    status = str(emp["status"] or "").strip()
+
+    if department not in KPI_EXCLUDED_DEPARTMENTS:
+        conn.execute(
+            "UPDATE kpi_evaluations SET employee_name=?, department=? WHERE company_id=? AND employee_id=?",
+            (full_name, department, cid, emp_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE kpi_evaluations SET employee_name=? WHERE company_id=? AND employee_id=?",
+            (full_name, cid, emp_id),
+        )
+
+    if status == "Đã nghỉ việc":
+        cutoff = _valid_ym(resign_month, cur_month)
+        c_kpi_rem, c_con, c_bhxh = exec_batch(
+            conn,
+            [
+                ("SELECT * FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ? ORDER BY month ASC", (cid, emp_id, cutoff)),
+                ("SELECT id, status FROM contracts WHERE company_id=? AND employee_id=? AND status != 'Đã thanh lý'", (cid, emp_id)),
+                ("SELECT id, status FROM social_insurance WHERE company_id=? AND employee_id=? AND status != 'Giảm hẳn'", (cid, emp_id)),
+            ],
+        )
+        removed_rows = [{c: r[c] for c in _KPI_SNAPSHOT_COLS} for r in c_kpi_rem.fetchall()]
+        prev_contracts = [{"id": r["id"], "status": r["status"]} for r in c_con.fetchall()]
+        prev_bhxh = [{"id": r["id"], "status": r["status"]} for r in c_bhxh.fetchall()]
+        cleanup_stmts: List[tuple] = []
+        if removed_rows:
+            cleanup_stmts.append((
+                "DELETE FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ?",
+                (cid, emp_id, cutoff),
+            ))
+        if prev_contracts:
+            cleanup_stmts.append((
+                "UPDATE contracts SET status='Đã thanh lý' WHERE company_id=? AND employee_id=? AND status != 'Đã thanh lý'",
+                (cid, emp_id),
+            ))
+        if prev_bhxh:
+            cleanup_stmts.append((
+                "UPDATE social_insurance SET status='Giảm hẳn' WHERE company_id=? AND employee_id=? AND status != 'Giảm hẳn'",
+                (cid, emp_id),
+            ))
+        if cleanup_stmts:
+            exec_batch(conn, cleanup_stmts)
+        return {
+            "synced": 0,
+            "removed": len(removed_rows),
+            "removed_rows": removed_rows,
+            "prev_contracts": prev_contracts,
+            "prev_bhxh": prev_bhxh,
+        }
+
+    if status == "Tạm nghỉ":
+        cutoff = _valid_ym(resign_month, cur_month)
+        c_kpi_rem, c_bhxh = exec_batch(
+            conn,
+            [
+                ("SELECT * FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ? AND unranked = 1 ORDER BY month ASC", (cid, emp_id, cutoff)),
+                ("SELECT id, status FROM social_insurance WHERE company_id=? AND employee_id=? AND status IN ('Đang tham gia', 'Tăng mới')", (cid, emp_id)),
+            ],
+        )
+        removed_rows = [{c: r[c] for c in _KPI_SNAPSHOT_COLS} for r in c_kpi_rem.fetchall()]
+        prev_bhxh = [{"id": r["id"], "status": r["status"]} for r in c_bhxh.fetchall()]
+        cleanup_stmts = []
+        if removed_rows:
+            cleanup_stmts.append((
+                "DELETE FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ? AND unranked = 1",
+                (cid, emp_id, cutoff),
+            ))
+        if prev_bhxh:
+            cleanup_stmts.append((
+                "UPDATE social_insurance SET status='Tạm hoãn thai sản' WHERE company_id=? AND employee_id=? AND status IN ('Đang tham gia', 'Tăng mới')",
+                (cid, emp_id),
+            ))
+        if cleanup_stmts:
+            exec_batch(conn, cleanup_stmts)
+        return {
+            "synced": 0,
+            "removed": len(removed_rows),
+            "removed_rows": removed_rows,
+            "prev_contracts": [],
+            "prev_bhxh": prev_bhxh,
+        }
+
+    if department in KPI_EXCLUDED_DEPARTMENTS:
+        to_remove = conn.execute(
+            "SELECT * FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ? AND unranked = 1 ORDER BY month ASC",
+            (cid, emp_id, cur_month),
+        ).fetchall()
+        removed_rows = [{c: r[c] for c in _KPI_SNAPSHOT_COLS} for r in to_remove]
+        if removed_rows:
+            conn.execute(
+                "DELETE FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ? AND unranked = 1",
+                (cid, emp_id, cur_month),
+            )
+        return {"synced": 0, "removed": len(removed_rows), "removed_rows": removed_rows}
+
+    if status in KPI_ACTIVE_STATUSES:
+        c_months, c_existing = exec_batch(
+            conn,
+            [
+                ("SELECT DISTINCT month FROM kpi_evaluations WHERE company_id=? AND month >= ? ORDER BY month ASC", (cid, cur_month)),
+                ("SELECT month FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ?", (cid, emp_id, cur_month)),
+            ],
+        )
+        target_months = sorted({cur_month} | {str(r[0]) for r in c_months.fetchall() if r[0]})
+        existing_months = {str(r[0]) for r in c_existing.fetchall() if r[0]}
+        stmts = [
+            (_KPI_INSERT_UNRANKED_SQL, (cid, m, emp_id, full_name, department))
+            for m in target_months
+            if m not in existing_months
+        ]
+        if stmts:
+            exec_batch(conn, stmts)
+        return {"synced": len(stmts), "removed": 0, "removed_rows": []}
+
+    return {"synced": 0, "removed": 0, "removed_rows": []}
+
+
+def sync_all_employees_to_kpi(
+    conn: Any,
+    company_id: int,
+    target_month: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Batch-sync all employees of a company into kpi_evaluations (O(1) HTTP roundtrips on Turso)."""
+    cid = int(company_id)
+    cur_month = _valid_ym(target_month, date.today().strftime("%Y-%m"))
+    c_emps, c_months, c_kpis = exec_batch(
+        conn,
+        [
+            ("SELECT id, full_name, department, status FROM employees WHERE company_id=?", (cid,)),
+            ("SELECT DISTINCT month FROM kpi_evaluations WHERE company_id=? AND month >= ? ORDER BY month ASC", (cid, cur_month)),
+            ("SELECT id, month, employee_id, employee_name, department, unranked FROM kpi_evaluations WHERE company_id=?", (cid,)),
+        ],
+    )
+    emps = c_emps.fetchall()
+    if not emps:
+        return {"synced": 0, "removed": 0}
+
+    target_months = sorted({cur_month} | {str(r[0]) for r in c_months.fetchall() if r[0]})
+    kpi_by_emp: Dict[int, List[Dict[str, Any]]] = {}
+    existing_pairs = set()
+    for kr in c_kpis.fetchall():
+        kd = dict(kr)
+        eid = kd["employee_id"]
+        kpi_by_emp.setdefault(eid, []).append(kd)
+        existing_pairs.add((eid, str(kd["month"])))
+
+    stmts: List[tuple] = []
+    synced = 0
+    removed = 0
+
+    for e in emps:
+        eid = e["id"]
+        full_name = str(e["full_name"] or "").strip()
+        department = str(e["department"] or "").strip()
+        status = str(e["status"] or "").strip()
+        ekpis = kpi_by_emp.get(eid, [])
+
+        if ekpis:
+            if department not in KPI_EXCLUDED_DEPARTMENTS:
+                if any(r["employee_name"] != full_name or r["department"] != department for r in ekpis):
+                    stmts.append((
+                        "UPDATE kpi_evaluations SET employee_name=?, department=? WHERE company_id=? AND employee_id=?",
+                        (full_name, department, cid, eid),
+                    ))
+            else:
+                if any(r["employee_name"] != full_name for r in ekpis):
+                    stmts.append((
+                        "UPDATE kpi_evaluations SET employee_name=? WHERE company_id=? AND employee_id=?",
+                        (full_name, cid, eid),
+                    ))
+
+        if status == "Đã nghỉ việc":
+            rem_cnt = sum(1 for r in ekpis if str(r["month"]) >= cur_month)
+            if rem_cnt:
+                stmts.append((
+                    "DELETE FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ?",
+                    (cid, eid, cur_month),
+                ))
+                removed += rem_cnt
+        elif status == "Tạm nghỉ" or department in KPI_EXCLUDED_DEPARTMENTS:
+            rem_cnt = sum(1 for r in ekpis if str(r["month"]) >= cur_month and int(r["unranked"] or 0) == 1)
+            if rem_cnt:
+                stmts.append((
+                    "DELETE FROM kpi_evaluations WHERE company_id=? AND employee_id=? AND month >= ? AND unranked = 1",
+                    (cid, eid, cur_month),
+                ))
+                removed += rem_cnt
+        elif status in KPI_ACTIVE_STATUSES:
+            for m in target_months:
+                if (eid, m) not in existing_pairs:
+                    stmts.append((_KPI_INSERT_UNRANKED_SQL, (cid, m, eid, full_name, department)))
+                    existing_pairs.add((eid, m))
+                    synced += 1
+
+    has_resigned = any(str(e["status"] or "").strip() == "Đã nghỉ việc" for e in emps)
+    has_on_leave = any(str(e["status"] or "").strip() == "Tạm nghỉ" for e in emps)
+    if has_resigned:
+        stmts.append((
+            "UPDATE contracts SET status='Đã thanh lý' WHERE company_id=? AND status != 'Đã thanh lý' AND employee_id IN (SELECT id FROM employees WHERE company_id=? AND status='Đã nghỉ việc')",
+            (cid, cid),
+        ))
+        stmts.append((
+            "UPDATE social_insurance SET status='Giảm hẳn' WHERE company_id=? AND status != 'Giảm hẳn' AND employee_id IN (SELECT id FROM employees WHERE company_id=? AND status='Đã nghỉ việc')",
+            (cid, cid),
+        ))
+    if has_on_leave:
+        stmts.append((
+            "UPDATE social_insurance SET status='Tạm hoãn thai sản' WHERE company_id=? AND status IN ('Đang tham gia', 'Tăng mới') AND employee_id IN (SELECT id FROM employees WHERE company_id=? AND status='Tạm nghỉ')",
+            (cid, cid),
+        ))
+
+    if stmts:
+        exec_batch(conn, stmts)
+    return {"synced": synced, "removed": removed}
+
 
 def rows_to_dicts(rows: Any) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
@@ -73,6 +347,15 @@ def apply_approved_request_to_attendance(conn: Any, req_row: Any) -> str:
             applied["employee_status_prev"] = emp["status"]
         new_emp_status = "Tạm nghỉ" if rtype == "Đơn xin nghỉ thai sản" else "Đã nghỉ việc"
         conn.execute("UPDATE employees SET status=? WHERE id=? AND company_id=?", (new_emp_status, emp_id, cid))
+        cutoff_raw = start_str if rtype == "Đơn xin nghỉ thai sản" else (end_str or start_str)
+        cutoff_month = _valid_ym(cutoff_raw, date.today().strftime("%Y-%m"))
+        kpi_sync = sync_employee_to_kpi(conn, cid, emp_id, resign_month=cutoff_month)
+        if kpi_sync.get("removed_rows"):
+            applied["removed_kpis"] = kpi_sync["removed_rows"]
+        if kpi_sync.get("prev_contracts"):
+            applied["prev_contracts"] = kpi_sync["prev_contracts"]
+        if kpi_sync.get("prev_bhxh"):
+            applied["prev_bhxh"] = kpi_sync["prev_bhxh"]
         return json.dumps(applied, ensure_ascii=False)
 
     is_day_split = rtype in ("Đơn xin nghỉ phép", "Đơn xin nghỉ ốm", "Đơn giải trình chấm công")
@@ -162,6 +445,32 @@ def rollback_request_from_attendance(conn: Any, req_row: Any) -> None:
     prev_status = applied.get("employee_status_prev")
     if prev_status:
         conn.execute("UPDATE employees SET status=? WHERE id=? AND company_id=?", (prev_status, emp_id, cid))
+        saved_kpis = applied.get("removed_kpis") or []
+        restore_stmts: List[tuple] = []
+        if saved_kpis:
+            cols_sql = ", ".join(_KPI_SNAPSHOT_COLS)
+            ph_sql = ", ".join(["?"] * len(_KPI_SNAPSHOT_COLS))
+            for row in saved_kpis:
+                if isinstance(row, dict) and row.get("month"):
+                    restore_stmts.append((
+                        f"INSERT OR REPLACE INTO kpi_evaluations ({cols_sql}) VALUES ({ph_sql})",
+                        tuple(row.get(c) for c in _KPI_SNAPSHOT_COLS),
+                    ))
+        for pc in applied.get("prev_contracts") or []:
+            if isinstance(pc, dict) and pc.get("id") and pc.get("status"):
+                restore_stmts.append((
+                    "UPDATE contracts SET status=? WHERE id=? AND company_id=?",
+                    (pc["status"], pc["id"], cid),
+                ))
+        for pb in applied.get("prev_bhxh") or []:
+            if isinstance(pb, dict) and pb.get("id") and pb.get("status"):
+                restore_stmts.append((
+                    "UPDATE social_insurance SET status=? WHERE id=? AND company_id=?",
+                    (pb["status"], pb["id"], cid),
+                ))
+        if restore_stmts:
+            exec_batch(conn, restore_stmts)
+        sync_employee_to_kpi(conn, cid, emp_id)
 
     for d in applied.get("months") or []:
         month = d.get("month")

@@ -2508,6 +2508,201 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertGreaterEqual(del_all.json()["deleted"], 1)
         self.assertEqual(len(self.client.get("/api/kpi?month=2026-06").json()["records"]), 0)
 
+    def test_29_employee_to_kpi_auto_sync_and_resignation(self):
+        from datetime import date as _date
+
+        cur_month = _date.today().strftime("%Y-%m")
+        y, m = map(int, cur_month.split("-"))
+        past_month = f"{y - 1}-10" if m <= 2 else f"{y}-{m - 2:02d}"
+        future_month = f"{y + 1}-01" if m == 12 else f"{y}-{m + 1:02d}"
+
+        self.client.delete("/api/system/reset-data")
+
+        # 1) Active eligible employee auto-syncs into current month KPI as unranked=1
+        emp = self.client.post("/api/employees", json={
+            "full_name": "Nguyễn Đồng Bộ",
+            "department": "CN Mê Linh",
+            "position": "Nhân viên Kinh doanh",
+            "base_salary": 10000000,
+        }).json()
+        emp_id = emp["id"]
+
+        # Excluded dept (Phòng HCNS / Ban Giám đốc) is NOT auto-added to sales KPI
+        self.client.post("/api/employees", json={
+            "full_name": "Trần Hành Chính",
+            "department": "Phòng HCNS",
+            "position": "Chuyên viên HCNS",
+        })
+
+        kpi_cur = self.client.get(f"/api/kpi?month={cur_month}").json()
+        self.assertEqual(len(kpi_cur["records"]), 1)
+        self.assertEqual(kpi_cur["records"][0]["employee_id"], emp_id)
+        self.assertEqual(kpi_cur["records"][0]["unranked"], 1)
+        self.assertEqual(kpi_cur["branch_summary"][0]["avg_score"], 0.0)
+
+        # Seed a graded past KPI month, a future KPI month, active contract, and active BHXH
+        self.client.post("/api/kpi", json={
+            "month": past_month, "employee_id": emp_id,
+            "c1_sales": 28, "c2_care": 5, "c3_info": 9, "c4_hot": 5,
+            "c5_mkt_daily": 9, "c6_mkt_system": 9, "c7_delivery": 9,
+            "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5,
+        })
+        self.client.post("/api/kpi", json={
+            "month": future_month, "employee_id": emp_id,
+            "c1_sales": 20, "c2_care": 5, "c3_info": 8, "c4_hot": 4,
+            "c5_mkt_daily": 8, "c6_mkt_system": 8, "c7_delivery": 8,
+            "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5,
+        })
+        con = self.client.post("/api/contracts", json={
+            "contract_no": "HD-SYNC/001",
+            "employee_id": emp_id,
+            "contract_type": "XĐTH 1 năm",
+            "signed_date": f"{past_month}-01",
+            "start_date": f"{past_month}-01",
+            "end_date": f"{y + 1}-12-31",
+            "salary": 10000000,
+        }).json()
+        bhxh = self.client.post("/api/bhxh", json={
+            "employee_id": emp_id,
+            "bhxh_code": "BHXH-SYNC-01",
+            "join_month": past_month,
+            "salary_base": 5500000,
+        }).json()
+
+        # 2) Edit employee name & branch -> auto-updates KPI across months
+        upd = self.client.put(f"/api/employees/{emp_id}", json={
+            "full_name": "Nguyễn Đồng Bộ Mới",
+            "department": "CN Thanh Trì",
+            "position": "Nhân viên Kinh doanh",
+            "status": "Đang làm việc",
+            "base_salary": 10000000,
+        })
+        self.assertEqual(upd.status_code, 200)
+        cur_rec = self.client.get(f"/api/kpi?month={cur_month}").json()["records"][0]
+        self.assertEqual(cur_rec["employee_name"], "Nguyễn Đồng Bộ Mới")
+        self.assertEqual(cur_rec["department"], "CN Thanh Trì")
+        past_rec = self.client.get(f"/api/kpi?month={past_month}").json()["records"][0]
+        self.assertEqual(past_rec["employee_name"], "Nguyễn Đồng Bộ Mới")
+        self.assertEqual(past_rec["department"], "CN Thanh Trì")
+
+        # 3) Resign employee via profile edit -> removes current & future KPI, preserves past KPI, closes contract & BHXH
+        resign = self.client.put(f"/api/employees/{emp_id}", json={
+            "full_name": "Nguyễn Đồng Bộ Mới",
+            "department": "CN Thanh Trì",
+            "position": "Nhân viên Kinh doanh",
+            "status": "Đã nghỉ việc",
+            "base_salary": 10000000,
+        })
+        self.assertEqual(resign.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/kpi?month={cur_month}").json()["records"], [])
+        self.assertEqual(self.client.get(f"/api/kpi?month={future_month}").json()["records"], [])
+        past_after = self.client.get(f"/api/kpi?month={past_month}").json()["records"]
+        self.assertEqual(len(past_after), 1)
+        self.assertEqual(past_after[0]["total_score"], 94.0)
+
+        con_after = next(c for c in self.client.get("/api/contracts").json() if c["id"] == con["id"])
+        self.assertEqual(con_after["status"], "Đã thanh lý")
+        bhxh_after = next(b for b in self.client.get("/api/bhxh").json() if b["id"] == bhxh["id"])
+        self.assertEqual(bhxh_after["status"], "Giảm hẳn")
+
+        # 4) Re-activate employee -> auto-added back to current KPI
+        react = self.client.put(f"/api/employees/{emp_id}", json={
+            "full_name": "Nguyễn Đồng Bộ Mới",
+            "department": "CN Thanh Trì",
+            "position": "Nhân viên Kinh doanh",
+            "status": "Đang làm việc",
+            "base_salary": 10000000,
+        })
+        self.assertEqual(react.status_code, 200)
+        self.assertEqual(len(self.client.get(f"/api/kpi?month={cur_month}").json()["records"]), 1)
+
+        # 5) Approve 'Đơn xin nghỉ việc' -> auto resigns + removes KPI + updates contract & BHXH; rollback restores all!
+        emp2 = self.client.post("/api/employees", json={
+            "full_name": "Lê Xin Nghỉ",
+            "department": "CN Chương Mỹ",
+            "position": "Nhân viên Kinh doanh",
+            "base_salary": 9500000,
+        }).json()
+        emp2_id = emp2["id"]
+        self.client.post("/api/kpi", json={
+            "month": cur_month, "employee_id": emp2_id,
+            "c1_sales": 26, "c2_care": 5, "c3_info": 9, "c4_hot": 4,
+            "c5_mkt_daily": 9, "c6_mkt_system": 8, "c7_delivery": 8,
+            "c8_late": 10, "c9_absence": 5, "c10_teamwork": 4,
+        })
+        con2 = self.client.post("/api/contracts", json={
+            "contract_no": "HD-SYNC/002",
+            "employee_id": emp2_id,
+            "contract_type": "XĐTH 1 năm",
+            "signed_date": f"{past_month}-01",
+            "start_date": f"{past_month}-01",
+            "end_date": f"{y + 1}-12-31",
+            "salary": 9500000,
+        }).json()
+        bhxh2 = self.client.post("/api/bhxh", json={
+            "employee_id": emp2_id,
+            "bhxh_code": "BHXH-SYNC-02",
+            "join_month": past_month,
+            "salary_base": 5500000,
+        }).json()
+
+        req = self.client.post("/api/requests", json={
+            "employee_id": emp2_id,
+            "request_type": "Đơn xin nghỉ việc",
+            "sub_type": "Nghỉ việc theo nguyện vọng",
+            "start_date": f"{cur_month}-10",
+            "end_date": f"{cur_month}-15",
+            "reason": "Chuyển công tác",
+        }).json()
+        app_res = self.client.post(f"/api/requests/{req['id']}/review", json={"status": "Đã duyệt"})
+        self.assertEqual(app_res.status_code, 200)
+
+        self.assertEqual(self.client.get(f"/api/employees/{emp2_id}").json()["employee"]["status"], "Đã nghỉ việc")
+        cur_ids = [r["employee_id"] for r in self.client.get(f"/api/kpi?month={cur_month}").json()["records"]]
+        self.assertNotIn(emp2_id, cur_ids)
+        self.assertEqual(next(c for c in self.client.get("/api/contracts").json() if c["id"] == con2["id"])["status"], "Đã thanh lý")
+        self.assertEqual(next(b for b in self.client.get("/api/bhxh").json() if b["id"] == bhxh2["id"])["status"], "Giảm hẳn")
+
+        # Roll back approved resignation -> restores status, exact KPI score (88.0), contract, and BHXH!
+        rb_res = self.client.post(f"/api/requests/{req['id']}/review", json={"status": "Từ chối"})
+        self.assertEqual(rb_res.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/employees/{emp2_id}").json()["employee"]["status"], "Đang làm việc")
+        restored_kpi = next(r for r in self.client.get(f"/api/kpi?month={cur_month}").json()["records"] if r["employee_id"] == emp2_id)
+        self.assertEqual(restored_kpi["total_score"], 88.0)
+        self.assertEqual(restored_kpi["unranked"], 0)
+        self.assertEqual(next(c for c in self.client.get("/api/contracts").json() if c["id"] == con2["id"])["status"], "Đang hiệu lực")
+        self.assertEqual(next(b for b in self.client.get("/api/bhxh").json() if b["id"] == bhxh2["id"])["status"], "Đang tham gia")
+
+        # 6) Bulk employee import syncs new active employee into KPI & removes resigned employee
+        imp = self.client.post("/api/employees/import", json={
+            "rows": [
+                {"full_name": "Phạm Import Mới", "department": "CN Nam Định", "position": "Nhân viên Kinh doanh", "status": "Đang làm việc"},
+                {"code": emp["code"], "full_name": "Nguyễn Đồng Bộ Mới", "department": "CN Thanh Trì", "status": "Đã nghỉ việc"},
+            ],
+            "update_existing": True,
+        })
+        self.assertEqual(imp.status_code, 200)
+        names_now = {r["employee_name"] for r in self.client.get(f"/api/kpi?month={cur_month}").json()["records"]}
+        self.assertIn("Phạm Import Mới", names_now)
+        self.assertNotIn("Nguyễn Đồng Bộ Mới", names_now)
+
+        # 7) Hiring candidate automatically adds them to current month KPI
+        cand = self.client.post("/api/candidates", json={
+            "full_name": "Đặng Tuyển Mới",
+            "phone": "0977111222",
+            "position": "Nhân viên Kinh doanh",
+            "department": "BP Hotline",
+            "status": "Trúng tuyển",
+        }).json()
+        hire = self.client.post(f"/api/candidates/{cand['id']}/hire", json={
+            "department": "BP Hotline",
+            "position": "NV Hotline",
+            "contract_type": "Thử việc",
+        })
+        self.assertEqual(hire.status_code, 200)
+        names_after_hire = {r["employee_name"] for r in self.client.get(f"/api/kpi?month={cur_month}").json()["records"]}
+        self.assertIn("Đặng Tuyển Mới", names_after_hire)
+
 
 if __name__ == "__main__":
     unittest.main()
