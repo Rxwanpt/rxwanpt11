@@ -3952,6 +3952,7 @@ def get_kpi_month(request: Request, month: Optional[str] = None, department: str
                     WHEN 'BP Hotline' THEN 5
                     ELSE 6
                 END,
+                k.department ASC,
                 k.id ASC
         """
         records = rows_to_dicts(conn.execute(sql, params).fetchall())
@@ -4133,17 +4134,31 @@ def _upsert_kpi_blocks(
     by_exact, by_norm_dept, by_norm_only, used_codes, max_num = _index_emps(existing_emps)
     next_num = max_num + 1
 
+    # Detect names that appear in multiple different departments inside this import batch
+    batch_name_depts: Dict[str, set] = {}
+    for b in blocks:
+        for r in b["records"]:
+            canon = NAME_ALIASES.get(r["employee_name"], r["employee_name"])
+            nk = strip_accents_key(canon)
+            dk = strip_accents_key(r["department"])
+            if nk:
+                batch_name_depts.setdefault(nk, set()).add(dk)
+    multi_dept_names = {nk for nk, dset in batch_name_depts.items() if len(dset) > 1}
+
     def _resolve_emp_id(raw_name: str, dept: str) -> Optional[int]:
         canon = NAME_ALIASES.get(raw_name, raw_name)
-        if canon in by_exact:
-            return by_exact[canon]
         nk = strip_accents_key(canon)
         dk = strip_accents_key(dept)
+        # 1. Always prefer exact (name + department) match first so same-name staff in different branches stay distinct
         if (nk, dk) in by_norm_dept:
             return by_norm_dept[(nk, dk)]
-        cands = by_norm_only.get(nk) or []
-        if len(cands) == 1:
-            return cands[0]
+        # 2. Only fall back to name-only matching when the name is unique across both DB and this import batch
+        if nk not in multi_dept_names:
+            cands = by_norm_only.get(nk) or []
+            if len(cands) == 1:
+                return cands[0]
+            if canon in by_exact and len(cands) <= 1:
+                return by_exact[canon]
         return None
 
     new_emp_stmts: List[tuple] = []
@@ -4293,9 +4308,34 @@ def import_kpi_records(payload: KpiImportRecordsIn, request: Request):
         except (TypeError, ValueError):
             explicit_total = None
 
-        final_total = 0.0 if unranked else (explicit_total if explicit_total is not None else calc_total)
+        if unranked:
+            final_total = 0.0
+        elif explicit_total is not None and (explicit_total > 0 or calc_total == 0):
+            final_total = explicit_total
+        else:
+            final_total = calc_total
         raw_grade = str(raw.get("grade") or "").strip().upper()
         grade = "D" if unranked else (raw_grade if raw_grade in ("A", "B", "C", "D") else compute_grade(final_total, over_3_absences=bool(over_3)))
+
+        # Preserve fallback group scores if sub-criteria are all 0 but group scores were supplied
+        raw_biz = raw.get("business_score")
+        raw_mkt = raw.get("mkt_score")
+        raw_disc = raw.get("discipline_score")
+        if biz == 0 and raw_biz is not None:
+            try:
+                biz = round(float(raw_biz), 2)
+            except (TypeError, ValueError):
+                pass
+        if mkt == 0 and raw_mkt is not None:
+            try:
+                mkt = round(float(raw_mkt), 2)
+            except (TypeError, ValueError):
+                pass
+        if disc == 0 and raw_disc is not None:
+            try:
+                disc = round(float(raw_disc), 2)
+            except (TypeError, ValueError):
+                pass
 
         rec = {
             "month": m,

@@ -59,7 +59,12 @@ STYLE_GRADE_C = 18         # Amber badge cell
 STYLE_GRADE_D = 19         # Red badge cell
 STYLE_UNRANKED = 20        # Muted italic center
 STYLE_MUTED_LEFT = 21      # 11pt slate secondary, left, wrap
-STYLE_SIGN = 22            # 11.5pt bold centered, no border
+STYLE_SIGN = 22            # 12pt bold centered, no border
+STYLE_BRANCH_TEAL = 23     # Teal #0F766E branch header
+STYLE_BRANCH_AMBER = 24    # Amber #B45309 branch header
+STYLE_BRANCH_ROSE = 25     # Rose #BE123C branch header
+STYLE_BRANCH_SKY = 26      # Sky #0369A1 branch header
+_BRANCH_STYLES = (STYLE_HEADER, STYLE_BRANCH_TEAL, STYLE_BRANCH_AMBER, STYLE_BRANCH_ROSE, STYLE_BRANCH_SKY)
 
 
 def _grade_style(grade: str, unranked: bool = False) -> int:
@@ -134,6 +139,14 @@ def _build_styles_xml() -> str:
         '<fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/><bgColor indexed="64"/></patternFill></fill>',
         # 12: Emp Header #E2E8F0
         '<fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/><bgColor indexed="64"/></patternFill></fill>',
+        # 13: Teal #0F766E
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/><bgColor indexed="64"/></patternFill></fill>',
+        # 14: Amber #B45309
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFB45309"/><bgColor indexed="64"/></patternFill></fill>',
+        # 15: Rose #BE123C
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFBE123C"/><bgColor indexed="64"/></patternFill></fill>',
+        # 16: Sky #0369A1
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF0369A1"/><bgColor indexed="64"/></patternFill></fill>',
     ]
 
     # Borders (0=none is mandatory)
@@ -181,6 +194,10 @@ def _build_styles_xml() -> str:
         _xf(12, 5, 1, "center", True),  # 20 STYLE_UNRANKED
         _xf(13, 6, 1, "left", True),    # 21 STYLE_MUTED_LEFT
         _xf(4, 0, 0, "center", True),   # 22 STYLE_SIGN
+        _xf(3, 13, 1, "center", True),  # 23 STYLE_BRANCH_TEAL
+        _xf(3, 14, 1, "center", True),  # 24 STYLE_BRANCH_AMBER
+        _xf(3, 15, 1, "center", True),  # 25 STYLE_BRANCH_ROSE
+        _xf(3, 16, 1, "center", True),  # 26 STYLE_BRANCH_SKY
     ]
 
     return (
@@ -459,11 +476,12 @@ def _build_matrix_sheet(month: str, records: List[Dict[str, Any]], company_name:
     sb.add_row([(title, STYLE_TITLE, None)] + [("", STYLE_TITLE, None)] * (total_cols - 1), height=36)
     sb.add_merge(1, 0, 1, total_cols - 1)
 
-    # Row 2: Branch headers merged per department
+    # Row 2: Branch headers merged per department with distinct colors
     branch_cells: List[Tuple[Any, int, Optional[str]]] = [("", STYLE_SUBTITLE, None)] * 4
     dept_spans: List[Tuple[int, int]] = []
     cur_dept = None
     span_start = 4
+    branch_idx = -1
     for i, emp in enumerate(ordered):
         d = emp.get("department") or "Phòng Kinh doanh"
         col_i = 4 + i
@@ -472,9 +490,12 @@ def _build_matrix_sheet(month: str, records: List[Dict[str, Any]], company_name:
                 dept_spans.append((span_start, col_i - 1))
             cur_dept = d
             span_start = col_i
-            branch_cells.append((d, STYLE_BRANCH, None))
+            branch_idx += 1
+            b_style = _BRANCH_STYLES[branch_idx % len(_BRANCH_STYLES)]
+            branch_cells.append((d, b_style, None))
         else:
-            branch_cells.append(("", STYLE_BRANCH, None))
+            b_style = _BRANCH_STYLES[branch_idx % len(_BRANCH_STYLES)]
+            branch_cells.append(("", b_style, None))
     if cur_dept is not None:
         dept_spans.append((span_start, 4 + len(ordered) - 1))
     sb.add_row(branch_cells, height=28)

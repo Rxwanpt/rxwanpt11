@@ -2289,6 +2289,152 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
             self.assertIn('val="Arial"', styles_xml)
             self.assertIn('wrapText="1"', styles_xml)
 
+    def test_27_kpi_multimonth_merges_stt_and_samename_branches(self):
+        import io
+        import zipfile
+        from xml.sax.saxutils import escape as xml_esc
+
+        def _col_letter(idx: int) -> str:
+            res = ""
+            n = idx + 1
+            while n > 0:
+                n, rem = divmod(n - 1, 26)
+                res = chr(65 + rem) + res
+            return res
+
+        def _build_xlsx_with_merges(sheets_spec):
+            shared = []
+            shared_idx = {}
+
+            def _si(val: str) -> int:
+                if val not in shared_idx:
+                    shared_idx[val] = len(shared)
+                    shared.append(val)
+                return shared_idx[val]
+
+            sheet_xmls = []
+            for _, rows, merges in sheets_spec:
+                lines = ['<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>']
+                for r_i, row in enumerate(rows, start=1):
+                    lines.append(f'<row r="{r_i}">')
+                    for c_i, val in enumerate(row):
+                        if val is None or val == "":
+                            continue
+                        ref = f"{_col_letter(c_i)}{r_i}"
+                        if isinstance(val, (int, float)):
+                            lines.append(f'<c r="{ref}"><v>{val}</v></c>')
+                        else:
+                            lines.append(f'<c r="{ref}" t="s"><v>{_si(str(val))}</v></c>')
+                    lines.append("</row>")
+                lines.append("</sheetData>")
+                if merges:
+                    lines.append(f'<mergeCells count="{len(merges)}">' + "".join(f'<mergeCell ref="{m}"/>' for m in merges) + "</mergeCells>")
+                lines.append("</worksheet>")
+                sheet_xmls.append("".join(lines))
+
+            ss_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                + "".join(f"<si><t>{xml_esc(s)}</t></si>" for s in shared)
+                + "</sst>"
+            )
+            wb_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+                + "".join(f'<sheet name="{xml_esc(name)}" sheetId="{i}" r:id="rId{i}"/>' for i, (name, _, _) in enumerate(sheets_spec, start=1))
+                + "</sheets></workbook>"
+            )
+            rels_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                + "".join(
+                    f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                    for i in range(1, len(sheets_spec) + 1)
+                )
+                + "</Relationships>"
+            )
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/workbook.xml", wb_xml)
+                zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+                zf.writestr("xl/sharedStrings.xml", ss_xml)
+                for i, sxml in enumerate(sheet_xmls, start=1):
+                    zf.writestr(f"xl/worksheets/sheet{i}.xml", sxml)
+            return buf.getvalue()
+
+        # Sheet 1 ("Tháng 4"): stacked 2 months in 1 sheet, blank row after title, STT col, numbered criteria, cached 0 total, SAME NAME in 2 branches!
+        sheet1_rows = [
+            ["BẢNG XẾP HẠNG KPI THÁNG 1/2026 - AUTO ĐÔNG NAM"],
+            [],  # blank row between title and headers!
+            ["", "", "", "", "", "CN Mê Linh", "", "CN Thanh Trì"],
+            ["STT", "Tiêu chí đánh giá", "Cách thức", "Bộ phận ĐG", "Điểm tối đa", "Nguyễn Hùng", "Lê An", "Nguyễn Hùng"],
+            ["1", "1. Doanh số - HĐ mới", "", "PKD", 30, 27, 20, 24],
+            ["2", "2. Chăm sóc KH", "", "PKD", 5, 5, 4, 5],
+            ["3", "3. Khai thác thông tin", "", "PKD", 10, 9, 8, 8],
+            ["4", "4. Báo cáo KH nóng", "", "PKD", 5, 5, 4, 5],
+            ["5", "5. BC MKT hàng ngày", "", "MKT", 10, 9, 8, 9],
+            ["6", "6. Hoạt động MKT hệ thống", "", "MKT", 10, 9, 8, 9],
+            ["7", "7. Hoạt động giao xe", "", "MKT", 10, 10, 9, 10],
+            ["8", "8. Đi muộn quá 5 phút", "", "HCNS", 10, 10, 10, 8],
+            ["9", "9. Nghỉ quá số ngày quy định", "", "HCNS", 5, 5, 5, 5],
+            ["10", "10. Tham gia công việc tập thể", "", "PKD", 5, 5, 4, 5],
+            ["", "Tổng điểm", "", "", 100, 0, 0, 0],  # cached 0 formula values must NOT override real sums!
+            [],
+            ["", "KPI THÁNG 2/2026"],  # variant title in col B!
+            ["", "", "", "", "CN Mê Linh", "CN Chương Mỹ"],
+            ["Tiêu chí đánh giá", "Cách thức", "Bộ phận ĐG", "Điểm tối đa", "Nguyễn Hùng", "Trần Bình"],
+            ["Doanh số", "", "PKD", 30, 25, 22],
+            ["Đi muộn", "", "HCNS", 10, 10, 10],
+            ["Nghỉ phép", "", "HCNS", 5, 5, 5],
+            ["Tập thể", "", "PKD", 5, 5, 5],
+            ["Tổng điểm", "", "", 100, 88, 76],
+        ]
+        # Sheet 2 ("T3" — year-less tab name AND NO title banner above table, with merged A1:A2..D1:D2 and merged branch E1:F1!)
+        sheet2_rows = [
+            ["Tiêu chí đánh giá", "Cách thức", "Bộ phận ĐG", "Điểm tối đa", "CN Nam Định", "", "BP Hotline"],
+            ["", "", "", "", "Đỗ Mai", "Vũ Lan", "Hoàng Sơn"],
+            ["Doanh số", "", "PKD", 30, 26, 20, 28],
+            ["Chăm sóc KH", "", "PKD", 5, 5, 5, 5],
+            ["Đi muộn", "", "HCNS", 10, 10, 10, 10],
+            ["Nghỉ phép", "", "HCNS", 5, 5, 5, 5],
+            ["Tập thể", "", "PKD", 5, 5, 5, 5],
+            ["Tổng điểm", "", "", 100, 91, 78, 95],
+        ]
+        sheet2_merges = ["A1:A2", "B1:B2", "C1:C2", "D1:D2", "E1:F1"]
+
+        xlsx_bytes = _build_xlsx_with_merges([
+            ("Tong_Hop", sheet1_rows, ["F3:G3"]),
+            ("T3", sheet2_rows, sheet2_merges),
+        ])
+        imp = self.client.post(
+            "/api/kpi/import",
+            files={"file": ("multi_month_kpi.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"default_month": "2026-12"},
+        )
+        self.assertEqual(imp.status_code, 200, imp.text)
+        body = imp.json()
+        # 3 months total: 2026-01 (3 rows), 2026-02 (2 rows), 2026-03 (3 rows) = 8 rows!
+        self.assertEqual(set(body["months"]), {"2026-01", "2026-02", "2026-03"})
+        self.assertEqual(body["imported"], 8)
+
+        # Verify BOTH "Nguyễn Hùng" in different branches in 2026-01 exist without overwriting each other!
+        t1 = self.client.get("/api/kpi?month=2026-01").json()["records"]
+        self.assertEqual(len(t1), 3)
+        hungs = {r["department"]: r for r in t1 if r["employee_name"] == "Nguyễn Hùng"}
+        self.assertEqual(set(hungs.keys()), {"CN Mê Linh", "CN Thanh Trì"})
+        self.assertEqual(hungs["CN Mê Linh"]["total_score"], 94.0)  # real sum, NOT cached 0!
+        self.assertEqual(hungs["CN Thanh Trì"]["total_score"], 88.0)
+
+        # Verify month 2 (variant title in col B)
+        t2 = self.client.get("/api/kpi?month=2026-02").json()["records"]
+        self.assertEqual(len(t2), 2)
+
+        # Verify month 3 (year-less tab "T3", title-less header, merged A1:A2 + E1:F1 branch!)
+        t3 = self.client.get("/api/kpi?month=2026-03").json()["records"]
+        self.assertEqual(len(t3), 3)
+        by_name_3 = {r["employee_name"]: r for r in t3}
+        self.assertEqual(by_name_3["Đỗ Mai"]["department"], "CN Nam Định")
+        self.assertEqual(by_name_3["Vũ Lan"]["department"], "CN Nam Định")
+        self.assertEqual(by_name_3["Hoàng Sơn"]["department"], "BP Hotline")
+
 
 if __name__ == "__main__":
     unittest.main()

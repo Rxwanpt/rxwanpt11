@@ -4,6 +4,7 @@ import re
 import unicodedata
 import zipfile
 import xml.etree.ElementTree as ET
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -123,10 +124,11 @@ def _parse_score(val: Any) -> Optional[float]:
     if isinstance(val, (int, float)) and not isinstance(val, bool):
         return float(val)
     s = str(val).strip()
-    if not s or s.lower() in ("chưa xếp loại", "chua xep loai", "n/a", "-", "—"):
+    if not s or s.lower() in ("chưa xếp loại", "chua xep loai", "chưa xl", "chua xl", "n/a", "-", "—"):
         return None
+    s_clean = re.sub(r"\s*(?:điểm|diem|đ|d)\s*$", "", s, flags=re.IGNORECASE).strip()
     try:
-        return float(s.replace(",", "."))
+        return float(s_clean.replace(",", "."))
     except ValueError:
         return None
 
@@ -139,28 +141,73 @@ def _norm_header(val: Any) -> str:
     return s
 
 
-def _extract_month_from_text(text: str) -> Optional[str]:
-    if not text:
+def _year_from_month(month_str: Optional[str]) -> Optional[int]:
+    if not month_str:
+        return None
+    m = re.match(r"^(20\d{2})-", str(month_str).strip())
+    return int(m.group(1)) if m else None
+
+
+def _extract_month_from_text(text: Any, fallback_year: Optional[int] = None) -> Optional[str]:
+    if text is None:
         return None
     s = str(text).strip()
-    # Explicit "THÁNG 12/2026", "T12/2026", "THANG 12-2026"
-    m = re.search(r"(?:TH[AÁ]NG|T)\s*(\d{1,2})\s*[-/._]\s*(\d{4})", s, re.IGNORECASE)
+    if not s:
+        return None
+
+    # Excel date serial number (e.g. 46357 -> 2026-12-01)
+    if re.match(r"^\d{5}(?:\.0+)?$", s):
+        serial = int(float(s))
+        if 15000 <= serial <= 70000:
+            dt = date(1899, 12, 30) + timedelta(days=serial)
+            return f"{dt.year:04d}-{dt.month:02d}"
+
+    # "THÁNG 12 NĂM 2026" / "THANG 12 NAM 2026"
+    m = re.search(r"TH[AÁ]NG\s*0?(\d{1,2})\s*(?:N[AĂ]M|NAM)\s*(20\d{2})", s, re.IGNORECASE)
     if m:
         mo, yr = int(m.group(1)), int(m.group(2))
-        if 1 <= mo <= 12 and 2000 <= yr <= 2100:
+        if 1 <= mo <= 12:
             return f"{yr:04d}-{mo:02d}"
-    # ISO "2026-12" or "2026/12"
-    m = re.search(r"\b(20\d{2})[-/](\d{1,2})\b", s)
+
+    # Explicit "THÁNG 12/2026", "T12/2026", "THANG 12-2026", "T12.2026"
+    m = re.search(r"(?:TH[AÁ]NG|THANG|\bT)\s*0?(\d{1,2})\s*[-/._\s]+\s*(20\d{2})\b", s, re.IGNORECASE)
+    if m:
+        mo, yr = int(m.group(1)), int(m.group(2))
+        if 1 <= mo <= 12:
+            return f"{yr:04d}-{mo:02d}"
+
+    # ISO "2026-12", "2026/12", "2026.12"
+    m = re.search(r"\b(20\d{2})[-/.](0?[1-9]|1[0-2])\b", s)
     if m:
         yr, mo = int(m.group(1)), int(m.group(2))
-        if 1 <= mo <= 12:
-            return f"{yr:04d}-{mo:02d}"
-    # Plain "12/2026" or "12-2026"
-    m = re.search(r"\b(\d{1,2})[-/](20\d{2})\b", s)
+        return f"{yr:04d}-{mo:02d}"
+
+    # Plain "12/2026", "12-2026", "12.2026"
+    m = re.search(r"\b(0?[1-9]|1[0-2])[-/.](20\d{2})\b", s)
     if m:
         mo, yr = int(m.group(1)), int(m.group(2))
-        if 1 <= mo <= 12:
-            return f"{yr:04d}-{mo:02d}"
+        return f"{yr:04d}-{mo:02d}"
+
+    # 2-digit year: "THÁNG 12/26", "T12.26", "12/26"
+    m = re.search(r"(?:TH[AÁ]NG|THANG|\bT)\s*0?(\d{1,2})\s*[-/._]\s*(\d{2})\b", s, re.IGNORECASE)
+    if m:
+        mo, yr2 = int(m.group(1)), int(m.group(2))
+        if 1 <= mo <= 12 and 20 <= yr2 <= 49:
+            return f"20{yr2:02d}-{mo:02d}"
+
+    # Year-less Vietnamese month: "Tháng 10", "Thang 9", "T10", "T09", "KPI T11"
+    if fallback_year and 2000 <= fallback_year <= 2100:
+        m = re.search(r"(?:TH[AÁ]NG|THANG)\s*0?(\d{1,2})\b", s, re.IGNORECASE)
+        if m:
+            mo = int(m.group(1))
+            if 1 <= mo <= 12:
+                return f"{fallback_year:04d}-{mo:02d}"
+        m = re.search(r"(?:^|[\s_\-/])T\s*0?(\d{1,2})(?:$|[\s_\-/])", s, re.IGNORECASE)
+        if m:
+            mo = int(m.group(1))
+            if 1 <= mo <= 12:
+                return f"{fallback_year:04d}-{mo:02d}"
+
     return None
 
 
@@ -172,8 +219,15 @@ def _col_letters_to_idx(letters: str) -> int:
     return max(0, idx - 1)
 
 
+def _parse_cell_ref(ref: str) -> Optional[Tuple[int, int]]:
+    m = re.match(r"^([A-Za-z]+)(\d+)$", (ref or "").strip())
+    if not m:
+        return None
+    return int(m.group(2)) - 1, _col_letters_to_idx(m.group(1))
+
+
 def read_xlsx_sheets(raw_bytes: bytes) -> List[Tuple[str, List[List[str]]]]:
-    """Pure-stdlib .xlsx/.xlsm reader returning [(sheet_name, rows), ...]."""
+    """Pure-stdlib .xlsx/.xlsm reader returning [(sheet_name, rows), ...], expanding branch/header merges."""
     sheets_out: List[Tuple[str, List[List[str]]]] = []
     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
         names_set = set(zf.namelist())
@@ -296,6 +350,41 @@ def read_xlsx_sheets(raw_bytes: bytes) -> List[Tuple[str, List[List[str]]]]:
                         if c_idx > max_col:
                             max_col = c_idx
 
+            # Expand horizontal branch merges (c >= 2, single row) and metadata vertical merges (c <= 4)
+            for mc in ws_root.iter():
+                if not (mc.tag.endswith("}mergeCell") or mc.tag == "mergeCell"):
+                    continue
+                mref = mc.attrib.get("ref") or ""
+                if ":" not in mref:
+                    continue
+                p1, p2 = mref.split(":", 1)
+                start_rc = _parse_cell_ref(p1)
+                end_rc = _parse_cell_ref(p2)
+                if not start_rc or not end_rc:
+                    continue
+                r1, c1 = start_rc
+                r2, c2 = end_rc
+                top_val = (row_map.get(r1) or {}).get(c1, "")
+                if not top_val:
+                    continue
+                # Skip huge full-width title banner merges starting at col 0..1 spanning >= 6 cols
+                if c1 <= 1 and (c2 - c1) >= 5:
+                    continue
+                if r1 == r2 and c1 >= 2 and c2 > c1:
+                    rdict = row_map.setdefault(r1, {})
+                    for cc in range(c1 + 1, c2 + 1):
+                        if not rdict.get(cc):
+                            rdict[cc] = top_val
+                    if c2 > max_col:
+                        max_col = c2
+                elif c1 == c2 and c1 <= 4 and (r2 - r1) <= 3:
+                    for rr in range(r1 + 1, r2 + 1):
+                        rdict = row_map.setdefault(rr, {})
+                        if not rdict.get(c1):
+                            rdict[c1] = top_val
+                    if r2 > max_row:
+                        max_row = r2
+
             if max_row < 0 or max_col < 0:
                 sheets_out.append((sname, []))
                 continue
@@ -312,132 +401,287 @@ def read_xlsx_sheets(raw_bytes: bytes) -> List[Tuple[str, List[List[str]]]]:
     return sheets_out
 
 
+_BLOCK_TITLE_EXCLUDES = (
+    "chuyen_mon",
+    "tuan_thu",
+    "thuc_hien_ne_nep",
+    "ne_nep_quy_dinh",
+    "tieu_chi",
+    "cach_thuc",
+    "bo_phan_danh_gia",
+    "phan_loai_danh_gia",
+    "can_cu_xet_thuong",
+)
+
+
+def _detect_kpi_block_title(row: List[str], fallback_year: Optional[int] = None) -> Tuple[bool, Optional[str]]:
+    """Detect whether a row is a monthly KPI block title banner (e.g. 'BẢNG XẾP HẠNG KPI THÁNG 10/2026')."""
+    if not row:
+        return False, None
+    non_empty_cells = [str(c or "").strip() for c in row if str(c or "").strip()]
+    if not non_empty_cells or len(non_empty_cells) > 4:
+        return False, None
+
+    for cell in row[:12]:
+        txt = str(cell or "").strip()
+        if not txt:
+            continue
+        norm = _norm_header(txt)
+        if any(ex in norm for ex in _BLOCK_TITLE_EXCLUDES):
+            continue
+        has_kpi_word = (
+            "kpi" in norm
+            or "bang_xep_hang" in norm
+            or "bang_danh_gia" in norm
+            or "xep_hang_kpi" in norm
+        )
+        m_str = _extract_month_from_text(txt, fallback_year=fallback_year)
+        if has_kpi_word:
+            return True, m_str
+        # Standalone month banner row like "THÁNG 11/2026" or "KỲ THÁNG 11/2026"
+        if m_str and len(non_empty_cells) <= 2 and len(txt) <= 45:
+            if re.match(r"^(?:k[yỳ]\s+)?(?:th[aá]ng|thang|t)\s*\d{1,2}\b", txt, re.IGNORECASE):
+                return True, m_str
+    return False, None
+
+
+def _row_criterion_label(row: List[str], limit: int = 4) -> str:
+    """Return the first meaningful text label in left metadata columns, skipping pure STT numbers."""
+    for cell in row[:max(limit, 2)]:
+        s = str(cell or "").strip()
+        if not s:
+            continue
+        if re.match(r"^(?:\d+(?:\.\d+)*|[ivx]+|[a-z])\.?$", s, re.IGNORECASE):
+            continue
+        return s
+    return ""
+
+
+def _strip_leading_num(norm_key: str) -> str:
+    return re.sub(r"^(?:[0-9]+_)+", "", norm_key).strip("_")
+
+
+def _classify_matrix_row(row: List[str], col_start: int = 4) -> Optional[str]:
+    """Classify a KPI matrix row into group, criterion key, total, grade, comment, or header."""
+    # Check left metadata cells for table header row
+    for cell in row[:max(col_start, 5)]:
+        nk = _norm_header(cell)
+        if nk in ("tieu_chi_danh_gia", "tieu_chi", "diem_toi_da", "cach_thuc_danh_gia"):
+            return "_header"
+
+    label = _row_criterion_label(row, limit=max(col_start, 3))
+    if not label:
+        return None
+    n_raw = _norm_header(label)
+    n = _strip_leading_num(n_raw)
+
+    # Group summary rows
+    if "chuyen_mon" in n and ("danh_gia" in n or "kinh_doanh" in n):
+        return "_group_biz"
+    if ("tuan_thu" in n or "chinh_sach" in n) and "mkt" in n:
+        return "_group_mkt"
+    if ("ne_nep" in n or "quy_dinh" in n) and ("thuc_hien" in n or "danh_gia" in n or "cong_ty" in n) and "nghi" not in n:
+        return "_group_disc"
+
+    # 10 Criteria
+    if n.startswith("doanh_so") or n.startswith("doanh_thu") or "so_hd_ky_moi" in n:
+        return "c1_sales"
+    if n.startswith("cham_soc_kh") or n.startswith("cham_soc_khach") or n == "cskh":
+        return "c2_care"
+    if n.startswith("khai_thac_thong_tin") or n.startswith("khai_thac_tt") or "so_luong_thong_tin" in n:
+        return "c3_info"
+    if n.startswith("bao_cao_kh_am") or "kh_am_hot" in n or "kh_nong" in n or "khach_nong" in n or "bao_cao_kh_nong" in n:
+        return "c4_hot"
+    if n.startswith("bao_cao_dam_bao") or n.startswith("bao_cao_mkt") or n.startswith("bc_mkt") or "mkt_hang_ngay" in n or "mkt_ngay" in n or "tinh_trang_quang_cao" in n:
+        return "c5_mkt_daily"
+    if "mkt_he_thong" in n or "nen_tang_ban_hang" in n or "mkt_fb" in n:
+        return "c6_mkt_system"
+    if "giao_xe" in n:
+        return "c7_delivery"
+    if n.startswith("di_muon") or "di_muon_qua" in n:
+        return "c8_late"
+    if (n.startswith("nghi_qua") or n.startswith("nghi_phep") or "nghi_qua_so_ngay" in n or "so_ngay_nghi" in n) and "xep_loai_cuoi" not in n:
+        return "c9_absence"
+    if "cong_viec_tap_the" in n or "hoat_dong_tap_the" in n or n.startswith("tap_the"):
+        return "c10_teamwork"
+
+    # Summary rows
+    if n in ("tong_diem", "tong_kpi", "tong_cong", "tong_so_diem") or n.startswith("tong_diem"):
+        return "_total"
+    if n in ("phan_loai", "xep_loai", "phan_loai_kpi", "xep_loai_kpi", "hang"):
+        return "_grade"
+    if n in ("nhan_xet", "ghi_chu", "danh_gia_chung") or n.startswith("nhan_xet"):
+        return "_comment"
+    return None
+
+
+def _detect_matrix_col_start(header_rows: List[List[str]], data_rows: List[List[str]]) -> int:
+    for r in header_rows:
+        for ci, cell in enumerate(r[:9]):
+            nk = _norm_header(cell)
+            if nk in ("diem_toi_da", "toi_da", "max_score", "diem_chuan", "diem_max", "max", "trong_so") or nk.startswith("diem_toi_da"):
+                return ci + 1
+    last_meta = -1
+    for r in header_rows:
+        for ci, cell in enumerate(r[:8]):
+            nk = _norm_header(cell)
+            if nk in ("stt", "tt", "tieu_chi_danh_gia", "tieu_chi", "cach_thuc_danh_gia", "cach_thuc", "bo_phan_danh_gia", "bo_phan"):
+                last_meta = max(last_meta, ci)
+    if last_meta >= 0:
+        return last_meta + 1
+    # Infer from numeric scores on data rows (skip max_score col)
+    for r in data_rows[:4]:
+        nums = [ci for ci in range(1, min(len(r), 10)) if _parse_score(r[ci]) is not None]
+        if len(nums) >= 2:
+            return nums[1]
+    return 4
+
+
+_NON_EMPLOYEE_COL_HEADERS = {
+    "tong", "tong_cong", "trung_binh", "tb", "diem_tb", "ghi_chu", "note", "notes",
+    "avg", "average", "total", "stt", "tt", "tieu_chi", "diem_toi_da", "toi_da",
+}
+_ROLE_ROW_KEYWORDS = {"nvkd", "nhan_vien", "nhan_vien_kinh_doanh", "sale", "sales", "hotline", "truong_nhom", "quan_ly", "tcn", "ql"}
+
+
 def _parse_matrix_rows(
     rows: List[List[str]],
     default_month: Optional[str] = None,
     sheet_name: str = "",
+    fallback_year: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    """Parse one or more monthly KPI matrix blocks formatted like PKD Auto Đông Nam."""
+    """Parse one or more monthly KPI matrix blocks from a sheet (handles blank rows, merged headers, STT col, title-less tabs)."""
     blocks: List[Dict[str, Any]] = []
-    sheet_month = _extract_month_from_text(sheet_name)
+    cur_year = fallback_year or _year_from_month(default_month)
+    # Pre-scan for any explicit 4-digit year in sheet name or rows
+    if not cur_year:
+        m_sn = _extract_month_from_text(sheet_name)
+        if m_sn:
+            cur_year = _year_from_month(m_sn)
+    if not cur_year:
+        for r in rows[:30]:
+            for c in r[:6]:
+                m_c = _extract_month_from_text(c)
+                if m_c:
+                    cur_year = _year_from_month(m_c)
+                    break
+            if cur_year:
+                break
 
-    def _first_nonempty(row: List[str], limit: int = 4) -> str:
-        for cell in row[:limit]:
-            s = str(cell or "").strip()
-            if s:
-                return s
-        return ""
+    sheet_month = _extract_month_from_text(sheet_name, fallback_year=cur_year)
+    criteria_keys = [c["key"] for c in KPI_CRITERIA]
 
     i = 0
     while i < len(rows):
         row = rows[i]
-        first_cell = _first_nonempty(row, 4)
-        first_up = first_cell.upper()
-        m = re.search(r"THÁNG\s+(\d{1,2})/(\d{4})", first_up)
-        if not m:
-            extracted = _extract_month_from_text(first_cell)
-        else:
-            extracted = f"{int(m.group(2)):04d}-{int(m.group(1)):02d}"
+        is_title, title_month = _detect_kpi_block_title(row, fallback_year=cur_year)
+        started_from_table_header = False
 
-        is_kpi_title = (
-            "BẢNG XẾP HẠNG KPI" in first_up
-            or "BANG XEP HANG KPI" in _norm_header(first_cell).replace("_", " ").upper()
-            or "BẢNG ĐÁNH GIÁ KPI" in first_up
-            or "BANG DANH GIA KPI" in _norm_header(first_cell).replace("_", " ").upper()
-        )
-        if extracted and (is_kpi_title or m is not None):
-            month_str = extracted
-            is_header = True
-        elif is_kpi_title and (default_month or sheet_month):
-            month_str = default_month or sheet_month or ""
-            is_header = True
+        if is_title:
+            if title_month:
+                cur_year = _year_from_month(title_month) or cur_year
+            month_str = title_month or sheet_month or default_month or ""
+            header_scan_start = i + 1
+        elif _classify_matrix_row(row, 5) == "_header":
+            # Support tabs without a title banner above the table header
+            month_str = sheet_month or default_month or ""
+            header_scan_start = max(0, i - 1)
+            started_from_table_header = True
         else:
-            is_header = False
-            month_str = ""
-
-        if not is_header:
             i += 1
             continue
 
-        if i + 2 >= len(rows):
-            break
-        branch_row = rows[i + 1]
-        name_row = rows[i + 2]
+        if not month_str:
+            i += 1
+            continue
 
-        # Auto-detect where employee columns start (normally index 4, right after "Điểm tối đa")
-        col_start = 4
-        for ci, cell in enumerate(name_row[:8]):
-            nk = _norm_header(cell)
-            if nk in ("diem_toi_da", "toi_da", "max_score"):
-                col_start = ci + 1
+        # Locate first data row (group row or criterion row) within next 10 rows
+        first_data_idx = -1
+        scan_end = min(len(rows), (i + 1 if started_from_table_header else i + 1) + 10)
+        for k in range(i + 1, scan_end):
+            if _detect_kpi_block_title(rows[k], fallback_year=cur_year)[0]:
                 break
+            kind = _classify_matrix_row(rows[k], 5)
+            if kind in ("_group_biz", "_group_mkt", "_group_disc") or kind in criteria_keys:
+                first_data_idx = k
+                break
+
+        if first_data_idx < 0:
+            i += 1
+            continue
+
+        hdr_start = header_scan_start if not started_from_table_header else max(0, i - 1)
+        # Do not bleed into a previous block's rows if started_from_table_header
+        if started_from_table_header and hdr_start < i:
+            prev_kind = _classify_matrix_row(rows[hdr_start], 5)
+            if prev_kind is not None or _detect_kpi_block_title(rows[hdr_start], fallback_year=cur_year)[0]:
+                hdr_start = i
+
+        header_rows = rows[hdr_start:first_data_idx]
+        col_start = _detect_matrix_col_start(header_rows, rows[first_data_idx:first_data_idx + 5])
+
+        # Identify which header rows contain employee columns (>= col_start)
+        candidate_hdrs = [
+            r for r in header_rows
+            if any(str(r[c] or "").strip() for c in range(col_start, len(r)))
+        ]
+        if not candidate_hdrs:
+            i = first_data_idx + 1
+            continue
+
+        name_row = candidate_hdrs[-1]
+        branch_row: List[str] = candidate_hdrs[-2] if len(candidate_hdrs) >= 2 else []
+
+        # Guard if bottom row is purely repeated role titles (e.g. NVKD, NVKD...)
+        if len(candidate_hdrs) >= 2:
+            vals_last = [_norm_header(name_row[c]) for c in range(col_start, len(name_row)) if str(name_row[c] or "").strip()]
+            if vals_last and sum(1 for v in vals_last if v in _ROLE_ROW_KEYWORDS) >= max(2, int(len(vals_last) * 0.6)):
+                name_row = candidate_hdrs[-2]
+                branch_row = candidate_hdrs[-3] if len(candidate_hdrs) >= 3 else []
 
         emp_cols = []
         current_branch = ""
         for col_idx in range(col_start, len(name_row)):
-            b_val = str(branch_row[col_idx] if col_idx < len(branch_row) else "").strip()
+            b_val = re.sub(r"\s+", " ", str(branch_row[col_idx] if col_idx < len(branch_row) else "")).strip()
             if b_val:
                 current_branch = b_val
-            emp_name = str(name_row[col_idx] or "").strip()
-            if emp_name:
-                emp_cols.append({
-                    "col_idx": col_idx,
-                    "name": emp_name,
-                    "department": current_branch or "PKD",
-                    "scores": {},
-                    "unranked": False,
-                    "csv_total": None,
-                    "csv_grade": None,
-                    "comment": "",
-                })
+            emp_name = re.sub(r"\s+", " ", str(name_row[col_idx] or "")).strip()
+            if not emp_name or _norm_header(emp_name) in _NON_EMPLOYEE_COL_HEADERS:
+                continue
+            emp_cols.append({
+                "col_idx": col_idx,
+                "name": emp_name,
+                "department": current_branch or "PKD",
+                "scores": {},
+            })
 
-        j = i + 3
-        criteria_keys = [
-            "c1_sales", "c2_care", "c3_info", "c4_hot",
-            "c5_mkt_daily", "c6_mkt_system", "c7_delivery",
-            "c8_late", "c9_absence", "c10_teamwork",
-        ]
         matched_rows: Dict[str, List[str]] = {}
+        group_rows: Dict[str, List[str]] = {}
         total_row: Optional[List[str]] = None
         grade_row: Optional[List[str]] = None
         comment_row: Optional[List[str]] = None
 
+        j = first_data_idx
         while j < len(rows):
             r = rows[j]
-            c0 = _first_nonempty(r, 2)
-            if c0.upper().startswith("BẢNG XẾP HẠNG KPI") or c0.upper().startswith("BẢNG ĐÁNH GIÁ KPI"):
+            if j > first_data_idx and _detect_kpi_block_title(r, fallback_year=cur_year)[0]:
                 break
-            c0_low = c0.lower()
-            c0_norm = _norm_header(c0)
-            if c0_low.startswith("doanh số") or c0_norm.startswith("doanh_so"):
-                matched_rows["c1_sales"] = r
-            elif c0_low.startswith("chăm sóc kh") or c0_norm.startswith("cham_soc_kh"):
-                matched_rows["c2_care"] = r
-            elif c0_low.startswith("khai thác thông tin") or c0_norm.startswith("khai_thac_thong_tin"):
-                matched_rows["c3_info"] = r
-            elif c0_low.startswith("báo cáo kh ấm hot") or c0_norm.startswith("bao_cao_kh_am"):
-                matched_rows["c4_hot"] = r
-            elif c0_low.startswith("báo cáo - đảm bảo") or c0_norm.startswith("bao_cao_dam_bao") or c0_norm.startswith("bao_cao_mkt"):
-                matched_rows["c5_mkt_daily"] = r
-            elif c0_low.startswith("hoạt động mkt hệ thống") or c0_norm.startswith("hoat_dong_mkt_he_thong"):
-                matched_rows["c6_mkt_system"] = r
-            elif c0_low.startswith("hoạt động giao xe") or c0_norm.startswith("hoat_dong_giao_xe"):
-                matched_rows["c7_delivery"] = r
-            elif c0_low.startswith("đi muộn quá 5 phút") or c0_norm.startswith("di_muon"):
-                matched_rows["c8_late"] = r
-            elif c0_low.startswith("nghỉ quá số ngày quy định") or c0_norm.startswith("nghi_qua_so_ngay"):
-                matched_rows["c9_absence"] = r
-            elif c0_low.startswith("tham gia các công việc tập thể") or c0_norm.startswith("tham_gia_cac_cong_viec_tap_the"):
-                matched_rows["c10_teamwork"] = r
-            elif c0_low == "tổng điểm" or c0_norm == "tong_diem":
+            kind = _classify_matrix_row(r, col_start)
+            if kind == "_header" and j > first_data_idx + 1:
+                break
+            if kind in criteria_keys and kind not in matched_rows:
+                matched_rows[kind] = r
+            elif kind in ("_group_biz", "_group_mkt", "_group_disc") and kind not in group_rows:
+                group_rows[kind] = r
+            elif kind == "_total" and total_row is None:
                 total_row = r
-            elif c0_low in ("phân loại", "xếp loại") or c0_norm in ("phan_loai", "xep_loai"):
+            elif kind == "_grade" and grade_row is None:
                 grade_row = r
-            elif c0_low in ("nhận xét", "ghi chú") or c0_norm in ("nhan_xet", "ghi_chu"):
+            elif kind == "_comment" and comment_row is None:
                 comment_row = r
             j += 1
 
-        if emp_cols and (matched_rows or total_row):
+        if emp_cols and (matched_rows or group_rows or total_row):
             records = []
             for emp in emp_cols:
                 idx = emp["col_idx"]
@@ -446,25 +690,50 @@ def _parse_matrix_rows(
                 for k in criteria_keys:
                     row_data = matched_rows.get(k, [])
                     raw = str(row_data[idx] if idx < len(row_data) else "").strip()
-                    if raw.lower() in ("chưa xếp loại", "chua xep loai"):
+                    low = raw.lower()
+                    if low in ("chưa xếp loại", "chua xep loai", "chưa xl", "chua xl"):
                         unranked = True
                     if not raw:
                         empty_count += 1
                     parsed = _parse_score(raw)
                     emp["scores"][k] = 0.0 if parsed is None else parsed
 
-                if empty_count == len(criteria_keys):
-                    unranked = True
-
                 s = emp["scores"]
                 biz = round(s["c1_sales"] + s["c2_care"] + s["c3_info"] + s["c4_hot"], 2)
                 mkt = round(s["c5_mkt_daily"] + s["c6_mkt_system"] + s["c7_delivery"], 2)
                 disc = round(s["c8_late"] + s["c9_absence"] + s["c10_teamwork"], 2)
-                total = round(biz + mkt + disc, 2)
 
+                # Fallback to group summary rows if sub-criteria weren't matched
+                if biz == 0 and "_group_biz" in group_rows and idx < len(group_rows["_group_biz"]):
+                    gb = _parse_score(group_rows["_group_biz"][idx])
+                    if gb is not None:
+                        biz = round(gb, 2)
+                if mkt == 0 and "_group_mkt" in group_rows and idx < len(group_rows["_group_mkt"]):
+                    gm = _parse_score(group_rows["_group_mkt"][idx])
+                    if gm is not None:
+                        mkt = round(gm, 2)
+                if disc == 0 and "_group_disc" in group_rows and idx < len(group_rows["_group_disc"]):
+                    gd = _parse_score(group_rows["_group_disc"][idx])
+                    if gd is not None:
+                        disc = round(gd, 2)
+
+                calc_total = round(biz + mkt + disc, 2)
                 csv_total = _parse_score(total_row[idx]) if total_row and idx < len(total_row) else None
                 csv_grade = str(grade_row[idx] if grade_row and idx < len(grade_row) else "").strip().upper()
+                if "CHƯA" in csv_grade or "CHUA" in csv_grade:
+                    unranked = True
                 comment = str(comment_row[idx] if comment_row and idx < len(comment_row) else "").strip()
+
+                if empty_count == len(criteria_keys) and calc_total == 0 and (csv_total is None or csv_total == 0):
+                    unranked = True
+
+                # Never let cached formula 0 override real non-zero criteria sum
+                if unranked:
+                    final_total = 0.0
+                elif csv_total is not None and (csv_total > 0 or calc_total == 0):
+                    final_total = round(csv_total, 2)
+                else:
+                    final_total = calc_total
 
                 records.append({
                     "month": month_str,
@@ -473,11 +742,11 @@ def _parse_matrix_rows(
                     **s,
                     "unranked": 1 if unranked else 0,
                     "over_3_absences": 0,
-                    "business_score": biz,
-                    "mkt_score": mkt,
-                    "discipline_score": disc,
-                    "total_score": csv_total if csv_total is not None else total,
-                    "grade": csv_grade if csv_grade in ("A", "B", "C", "D") else compute_grade(total),
+                    "business_score": 0.0 if unranked else biz,
+                    "mkt_score": 0.0 if unranked else mkt,
+                    "discipline_score": 0.0 if unranked else disc,
+                    "total_score": final_total,
+                    "grade": "D" if unranked else (csv_grade if csv_grade in ("A", "B", "C", "D") else compute_grade(final_total)),
                     "comment": comment,
                 })
 
@@ -516,6 +785,12 @@ def _match_flat_column(norm_key: str) -> Optional[str]:
         return "c9_absence"
     if norm_key in ("c10_teamwork", "c10") or "tap_the" in norm_key or "teamwork" in norm_key:
         return "c10_teamwork"
+    if norm_key in ("chuyen_mon", "chuyen_mon_50", "business_score") or norm_key.startswith("chuyen_mon"):
+        return "business_score"
+    if norm_key in ("mkt", "mkt_30", "mkt_score"):
+        return "mkt_score"
+    if norm_key in ("ne_nep", "ne_nep_20", "discipline_score") or norm_key.startswith("ne_nep"):
+        return "discipline_score"
     if norm_key in ("tong_diem", "tong_kpi", "diem_kpi", "tong", "total_score", "total") or "tong_diem" in norm_key or "tong_kpi" in norm_key:
         return "total_score"
     if norm_key in ("xep_loai", "phan_loai", "hang", "grade") or "xep_loai" in norm_key or "phan_loai" in norm_key:
@@ -533,29 +808,28 @@ def _parse_flat_kpi_rows(
     rows: List[List[str]],
     default_month: Optional[str] = None,
     sheet_name: str = "",
+    fallback_year: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    """Parse a flat row-per-employee KPI table (Excel/CSV)."""
+    """Parse one or more flat row-per-employee KPI tables (Excel/CSV)."""
     if not rows:
         return []
 
-    criteria_keys = [
-        "c1_sales", "c2_care", "c3_info", "c4_hot",
-        "c5_mkt_daily", "c6_mkt_system", "c7_delivery",
-        "c8_late", "c9_absence", "c10_teamwork",
-    ]
-    kpi_indicator_fields = set(criteria_keys) | {"total_score", "grade"}
+    criteria_keys = [c["key"] for c in KPI_CRITERIA]
+    kpi_indicator_fields = set(criteria_keys) | {"total_score", "grade", "business_score", "mkt_score", "discipline_score"}
+    cur_year = fallback_year or _year_from_month(default_month)
 
     header_row_idx = -1
     col_map: Dict[str, int] = {}
-    detected_title_month = _extract_month_from_text(sheet_name)
+    detected_title_month = _extract_month_from_text(sheet_name, fallback_year=cur_year)
+    if detected_title_month:
+        cur_year = _year_from_month(detected_title_month) or cur_year
 
-    scan_limit = min(len(rows), 15)
+    scan_limit = min(len(rows), 20)
     for r_idx in range(scan_limit):
         row = rows[r_idx]
         candidate: Dict[str, int] = {}
         for c_idx, cell in enumerate(row):
-            nk = _norm_header(cell)
-            field = _match_flat_column(nk)
+            field = _match_flat_column(_norm_header(cell))
             if field and field not in candidate:
                 candidate[field] = c_idx
         if "employee_name" in candidate and any(k in candidate for k in kpi_indicator_fields):
@@ -563,39 +837,59 @@ def _parse_flat_kpi_rows(
             col_map = candidate
             break
         if not detected_title_month:
-            for cell in row[:4]:
-                m_found = _extract_month_from_text(str(cell or ""))
+            for cell in row[:6]:
+                m_found = _extract_month_from_text(cell, fallback_year=cur_year)
                 if m_found:
                     detected_title_month = m_found
+                    cur_year = _year_from_month(m_found) or cur_year
                     break
 
     if header_row_idx < 0:
         return []
 
-    fallback_month = detected_title_month or default_month or ""
+    active_month = detected_title_month or default_month or ""
     grouped: Dict[str, List[Dict[str, Any]]] = {}
     month_order: List[str] = []
 
-    skip_names = {"tong", "tong_cong", "trung_binh", "ghi_chu", "phan_loai", "xep_loai", "giam_doc", "pho_tong"}
+    skip_names = {"tong", "tong_cong", "trung_binh", "ghi_chu", "phan_loai", "xep_loai", "giam_doc", "pho_tong", "ho_va_ten", "ho_ten", "nhan_vien"}
 
     for r_idx in range(header_row_idx + 1, len(rows)):
         row = rows[r_idx]
+        # Detect stacked monthly banner or repeated header inside flat sheet
+        is_banner, banner_m = _detect_kpi_block_title(row, fallback_year=cur_year)
+        if is_banner:
+            if banner_m:
+                active_month = banner_m
+                cur_year = _year_from_month(banner_m) or cur_year
+            continue
+
+        # Check if row is a repeated table header
+        rep_cand: Dict[str, int] = {}
+        for c_idx, cell in enumerate(row):
+            field = _match_flat_column(_norm_header(cell))
+            if field and field not in rep_cand:
+                rep_cand[field] = c_idx
+        if "employee_name" in rep_cand and sum(1 for k in rep_cand if k in kpi_indicator_fields) >= 2:
+            col_map = rep_cand
+            continue
+
         name_idx = col_map["employee_name"]
-        emp_name = str(row[name_idx] if name_idx < len(row) else "").strip()
+        emp_name = re.sub(r"\s+", " ", str(row[name_idx] if name_idx < len(row) else "")).strip()
         if not emp_name or _norm_header(emp_name) in skip_names:
             continue
 
         dept = "Phòng Kinh doanh"
         if "department" in col_map and col_map["department"] < len(row):
-            d_val = str(row[col_map["department"]] or "").strip()
+            d_val = re.sub(r"\s+", " ", str(row[col_map["department"]] or "")).strip()
             if d_val:
                 dept = d_val
 
-        row_month = fallback_month
+        row_month = active_month
         if "month" in col_map and col_map["month"] < len(row):
-            m_val = _extract_month_from_text(str(row[col_map["month"]] or ""))
+            m_val = _extract_month_from_text(row[col_map["month"]], fallback_year=cur_year)
             if m_val:
                 row_month = m_val
+                cur_year = _year_from_month(m_val) or cur_year
         if not row_month:
             row_month = default_month or ""
         if not row_month:
@@ -618,7 +912,7 @@ def _parse_flat_kpi_rows(
         for k in criteria_keys:
             if k in col_map and col_map[k] < len(row):
                 raw = str(row[col_map[k]] or "").strip()
-                if raw.lower() in ("chưa xếp loại", "chua xep loai"):
+                if raw.lower() in ("chưa xếp loại", "chua xep loai", "chưa xl", "chua xl"):
                     unranked = True
                 parsed = _parse_score(raw)
                 if parsed is not None:
@@ -627,21 +921,44 @@ def _parse_flat_kpi_rows(
             else:
                 scores[k] = 0.0
 
+        biz = round(scores["c1_sales"] + scores["c2_care"] + scores["c3_info"] + scores["c4_hot"], 2)
+        mkt = round(scores["c5_mkt_daily"] + scores["c6_mkt_system"] + scores["c7_delivery"], 2)
+        disc = round(scores["c8_late"] + scores["c9_absence"] + scores["c10_teamwork"], 2)
+
+        if not any_crit_present:
+            if "business_score" in col_map and col_map["business_score"] < len(row):
+                v = _parse_score(row[col_map["business_score"]])
+                if v is not None:
+                    biz = round(v, 2)
+                    any_crit_present = True
+            if "mkt_score" in col_map and col_map["mkt_score"] < len(row):
+                v = _parse_score(row[col_map["mkt_score"]])
+                if v is not None:
+                    mkt = round(v, 2)
+                    any_crit_present = True
+            if "discipline_score" in col_map and col_map["discipline_score"] < len(row):
+                v = _parse_score(row[col_map["discipline_score"]])
+                if v is not None:
+                    disc = round(v, 2)
+                    any_crit_present = True
+
         explicit_total = None
         if "total_score" in col_map and col_map["total_score"] < len(row):
             raw_tot = str(row[col_map["total_score"]] or "").strip()
-            if raw_tot.lower() in ("chưa xếp loại", "chua xep loai"):
+            if raw_tot.lower() in ("chưa xếp loại", "chua xep loai", "chưa xl", "chua xl"):
                 unranked = True
             explicit_total = _parse_score(raw_tot)
 
         if not any_crit_present and explicit_total is None:
             unranked = True
 
-        biz = round(scores["c1_sales"] + scores["c2_care"] + scores["c3_info"] + scores["c4_hot"], 2)
-        mkt = round(scores["c5_mkt_daily"] + scores["c6_mkt_system"] + scores["c7_delivery"], 2)
-        disc = round(scores["c8_late"] + scores["c9_absence"] + scores["c10_teamwork"], 2)
         calc_total = round(biz + mkt + disc, 2)
-        final_total = 0.0 if unranked else (explicit_total if (explicit_total is not None and not any_crit_present) else (explicit_total if explicit_total is not None else calc_total))
+        if unranked:
+            final_total = 0.0
+        elif explicit_total is not None and (explicit_total > 0 or calc_total == 0):
+            final_total = round(explicit_total, 2)
+        else:
+            final_total = calc_total
 
         explicit_grade = ""
         if "grade" in col_map and col_map["grade"] < len(row):
@@ -683,12 +1000,13 @@ def parse_kpi_rows(
     rows: List[List[str]],
     default_month: Optional[str] = None,
     sheet_name: str = "",
+    fallback_year: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Parse KPI records from a 2D spreadsheet grid (supports both Matrix and Flat Table)."""
-    blocks = _parse_matrix_rows(rows, default_month=default_month, sheet_name=sheet_name)
+    blocks = _parse_matrix_rows(rows, default_month=default_month, sheet_name=sheet_name, fallback_year=fallback_year)
     if blocks:
         return blocks
-    return _parse_flat_kpi_rows(rows, default_month=default_month, sheet_name=sheet_name)
+    return _parse_flat_kpi_rows(rows, default_month=default_month, sheet_name=sheet_name, fallback_year=fallback_year)
 
 
 def parse_kpi_csv_text(csv_text: str, default_month: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -708,7 +1026,7 @@ def parse_kpi_file_bytes(
     filename: str = "",
     default_month: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Parse KPI blocks from an uploaded .xlsx, .xlsm, or .csv/.tsv file."""
+    """Parse KPI blocks from an uploaded .xlsx, .xlsm, or .csv/.tsv file across ALL sheets."""
     fname = (filename or "").lower()
     is_xlsx = raw_bytes[:2] == b"PK" or fname.endswith((".xlsx", ".xlsm"))
     if is_xlsx:
@@ -716,13 +1034,34 @@ def parse_kpi_file_bytes(
             sheets = read_xlsx_sheets(raw_bytes)
         except (zipfile.BadZipFile, ET.ParseError, KeyError) as exc:
             raise ValueError(f"File Excel không hợp lệ hoặc bị hỏng: {exc}") from exc
+
+        # Detect workbook year across all sheet names and top cells first
+        wb_year = _year_from_month(default_month)
+        for sname, grid in sheets:
+            m_s = _extract_month_from_text(sname)
+            if m_s:
+                wb_year = _year_from_month(m_s)
+                break
+            for r in grid[:5]:
+                for c in r[:6]:
+                    m_c = _extract_month_from_text(c)
+                    if m_c:
+                        wb_year = _year_from_month(m_c)
+                        break
+                if wb_year:
+                    break
+            if wb_year:
+                break
+
         merged: Dict[str, List[Dict[str, Any]]] = {}
         month_order: List[str] = []
         for sname, grid in sheets:
             if not grid:
                 continue
-            for b in parse_kpi_rows(grid, default_month=default_month, sheet_name=sname):
+            for b in parse_kpi_rows(grid, default_month=default_month, sheet_name=sname, fallback_year=wb_year):
                 m = b["month"]
+                if not wb_year:
+                    wb_year = _year_from_month(m)
                 if m not in merged:
                     merged[m] = []
                     month_order.append(m)

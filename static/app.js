@@ -4475,6 +4475,27 @@ function openRequestModal(defaultType = REQUEST_TYPES[0]) {
 
 // ---------- 8. KPI EVALUATION ----------
 
+function getBranchColorClass(deptName, colorMap) {
+  const key = String(deptName || "PKD").trim();
+  if (!colorMap[key]) {
+    const idx = Object.keys(colorMap).length % 6;
+    colorMap[key] = `branch-c${idx}`;
+  }
+  return colorMap[key];
+}
+
+function toggleKpiBranchFilter(dept) {
+  state.kpiDeptFilter = state.kpiDeptFilter === dept ? "" : dept;
+  renderKpi();
+}
+
+function selectKpiMonthQuick(m) {
+  state.month = m;
+  const sel = document.getElementById("global-month");
+  if (sel) sel.value = m;
+  renderKpi();
+}
+
 async function renderKpi() {
   const data = await api(
     `/api/kpi?month=${encodeURIComponent(state.month)}&department=${encodeURIComponent(state.kpiDeptFilter)}&grade=${encodeURIComponent(state.kpiGradeFilter)}`
@@ -4484,22 +4505,58 @@ async function renderKpi() {
   state.kpiMap = {};
   records.forEach((r) => { state.kpiMap[r.id] = r; });
 
+  // Stable distinct color theme per branch
+  const branchColorMap = {};
+  (data.branch_summary || []).forEach((b) => getBranchColorClass(b.department, branchColorMap));
+  records.forEach((r) => getBranchColorClass(r.department, branchColorMap));
+
   const branchGroups = [];
-  records.forEach((r) => {
+  records.forEach((r, idx) => {
     const last = branchGroups[branchGroups.length - 1];
-    if (last && last.department === r.department) last.items.push(r);
-    else branchGroups.push({ department: r.department, items: [r] });
+    if (last && last.department === r.department) {
+      last.items.push(r);
+    } else {
+      branchGroups.push({
+        department: r.department,
+        colorCls: getBranchColorClass(r.department, branchColorMap),
+        startIdx: idx,
+        items: [r],
+      });
+    }
   });
+
+  // Mark which column index starts a new branch (for bold vertical separators)
+  const branchStartIndices = new Set(branchGroups.slice(1).map((bg) => bg.startIdx));
+  const colBranchCls = (r, idx) => {
+    const c = getBranchColorClass(r.department, branchColorMap);
+    return branchStartIndices.has(idx) ? `${c} branch-start-col` : c;
+  };
+
+  const kpiMonthsList = [...new Set([...(state.kpiMonths || []), ...(records.length ? [state.month] : [])])].sort();
+  const monthStripHtml = kpiMonthsList.length > 1
+    ? `
+      <div class="kpi-month-strip">
+        <span style="font-size:13px;font-weight:600;color:#475569;margin-right:2px">Các kỳ có KPI:</span>
+        ${kpiMonthsList.map((m) => `
+          <button type="button" class="kpi-month-chip ${m === state.month ? "active" : ""}" onclick="selectKpiMonthQuick('${esc(m)}')">${esc(fmtMonthLabel(m))}</button>
+        `).join("")}
+      </div>
+    `
+    : "";
 
   const branchCardsHtml = data.branch_summary
     .map(
-      (b) => `
-      <div class="branch-pill-card">
+      (b) => {
+        const cls = getBranchColorClass(b.department, branchColorMap);
+        const isActive = state.kpiDeptFilter === b.department;
+        return `
+      <div class="branch-pill-card ${cls} ${isActive ? "is-active" : ""}" onclick="toggleKpiBranchFilter('${esc(b.department)}')" title="Nhấn để lọc theo chi nhánh ${esc(b.department)}">
         <div class="b-name">${esc(b.department)}</div>
-        <div class="b-score">${b.avg_score} <span style="font-size:11.5px;font-weight:500;color:var(--text-muted)">đ TB</span></div>
+        <div class="b-score">${b.avg_score} <span style="font-size:12px;font-weight:500;color:var(--text-muted)">đ TB</span></div>
         <div class="b-grades">A: ${b.A} • B: ${b.B} • C: ${b.C} • D: ${b.D} (${b.count} NV)</div>
       </div>
-    `
+    `;
+      }
     )
     .join("");
 
@@ -4523,12 +4580,12 @@ async function renderKpi() {
     const criteria = data.criteria;
     const renderCriterionRow = (c) => `
       <tr>
-        <td class="sticky-col-1" title="${esc(c.method)}"><strong>${esc(c.name.split(" - ")[0])}</strong><div style="font-size:11px;color:var(--text-muted)">${esc(c.method)}</div></td>
-        <td class="sticky-col-2" style="font-size:11.5px;color:var(--text-secondary)">${esc(c.evaluator)}</td>
+        <td class="sticky-col-1" title="${esc(c.method)}"><strong>${esc(c.name.split(" - ")[0])}</strong><div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${esc(c.method)}</div></td>
+        <td class="sticky-col-2" style="font-size:12px;color:var(--text-secondary)">${esc(c.evaluator)}</td>
         <td class="sticky-col-3"><strong>${c.max_score}</strong></td>
         ${records
           .map(
-            (r) => `<td class="score-cell ${r.unranked ? "unranked" : ""}" onclick="openKpiEditById(${r.id})">${r.unranked ? "Chưa XL" : fmtScore(r[c.key])}</td>`
+            (r, idx) => `<td class="score-cell ${colBranchCls(r, idx)} ${r.unranked ? "unranked" : ""}" onclick="openKpiEditById(${r.id})">${r.unranked ? "Chưa XL" : fmtScore(r[c.key])}</td>`
           )
           .join("")}
       </tr>
@@ -4537,8 +4594,8 @@ async function renderKpi() {
     bodyHtml = `
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">BẢNG XẾP HẠNG KPI ${esc(fmtMonthLabel(state.month).toUpperCase())}</h3>
-          <span style="font-size:12px;color:var(--text-muted)">Chọn tên nhân viên hoặc ô điểm để chấm điểm</span>
+          <h3 class="card-title">BẢNG XẾP HẠNG KPI ${esc(fmtMonthLabel(state.month).toUpperCase())} <span style="font-size:13px;font-weight:500;color:var(--text-muted)">(${records.length} nhân sự)</span></h3>
+          <span style="font-size:12.5px;color:var(--text-muted)">Chọn tên nhân viên hoặc ô điểm để chấm điểm • Nhấn thẻ chi nhánh phía trên để lọc nhanh</span>
         </div>
         <div class="kpi-matrix-wrap">
           <table class="kpi-matrix">
@@ -4547,12 +4604,16 @@ async function renderKpi() {
                 <th class="sticky-col-1" rowspan="2">Tiêu chí đánh giá</th>
                 <th class="sticky-col-2" rowspan="2">Bộ phận đánh giá</th>
                 <th class="sticky-col-3" rowspan="2">Tối đa</th>
-                ${branchGroups.map((bg) => `<th class="branch-th" colspan="${bg.items.length}">${esc(bg.department)}</th>`).join("")}
+                ${branchGroups.map((bg, bi) => `<th class="branch-th ${bg.colorCls} ${bi > 0 ? "branch-start-col" : ""}" colspan="${bg.items.length}">${esc(bg.department)}<span class="branch-th-count">${bg.items.length} NV</span></th>`).join("")}
               </tr>
               <tr>
                 ${records
                   .map(
-                    (r) => `<th class="emp-th" onclick="openKpiEditById(${r.id})">${esc(r.employee_name)}</th>`
+                    (r, idx) => `
+                      <th class="emp-th ${colBranchCls(r, idx)}" onclick="openKpiEditById(${r.id})" title="${esc(r.employee_name)} — ${esc(r.department)}">
+                        <span class="emp-th-name">${esc(r.employee_name)}</span>
+                        <span class="emp-branch-tag">${esc(r.department)}</span>
+                      </th>`
                   )
                   .join("")}
               </tr>
@@ -4562,7 +4623,7 @@ async function renderKpi() {
                 <td class="sticky-col-1">I. ĐÁNH GIÁ VỀ CHUYÊN MÔN KINH DOANH</td>
                 <td class="sticky-col-2">PKD - Data CRM</td>
                 <td class="sticky-col-3">50</td>
-                ${records.map((r) => `<td class="center">${fmtScore(r.business_score)}</td>`).join("")}
+                ${records.map((r, idx) => `<td class="center ${colBranchCls(r, idx)}">${fmtScore(r.business_score)}</td>`).join("")}
               </tr>
               ${criteria.slice(0, 4).map(renderCriterionRow).join("")}
 
@@ -4570,7 +4631,7 @@ async function renderKpi() {
                 <td class="sticky-col-1">II. ĐÁNH GIÁ VỀ TUÂN THỦ CHÍNH SÁCH MKT</td>
                 <td class="sticky-col-2">Marketing / PKD</td>
                 <td class="sticky-col-3">30</td>
-                ${records.map((r) => `<td class="center">${fmtScore(r.mkt_score)}</td>`).join("")}
+                ${records.map((r, idx) => `<td class="center ${colBranchCls(r, idx)}">${fmtScore(r.mkt_score)}</td>`).join("")}
               </tr>
               ${criteria.slice(4, 7).map(renderCriterionRow).join("")}
 
@@ -4578,7 +4639,7 @@ async function renderKpi() {
                 <td class="sticky-col-1">III. THỰC HIỆN NỀ NẾP QUY ĐỊNH CÔNG TY</td>
                 <td class="sticky-col-2">BP HCNS / PKD</td>
                 <td class="sticky-col-3">20</td>
-                ${records.map((r) => `<td class="center">${fmtScore(r.discipline_score)}</td>`).join("")}
+                ${records.map((r, idx) => `<td class="center ${colBranchCls(r, idx)}">${fmtScore(r.discipline_score)}</td>`).join("")}
               </tr>
               ${criteria.slice(7, 10).map(renderCriterionRow).join("")}
 
@@ -4586,13 +4647,13 @@ async function renderKpi() {
                 <td class="sticky-col-1">TỔNG ĐIỂM</td>
                 <td class="sticky-col-2"></td>
                 <td class="sticky-col-3">100</td>
-                ${records.map((r) => `<td class="center">${fmtScore(r.total_score)}</td>`).join("")}
+                ${records.map((r, idx) => `<td class="center ${colBranchCls(r, idx)}">${fmtScore(r.total_score)}</td>`).join("")}
               </tr>
               <tr class="grade-row">
                 <td class="sticky-col-1">PHÂN LOẠI</td>
                 <td class="sticky-col-2"></td>
                 <td class="sticky-col-3">A–D</td>
-                ${records.map((r) => `<td class="center">${gradeBadge(r.grade, r.unranked)}</td>`).join("")}
+                ${records.map((r, idx) => `<td class="center ${colBranchCls(r, idx)}">${gradeBadge(r.grade, r.unranked)}</td>`).join("")}
               </tr>
             </tbody>
           </table>
@@ -4626,19 +4687,22 @@ async function renderKpi() {
             <tbody>
               ${records
                 .map(
-                  (r) => `
+                  (r) => {
+                    const bCls = getBranchColorClass(r.department, branchColorMap);
+                    return `
                 <tr>
                   <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.employee_name)}</a></td>
-                  <td>${esc(r.department)}</td>
+                  <td><span class="emp-branch-tag ${bCls}" style="max-width:none;font-size:12px;padding:3px 9px;background:var(--br-tint)">${esc(r.department)}</span></td>
                   <td class="num">${fmtScore(r.business_score)}</td>
                   <td class="num">${fmtScore(r.mkt_score)}</td>
                   <td class="num">${fmtScore(r.discipline_score)}</td>
                   <td class="num"><strong>${fmtScore(r.total_score)}</strong></td>
                   <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
-                  <td style="font-size:12px;color:var(--text-muted)">${esc(r.comment || "—")}</td>
+                  <td style="font-size:12.5px;color:var(--text-muted)">${esc(r.comment || "—")}</td>
                   <td class="center"><button class="btn btn-xs" onclick="openKpiEditById(${r.id})">Chấm điểm</button></td>
                 </tr>
-              `
+              `;
+                  }
                 )
                 .join("")}
             </tbody>
@@ -4686,6 +4750,7 @@ async function renderKpi() {
       </div>
     </div>
 
+    ${monthStripHtml}
     ${branchCardsHtml ? `<div class="branch-strip">${branchCardsHtml}</div>` : ""}
     ${bodyHtml}
   `;
@@ -4954,12 +5019,18 @@ function parseKpiScoreVal(val) {
   const s = String(val).trim();
   if (!s) return null;
   const low = s.toLowerCase();
-  if (low === "chưa xếp loại" || low === "chua xep loai" || low === "n/a" || low === "-" || low === "—") return null;
-  const num = Number(s.replace(",", "."));
+  if (["chưa xếp loại", "chua xep loai", "chưa xl", "chua xl", "n/a", "-", "—"].includes(low)) return null;
+  const cleaned = s.replace(/\s*(?:điểm|diem|đ|d)\s*$/i, "").trim();
+  const num = Number(cleaned.replace(",", "."));
   return Number.isNaN(num) ? null : num;
 }
 
-function extractKpiMonthFromText(raw) {
+function yearFromMonthStr(mStr) {
+  const m = String(mStr || "").trim().match(/^(20\d{2})-/);
+  return m ? Number(m[1]) : null;
+}
+
+function extractKpiMonthFromText(raw, fallbackYear = null) {
   if (raw === null || raw === undefined) return "";
   const s = String(raw).trim();
   if (!s) return "";
@@ -4970,23 +5041,186 @@ function extractKpiMonthFromText(raw) {
       return dt.toISOString().slice(0, 7);
     }
   }
-  let m = s.match(/(?:TH[AÁ]NG|T)\s*(\d{1,2})\s*[-/._]\s*(20\d{2})/i);
+  // "THÁNG 12 NĂM 2026"
+  let m = s.match(/TH[AÁ]NG\s*0?(\d{1,2})\s*(?:N[AĂ]M|NAM)\s*(20\d{2})/i);
   if (m) {
     const mo = Number(m[1]);
     if (mo >= 1 && mo <= 12) return `${m[2]}-${String(mo).padStart(2, "0")}`;
   }
-  m = s.match(/\b(20\d{2})[-/](\d{1,2})\b/);
-  if (m) {
-    const mo = Number(m[2]);
-    if (mo >= 1 && mo <= 12) return `${m[1]}-${String(mo).padStart(2, "0")}`;
-  }
-  m = s.match(/\b(\d{1,2})[-/](20\d{2})\b/);
+  // "THÁNG 12/2026", "T12/2026", "T12.2026", "THANG 12-2026"
+  m = s.match(/(?:TH[AÁ]NG|THANG|\bT)\s*0?(\d{1,2})\s*[-/._\s]+\s*(20\d{2})\b/i);
   if (m) {
     const mo = Number(m[1]);
     if (mo >= 1 && mo <= 12) return `${m[2]}-${String(mo).padStart(2, "0")}`;
+  }
+  // ISO "2026-12", "2026/12", "2026.12"
+  m = s.match(/\b(20\d{2})[-/.](0?[1-9]|1[0-2])\b/);
+  if (m) return `${m[1]}-${String(Number(m[2])).padStart(2, "0")}`;
+
+  // "12/2026", "12-2026", "12.2026"
+  m = s.match(/\b(0?[1-9]|1[0-2])[-/.](20\d{2})\b/);
+  if (m) return `${m[2]}-${String(Number(m[1])).padStart(2, "0")}`;
+
+  // 2-digit year "T12/26", "THÁNG 12/26", "T12.26"
+  m = s.match(/(?:TH[AÁ]NG|THANG|\bT)\s*0?(\d{1,2})\s*[-/._]\s*(\d{2})\b/i);
+  if (m) {
+    const mo = Number(m[1]);
+    const yr2 = Number(m[2]);
+    if (mo >= 1 && mo <= 12 && yr2 >= 20 && yr2 <= 49) return `20${String(yr2).padStart(2, "0")}-${String(mo).padStart(2, "0")}`;
+  }
+
+  // Year-less Vietnamese month: "Tháng 10", "Thang 9", "T10", "T09", "KPI T11"
+  if (fallbackYear && fallbackYear >= 2000 && fallbackYear <= 2100) {
+    m = s.match(/(?:TH[AÁ]NG|THANG)\s*0?(\d{1,2})\b/i);
+    if (m) {
+      const mo = Number(m[1]);
+      if (mo >= 1 && mo <= 12) return `${fallbackYear}-${String(mo).padStart(2, "0")}`;
+    }
+    m = s.match(/(?:^|[\s_\-/])T\s*0?(\d{1,2})(?:$|[\s_\-/])/i);
+    if (m) {
+      const mo = Number(m[1]);
+      if (mo >= 1 && mo <= 12) return `${fallbackYear}-${String(mo).padStart(2, "0")}`;
+    }
   }
   return "";
 }
+
+function sheetToAoaWithMerges(ws) {
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+  const merges = ws["!merges"] || [];
+  if (!merges.length || !ws["!ref"]) return aoa;
+  const range = XLSX.utils.decode_range(ws["!ref"]);
+  const baseR = range.s.r || 0;
+  const baseC = range.s.c || 0;
+  for (const m of merges) {
+    const r1 = m.s.r - baseR;
+    const c1 = m.s.c - baseC;
+    const r2 = m.e.r - baseR;
+    const c2 = m.e.c - baseC;
+    if (r1 < 0 || c1 < 0 || r1 >= aoa.length) continue;
+    const topVal = String((aoa[r1] && aoa[r1][c1]) ?? "").trim();
+    if (!topVal) continue;
+    // Skip giant full-width title banner merges starting at col 0..1 spanning >= 6 cols
+    if (c1 <= 1 && (c2 - c1) >= 5) continue;
+    if (r1 === r2 && c1 >= 2 && c2 > c1) {
+      const row = aoa[r1];
+      while (row.length <= c2) row.push("");
+      for (let cc = c1 + 1; cc <= c2; cc++) {
+        if (!String(row[cc] ?? "").trim()) row[cc] = topVal;
+      }
+    } else if (c1 === c2 && c1 <= 4 && (r2 - r1) <= 3) {
+      for (let rr = r1 + 1; rr <= Math.min(r2, aoa.length - 1); rr++) {
+        const row = aoa[rr];
+        while (row.length <= c1) row.push("");
+        if (!String(row[c1] ?? "").trim()) row[c1] = topVal;
+      }
+    }
+  }
+  return aoa;
+}
+
+const KPI_BLOCK_TITLE_EXCLUDES = [
+  "chuyen_mon", "tuan_thu", "thuc_hien_ne_nep", "ne_nep_quy_dinh",
+  "tieu_chi", "cach_thuc", "bo_phan_danh_gia", "phan_loai_danh_gia", "can_cu_xet_thuong",
+];
+
+function detectKpiBlockTitle(row, fallbackYear = null) {
+  if (!Array.isArray(row) || !row.length) return { isTitle: false, month: "" };
+  const nonEmpty = row.map((c) => String(c ?? "").trim()).filter(Boolean);
+  if (!nonEmpty.length || nonEmpty.length > 4) return { isTitle: false, month: "" };
+
+  for (let k = 0; k < Math.min(row.length, 12); k++) {
+    const txt = String(row[k] ?? "").trim();
+    if (!txt) continue;
+    const norm = normalizeSpreadsheetHeader(txt);
+    if (KPI_BLOCK_TITLE_EXCLUDES.some((ex) => norm.includes(ex))) continue;
+    const hasKpiWord = norm.includes("kpi") || norm.includes("bang_xep_hang") || norm.includes("bang_danh_gia") || norm.includes("xep_hang_kpi");
+    const mStr = extractKpiMonthFromText(txt, fallbackYear);
+    if (hasKpiWord) return { isTitle: true, month: mStr };
+    if (mStr && nonEmpty.length <= 2 && txt.length <= 45 && /^(?:k[yỳ]\s+)?(?:th[aá]ng|thang|t)\s*\d{1,2}\b/i.test(txt)) {
+      return { isTitle: true, month: mStr };
+    }
+  }
+  return { isTitle: false, month: "" };
+}
+
+function rowCriterionLabel(row, limit = 4) {
+  if (!Array.isArray(row)) return "";
+  for (let k = 0; k < Math.min(row.length, Math.max(limit, 2)); k++) {
+    const s = String(row[k] ?? "").trim();
+    if (!s) continue;
+    if (/^(?:\d+(?:\.\d+)*|[ivx]+|[a-z])\.?$/i.test(s)) continue;
+    return s;
+  }
+  return "";
+}
+
+function classifyMatrixRow(row, colStart = 4) {
+  if (!Array.isArray(row)) return null;
+  for (let k = 0; k < Math.min(row.length, Math.max(colStart, 5)); k++) {
+    const nk = normalizeSpreadsheetHeader(row[k]);
+    if (["tieu_chi_danh_gia", "tieu_chi", "diem_toi_da", "cach_thuc_danh_gia"].includes(nk)) return "_header";
+  }
+  const label = rowCriterionLabel(row, Math.max(colStart, 3));
+  if (!label) return null;
+  const nRaw = normalizeSpreadsheetHeader(label);
+  const n = nRaw.replace(/^(?:[0-9]+_)+/, "").replace(/^_+|_+$/g, "");
+
+  if (n.includes("chuyen_mon") && (n.includes("danh_gia") || n.includes("kinh_doanh"))) return "_group_biz";
+  if ((n.includes("tuan_thu") || n.includes("chinh_sach")) && n.includes("mkt")) return "_group_mkt";
+  if ((n.includes("ne_nep") || n.includes("quy_dinh")) && (n.includes("thuc_hien") || n.includes("danh_gia") || n.includes("cong_ty")) && !n.includes("nghi")) return "_group_disc";
+
+  if (n.startsWith("doanh_so") || n.startsWith("doanh_thu") || n.includes("so_hd_ky_moi")) return "c1_sales";
+  if (n.startsWith("cham_soc_kh") || n.startsWith("cham_soc_khach") || n === "cskh") return "c2_care";
+  if (n.startsWith("khai_thac_thong_tin") || n.startsWith("khai_thac_tt") || n.includes("so_luong_thong_tin")) return "c3_info";
+  if (n.startsWith("bao_cao_kh_am") || n.includes("kh_am_hot") || n.includes("kh_nong") || n.includes("khach_nong") || n.includes("bao_cao_kh_nong")) return "c4_hot";
+  if (n.startsWith("bao_cao_dam_bao") || n.startsWith("bao_cao_mkt") || n.startsWith("bc_mkt") || n.includes("mkt_hang_ngay") || n.includes("mkt_ngay") || n.includes("tinh_trang_quang_cao")) return "c5_mkt_daily";
+  if (n.includes("mkt_he_thong") || n.includes("nen_tang_ban_hang") || n.includes("mkt_fb")) return "c6_mkt_system";
+  if (n.includes("giao_xe")) return "c7_delivery";
+  if (n.startsWith("di_muon") || n.includes("di_muon_qua")) return "c8_late";
+  if ((n.startsWith("nghi_qua") || n.startsWith("nghi_phep") || n.includes("nghi_qua_so_ngay") || n.includes("so_ngay_nghi")) && !n.includes("xep_loai_cuoi")) return "c9_absence";
+  if (n.includes("cong_viec_tap_the") || n.includes("hoat_dong_tap_the") || n.startsWith("tap_the")) return "c10_teamwork";
+
+  if (["tong_diem", "tong_kpi", "tong_cong", "tong_so_diem"].includes(n) || n.startsWith("tong_diem")) return "_total";
+  if (["phan_loai", "xep_loai", "phan_loai_kpi", "xep_loai_kpi", "hang"].includes(n)) return "_grade";
+  if (["nhan_xet", "ghi_chu", "danh_gia_chung"].includes(n) || n.startsWith("nhan_xet")) return "_comment";
+  return null;
+}
+
+function detectMatrixColStart(headerRows, dataRows) {
+  for (const r of headerRows) {
+    for (let ci = 0; ci < Math.min(r.length, 9); ci++) {
+      const nk = normalizeSpreadsheetHeader(r[ci]);
+      if (["diem_toi_da", "toi_da", "max_score", "diem_chuan", "diem_max", "max", "trong_so"].includes(nk) || nk.startsWith("diem_toi_da")) {
+        return ci + 1;
+      }
+    }
+  }
+  let lastMeta = -1;
+  for (const r of headerRows) {
+    for (let ci = 0; ci < Math.min(r.length, 8); ci++) {
+      const nk = normalizeSpreadsheetHeader(r[ci]);
+      if (["stt", "tt", "tieu_chi_danh_gia", "tieu_chi", "cach_thuc_danh_gia", "cach_thuc", "bo_phan_danh_gia", "bo_phan"].includes(nk)) {
+        lastMeta = Math.max(lastMeta, ci);
+      }
+    }
+  }
+  if (lastMeta >= 0) return lastMeta + 1;
+  for (const r of dataRows.slice(0, 4)) {
+    const nums = [];
+    for (let ci = 1; ci < Math.min(r.length, 10); ci++) {
+      if (parseKpiScoreVal(r[ci]) !== null) nums.push(ci);
+    }
+    if (nums.length >= 2) return nums[1];
+  }
+  return 4;
+}
+
+const NON_EMP_COL_HEADERS = new Set([
+  "tong", "tong_cong", "trung_binh", "tb", "diem_tb", "ghi_chu", "note", "notes",
+  "avg", "average", "total", "stt", "tt", "tieu_chi", "diem_toi_da", "toi_da",
+]);
+const ROLE_ROW_KW = new Set(["nvkd", "nhan_vien", "nhan_vien_kinh_doanh", "sale", "sales", "hotline", "truong_nhom", "quan_ly", "tcn", "ql"]);
 
 function matchKpiFlatColumn(normKey) {
   if (!normKey) return null;
@@ -5003,6 +5237,9 @@ function matchKpiFlatColumn(normKey) {
   if (["c8_late", "c8"].includes(normKey) || normKey.includes("di_muon")) return "c8_late";
   if (["c9_absence", "c9", "nghi_phep", "ngay_nghi"].includes(normKey) || (normKey.includes("nghi_qua") && !normKey.includes("3")) || normKey.includes("nghi_phep")) return "c9_absence";
   if (["c10_teamwork", "c10"].includes(normKey) || normKey.includes("tap_the") || normKey.includes("teamwork")) return "c10_teamwork";
+  if (["chuyen_mon", "chuyen_mon_50", "business_score"].includes(normKey) || normKey.startsWith("chuyen_mon")) return "business_score";
+  if (["mkt", "mkt_30", "mkt_score"].includes(normKey)) return "mkt_score";
+  if (["ne_nep", "ne_nep_20", "discipline_score"].includes(normKey) || normKey.startsWith("ne_nep")) return "discipline_score";
   if (["tong_diem", "tong_kpi", "diem_kpi", "tong", "total_score", "total"].includes(normKey) || normKey.includes("tong_diem") || normKey.includes("tong_kpi")) return "total_score";
   if (["xep_loai", "phan_loai", "hang", "grade"].includes(normKey) || normKey.includes("xep_loai") || normKey.includes("phan_loai")) return "grade";
   if (["chua_xep_loai", "chua_xl", "unranked"].includes(normKey)) return "unranked";
@@ -5011,91 +5248,122 @@ function matchKpiFlatColumn(normKey) {
   return null;
 }
 
-function parseKpiMatrixAoa(rows, defaultMonth, sheetName = "") {
+function parseKpiMatrixAoa(rows, defaultMonth, sheetName = "", fallbackYear = null) {
   const records = [];
-  const sheetMonth = extractKpiMonthFromText(sheetName);
   const criteriaKeys = KPI_CRITERIA_META.map((c) => c.key);
-
-  const firstNonEmpty = (row, limit = 4) => {
-    if (!Array.isArray(row)) return "";
-    for (let k = 0; k < Math.min(row.length, limit); k++) {
-      const s = String(row[k] ?? "").trim();
-      if (s) return s;
+  let curYear = fallbackYear || yearFromMonthStr(defaultMonth);
+  if (!curYear) {
+    const ms = extractKpiMonthFromText(sheetName);
+    if (ms) curYear = yearFromMonthStr(ms);
+  }
+  if (!curYear) {
+    for (let r = 0; r < Math.min(rows.length, 30) && !curYear; r++) {
+      for (let c = 0; c < Math.min((rows[r] || []).length, 6); c++) {
+        const mc = extractKpiMonthFromText(rows[r][c]);
+        if (mc) { curYear = yearFromMonthStr(mc); break; }
+      }
     }
-    return "";
-  };
+  }
+  const sheetMonth = extractKpiMonthFromText(sheetName, curYear);
 
   let i = 0;
   while (i < rows.length) {
-    const firstCell = firstNonEmpty(rows[i], 4);
-    const firstUp = firstCell.toUpperCase();
-    const normTitle = normalizeSpreadsheetHeader(firstCell);
-    const isKpiTitle = firstUp.includes("BẢNG XẾP HẠNG KPI") || firstUp.includes("BẢNG ĐÁNH GIÁ KPI") || normTitle.includes("bang_xep_hang_kpi") || normTitle.includes("bang_danh_gia_kpi");
-    const explicitMonth = extractKpiMonthFromText(firstCell);
-
+    const row = rows[i] || [];
+    const titleInfo = detectKpiBlockTitle(row, curYear);
+    let startedFromTableHeader = false;
     let monthStr = "";
-    let isHeader = false;
-    if (explicitMonth && (isKpiTitle || /THÁNG\s+\d{1,2}\/\d{4}/i.test(firstCell))) {
-      monthStr = explicitMonth;
-      isHeader = true;
-    } else if (isKpiTitle && (defaultMonth || sheetMonth)) {
-      monthStr = defaultMonth || sheetMonth;
-      isHeader = true;
-    }
-    if (!isHeader) { i++; continue; }
-    if (i + 2 >= rows.length) break;
+    let hdrScanStart = i + 1;
 
-    const branchRow = rows[i + 1] || [];
-    const nameRow = rows[i + 2] || [];
-    let colStart = 4;
-    for (let ci = 0; ci < Math.min(nameRow.length, 8); ci++) {
-      const nk = normalizeSpreadsheetHeader(nameRow[ci]);
-      if (nk === "diem_toi_da" || nk === "toi_da" || nk === "max_score") {
-        colStart = ci + 1;
+    if (titleInfo.isTitle) {
+      if (titleInfo.month) curYear = yearFromMonthStr(titleInfo.month) || curYear;
+      monthStr = titleInfo.month || sheetMonth || defaultMonth;
+    } else if (classifyMatrixRow(row, 5) === "_header") {
+      monthStr = sheetMonth || defaultMonth;
+      hdrScanStart = Math.max(0, i - 1);
+      startedFromTableHeader = true;
+    } else {
+      i++;
+      continue;
+    }
+
+    if (!monthStr) { i++; continue; }
+
+    let firstDataIdx = -1;
+    const scanEnd = Math.min(rows.length, i + 11);
+    for (let k = i + 1; k < scanEnd; k++) {
+      if (detectKpiBlockTitle(rows[k], curYear).isTitle) break;
+      const kind = classifyMatrixRow(rows[k], 5);
+      if (["_group_biz", "_group_mkt", "_group_disc"].includes(kind) || criteriaKeys.includes(kind)) {
+        firstDataIdx = k;
         break;
+      }
+    }
+    if (firstDataIdx < 0) { i++; continue; }
+
+    let hdrStart = hdrScanStart;
+    if (startedFromTableHeader && hdrStart < i) {
+      const prevKind = classifyMatrixRow(rows[hdrStart], 5);
+      if (prevKind !== null || detectKpiBlockTitle(rows[hdrStart], curYear).isTitle) hdrStart = i;
+    }
+
+    const headerRows = rows.slice(hdrStart, firstDataIdx);
+    const colStart = detectMatrixColStart(headerRows, rows.slice(firstDataIdx, firstDataIdx + 5));
+
+    const candHdrs = headerRows.filter((r) => {
+      for (let c = colStart; c < (r || []).length; c++) {
+        if (String(r[c] ?? "").trim()) return true;
+      }
+      return false;
+    });
+    if (!candHdrs.length) { i = firstDataIdx + 1; continue; }
+
+    let nameRow = candHdrs[candHdrs.length - 1];
+    let branchRow = candHdrs.length >= 2 ? candHdrs[candHdrs.length - 2] : [];
+
+    if (candHdrs.length >= 2) {
+      const valsLast = [];
+      for (let c = colStart; c < nameRow.length; c++) {
+        const v = String(nameRow[c] ?? "").trim();
+        if (v) valsLast.push(normalizeSpreadsheetHeader(v));
+      }
+      const roleHits = valsLast.filter((v) => ROLE_ROW_KW.has(v)).length;
+      if (valsLast.length && roleHits >= Math.max(2, Math.floor(valsLast.length * 0.6))) {
+        nameRow = candHdrs[candHdrs.length - 2];
+        branchRow = candHdrs.length >= 3 ? candHdrs[candHdrs.length - 3] : [];
       }
     }
 
     const empCols = [];
     let currentBranch = "";
     for (let colIdx = colStart; colIdx < nameRow.length; colIdx++) {
-      const bVal = String(branchRow[colIdx] ?? "").trim();
+      const bVal = String(branchRow[colIdx] ?? "").replace(/\s+/g, " ").trim();
       if (bVal) currentBranch = bVal;
-      const empName = String(nameRow[colIdx] ?? "").trim();
-      if (empName) {
-        empCols.push({ colIdx, name: empName, department: currentBranch || "PKD" });
-      }
+      const empName = String(nameRow[colIdx] ?? "").replace(/\s+/g, " ").trim();
+      if (!empName || NON_EMP_COL_HEADERS.has(normalizeSpreadsheetHeader(empName))) continue;
+      empCols.push({ colIdx, name: empName, department: currentBranch || "PKD" });
     }
 
-    let j = i + 3;
     const matchedRows = {};
+    const groupRows = {};
     let totalRow = null;
     let gradeRow = null;
     let commentRow = null;
 
+    let j = firstDataIdx;
     while (j < rows.length) {
       const r = rows[j] || [];
-      const c0 = firstNonEmpty(r, 2);
-      const c0Up = c0.toUpperCase();
-      if (c0Up.startsWith("BẢNG XẾP HẠNG KPI") || c0Up.startsWith("BẢNG ĐÁNH GIÁ KPI")) break;
-      const c0Norm = normalizeSpreadsheetHeader(c0);
-      if (c0Norm.startsWith("doanh_so")) matchedRows.c1_sales = r;
-      else if (c0Norm.startsWith("cham_soc_kh")) matchedRows.c2_care = r;
-      else if (c0Norm.startsWith("khai_thac_thong_tin")) matchedRows.c3_info = r;
-      else if (c0Norm.startsWith("bao_cao_kh_am")) matchedRows.c4_hot = r;
-      else if (c0Norm.startsWith("bao_cao_dam_bao") || c0Norm.startsWith("bao_cao_mkt")) matchedRows.c5_mkt_daily = r;
-      else if (c0Norm.startsWith("hoat_dong_mkt_he_thong")) matchedRows.c6_mkt_system = r;
-      else if (c0Norm.startsWith("hoat_dong_giao_xe")) matchedRows.c7_delivery = r;
-      else if (c0Norm.startsWith("di_muon")) matchedRows.c8_late = r;
-      else if (c0Norm.startsWith("nghi_qua_so_ngay")) matchedRows.c9_absence = r;
-      else if (c0Norm.startsWith("tham_gia_cac_cong_viec_tap_the")) matchedRows.c10_teamwork = r;
-      else if (c0Norm === "tong_diem") totalRow = r;
-      else if (c0Norm === "phan_loai" || c0Norm === "xep_loai") gradeRow = r;
-      else if (c0Norm === "nhan_xet" || c0Norm === "ghi_chu") commentRow = r;
+      if (j > firstDataIdx && detectKpiBlockTitle(r, curYear).isTitle) break;
+      const kind = classifyMatrixRow(r, colStart);
+      if (kind === "_header" && j > firstDataIdx + 1) break;
+      if (criteriaKeys.includes(kind) && !matchedRows[kind]) matchedRows[kind] = r;
+      else if (["_group_biz", "_group_mkt", "_group_disc"].includes(kind) && !groupRows[kind]) groupRows[kind] = r;
+      else if (kind === "_total" && !totalRow) totalRow = r;
+      else if (kind === "_grade" && !gradeRow) gradeRow = r;
+      else if (kind === "_comment" && !commentRow) commentRow = r;
       j++;
     }
 
-    if (empCols.length && (Object.keys(matchedRows).length > 0 || totalRow)) {
+    if (empCols.length && (Object.keys(matchedRows).length > 0 || Object.keys(groupRows).length > 0 || totalRow)) {
       for (const emp of empCols) {
         let unranked = false;
         let emptyCount = 0;
@@ -5104,21 +5372,38 @@ function parseKpiMatrixAoa(rows, defaultMonth, sheetName = "") {
           const rowData = matchedRows[k] || [];
           const raw = String(rowData[emp.colIdx] ?? "").trim();
           const low = raw.toLowerCase();
-          if (low === "chưa xếp loại" || low === "chua xep loai") unranked = true;
+          if (["chưa xếp loại", "chua xep loai", "chưa xl", "chua xl"].includes(low)) unranked = true;
           if (!raw) emptyCount++;
           const parsed = parseKpiScoreVal(raw);
           scores[k] = parsed === null ? 0 : parsed;
         }
-        if (emptyCount === criteriaKeys.length) unranked = true;
 
-        const biz = Math.round((scores.c1_sales + scores.c2_care + scores.c3_info + scores.c4_hot) * 100) / 100;
-        const mkt = Math.round((scores.c5_mkt_daily + scores.c6_mkt_system + scores.c7_delivery) * 100) / 100;
-        const disc = Math.round((scores.c8_late + scores.c9_absence + scores.c10_teamwork) * 100) / 100;
+        let biz = Math.round((scores.c1_sales + scores.c2_care + scores.c3_info + scores.c4_hot) * 100) / 100;
+        let mkt = Math.round((scores.c5_mkt_daily + scores.c6_mkt_system + scores.c7_delivery) * 100) / 100;
+        let disc = Math.round((scores.c8_late + scores.c9_absence + scores.c10_teamwork) * 100) / 100;
+
+        if (biz === 0 && groupRows._group_biz) {
+          const gb = parseKpiScoreVal(groupRows._group_biz[emp.colIdx]);
+          if (gb !== null) biz = Math.round(gb * 100) / 100;
+        }
+        if (mkt === 0 && groupRows._group_mkt) {
+          const gm = parseKpiScoreVal(groupRows._group_mkt[emp.colIdx]);
+          if (gm !== null) mkt = Math.round(gm * 100) / 100;
+        }
+        if (disc === 0 && groupRows._group_disc) {
+          const gd = parseKpiScoreVal(groupRows._group_disc[emp.colIdx]);
+          if (gd !== null) disc = Math.round(gd * 100) / 100;
+        }
+
         const calcTotal = Math.round((biz + mkt + disc) * 100) / 100;
         const csvTotal = totalRow ? parseKpiScoreVal(totalRow[emp.colIdx]) : null;
         const csvGrade = gradeRow ? String(gradeRow[emp.colIdx] ?? "").trim().toUpperCase() : "";
+        if (csvGrade.includes("CHƯA") || csvGrade.includes("CHUA")) unranked = true;
         const comment = commentRow ? String(commentRow[emp.colIdx] ?? "").trim() : "";
-        const total = csvTotal !== null ? csvTotal : calcTotal;
+
+        if (emptyCount === criteriaKeys.length && calcTotal === 0 && (csvTotal === null || csvTotal === 0)) unranked = true;
+
+        const finalTotal = unranked ? 0 : ((csvTotal !== null && (csvTotal > 0 || calcTotal === 0)) ? Math.round(csvTotal * 100) / 100 : calcTotal);
 
         records.push({
           month: monthStr || defaultMonth,
@@ -5130,8 +5415,8 @@ function parseKpiMatrixAoa(rows, defaultMonth, sheetName = "") {
           business_score: unranked ? 0 : biz,
           mkt_score: unranked ? 0 : mkt,
           discipline_score: unranked ? 0 : disc,
-          total_score: unranked ? 0 : total,
-          grade: unranked ? "D" : (["A", "B", "C", "D"].includes(csvGrade) ? csvGrade : computeKpiGradeLocal(total)),
+          total_score: finalTotal,
+          grade: unranked ? "D" : (["A", "B", "C", "D"].includes(csvGrade) ? csvGrade : computeKpiGradeLocal(finalTotal)),
           comment,
         });
       }
@@ -5141,16 +5426,18 @@ function parseKpiMatrixAoa(rows, defaultMonth, sheetName = "") {
   return records;
 }
 
-function parseKpiFlatAoa(rows, defaultMonth, sheetName = "") {
+function parseKpiFlatAoa(rows, defaultMonth, sheetName = "", fallbackYear = null) {
   if (!Array.isArray(rows) || !rows.length) return [];
   const criteriaKeys = KPI_CRITERIA_META.map((c) => c.key);
-  const kpiIndicators = new Set([...criteriaKeys, "total_score", "grade"]);
+  const kpiIndicators = new Set([...criteriaKeys, "total_score", "grade", "business_score", "mkt_score", "discipline_score"]);
+  let curYear = fallbackYear || yearFromMonthStr(defaultMonth);
 
   let headerRowIdx = -1;
   let colMap = {};
-  let detectedTitleMonth = extractKpiMonthFromText(sheetName);
+  let detectedTitleMonth = extractKpiMonthFromText(sheetName, curYear);
+  if (detectedTitleMonth) curYear = yearFromMonthStr(detectedTitleMonth) || curYear;
 
-  const scanLimit = Math.min(rows.length, 15);
+  const scanLimit = Math.min(rows.length, 20);
   for (let r = 0; r < scanLimit; r++) {
     const row = rows[r] || [];
     const cand = {};
@@ -5164,25 +5451,45 @@ function parseKpiFlatAoa(rows, defaultMonth, sheetName = "") {
       break;
     }
     if (!detectedTitleMonth) {
-      for (let c = 0; c < Math.min(row.length, 4); c++) {
-        const mf = extractKpiMonthFromText(row[c]);
-        if (mf) { detectedTitleMonth = mf; break; }
+      for (let c = 0; c < Math.min(row.length, 6); c++) {
+        const mf = extractKpiMonthFromText(row[c], curYear);
+        if (mf) { detectedTitleMonth = mf; curYear = yearFromMonthStr(mf) || curYear; break; }
       }
     }
   }
   if (headerRowIdx < 0) return [];
 
-  const fallbackMonth = detectedTitleMonth || defaultMonth;
-  const skipNames = new Set(["tong", "tong_cong", "trung_binh", "ghi_chu", "phan_loai", "xep_loai", "giam_doc", "pho_tong"]);
+  let activeMonth = detectedTitleMonth || defaultMonth;
+  const skipNames = new Set(["tong", "tong_cong", "trung_binh", "ghi_chu", "phan_loai", "xep_loai", "giam_doc", "pho_tong", "ho_va_ten", "ho_ten", "nhan_vien"]);
   const records = [];
 
   for (let r = headerRowIdx + 1; r < rows.length; r++) {
     const row = rows[r] || [];
-    const empName = String(row[colMap.employee_name] ?? "").trim();
+    const bInfo = detectKpiBlockTitle(row, curYear);
+    if (bInfo.isTitle) {
+      if (bInfo.month) { activeMonth = bInfo.month; curYear = yearFromMonthStr(bInfo.month) || curYear; }
+      continue;
+    }
+    const repCand = {};
+    for (let c = 0; c < row.length; c++) {
+      const field = matchKpiFlatColumn(normalizeSpreadsheetHeader(row[c]));
+      if (field && repCand[field] === undefined) repCand[field] = c;
+    }
+    if (repCand.employee_name !== undefined && Object.keys(repCand).filter((k) => kpiIndicators.has(k)).length >= 2) {
+      colMap = repCand;
+      continue;
+    }
+
+    const empName = String(row[colMap.employee_name] ?? "").replace(/\s+/g, " ").trim();
     if (!empName || skipNames.has(normalizeSpreadsheetHeader(empName))) continue;
 
-    const dept = (colMap.department !== undefined && String(row[colMap.department] ?? "").trim()) || "Phòng Kinh doanh";
-    const rowMonth = (colMap.month !== undefined && extractKpiMonthFromText(row[colMap.month])) || fallbackMonth || defaultMonth;
+    const dept = (colMap.department !== undefined && String(row[colMap.department] ?? "").replace(/\s+/g, " ").trim()) || "Phòng Kinh doanh";
+    let rowMonth = activeMonth;
+    if (colMap.month !== undefined) {
+      const mv = extractKpiMonthFromText(row[colMap.month], curYear);
+      if (mv) { rowMonth = mv; curYear = yearFromMonthStr(mv) || curYear; }
+    }
+    if (!rowMonth) rowMonth = defaultMonth;
     if (!rowMonth) continue;
 
     let unranked = false;
@@ -5202,7 +5509,7 @@ function parseKpiFlatAoa(rows, defaultMonth, sheetName = "") {
       if (colMap[k] !== undefined) {
         const raw = String(row[colMap[k]] ?? "").trim();
         const low = raw.toLowerCase();
-        if (low === "chưa xếp loại" || low === "chua xep loai") unranked = true;
+        if (["chưa xếp loại", "chua xep loai", "chưa xl", "chua xl"].includes(low)) unranked = true;
         const parsed = parseKpiScoreVal(raw);
         if (parsed !== null) anyCrit = true;
         scores[k] = parsed === null ? 0 : parsed;
@@ -5211,20 +5518,26 @@ function parseKpiFlatAoa(rows, defaultMonth, sheetName = "") {
       }
     }
 
+    let biz = Math.round((scores.c1_sales + scores.c2_care + scores.c3_info + scores.c4_hot) * 100) / 100;
+    let mkt = Math.round((scores.c5_mkt_daily + scores.c6_mkt_system + scores.c7_delivery) * 100) / 100;
+    let disc = Math.round((scores.c8_late + scores.c9_absence + scores.c10_teamwork) * 100) / 100;
+    if (!anyCrit) {
+      if (colMap.business_score !== undefined) { const v = parseKpiScoreVal(row[colMap.business_score]); if (v !== null) { biz = Math.round(v * 100) / 100; anyCrit = true; } }
+      if (colMap.mkt_score !== undefined) { const v = parseKpiScoreVal(row[colMap.mkt_score]); if (v !== null) { mkt = Math.round(v * 100) / 100; anyCrit = true; } }
+      if (colMap.discipline_score !== undefined) { const v = parseKpiScoreVal(row[colMap.discipline_score]); if (v !== null) { disc = Math.round(v * 100) / 100; anyCrit = true; } }
+    }
+
     let explicitTotal = null;
     if (colMap.total_score !== undefined) {
       const rawTot = String(row[colMap.total_score] ?? "").trim();
       const lowTot = rawTot.toLowerCase();
-      if (lowTot === "chưa xếp loại" || lowTot === "chua xep loai") unranked = true;
+      if (["chưa xếp loại", "chua xep loai", "chưa xl", "chua xl"].includes(lowTot)) unranked = true;
       explicitTotal = parseKpiScoreVal(rawTot);
     }
     if (!anyCrit && explicitTotal === null) unranked = true;
 
-    const biz = Math.round((scores.c1_sales + scores.c2_care + scores.c3_info + scores.c4_hot) * 100) / 100;
-    const mkt = Math.round((scores.c5_mkt_daily + scores.c6_mkt_system + scores.c7_delivery) * 100) / 100;
-    const disc = Math.round((scores.c8_late + scores.c9_absence + scores.c10_teamwork) * 100) / 100;
     const calcTotal = Math.round((biz + mkt + disc) * 100) / 100;
-    const finalTotal = unranked ? 0 : (explicitTotal !== null ? explicitTotal : calcTotal);
+    const finalTotal = unranked ? 0 : ((explicitTotal !== null && (explicitTotal > 0 || calcTotal === 0)) ? Math.round(explicitTotal * 100) / 100 : calcTotal);
 
     let explicitGrade = "";
     if (colMap.grade !== undefined) {
@@ -5253,10 +5566,10 @@ function parseKpiFlatAoa(rows, defaultMonth, sheetName = "") {
   return records;
 }
 
-function parseKpiSheetAoa(rows, defaultMonth, sheetName = "") {
-  const mat = parseKpiMatrixAoa(rows, defaultMonth, sheetName);
+function parseKpiSheetAoa(rows, defaultMonth, sheetName = "", fallbackYear = null) {
+  const mat = parseKpiMatrixAoa(rows, defaultMonth, sheetName, fallbackYear);
   if (mat.length > 0) return { format: "matrix", records: mat };
-  const flat = parseKpiFlatAoa(rows, defaultMonth, sheetName);
+  const flat = parseKpiFlatAoa(rows, defaultMonth, sheetName, fallbackYear);
   if (flat.length > 0) return { format: "flat", records: flat };
   return { format: "none", records: [] };
 }
@@ -5385,19 +5698,142 @@ function openKpiImportModal() {
 
   const existingEmpKeys = new Set((state.employees || []).map((e) => stripAccentsKey(e.full_name)));
 
+  let previewMonthFilter = "__ALL__";
+
+  function renderImportPreview() {
+    if (parsedRecords.length === 0) return;
+    const months = [...new Set(parsedRecords.map((r) => r.month))].sort();
+    if (previewMonthFilter !== "__ALL__" && !months.includes(previewMonthFilter)) {
+      previewMonthFilter = "__ALL__";
+    }
+    const shownList = previewMonthFilter === "__ALL__"
+      ? parsedRecords
+      : parsedRecords.filter((r) => r.month === previewMonthFilter);
+
+    const gradeCount = { A: 0, B: 0, C: 0, D: 0 };
+    const newEmpSet = new Set();
+    const previewColorMap = {};
+    parsedRecords.forEach((r) => {
+      getBranchColorClass(r.department, previewColorMap);
+      const nk = stripAccentsKey(r.employee_name);
+      if (nk && !existingEmpKeys.has(nk)) newEmpSet.add(`${nk}::${stripAccentsKey(r.department)}`);
+    });
+    shownList.forEach((r) => {
+      if (gradeCount[r.grade] !== undefined) gradeCount[r.grade]++;
+    });
+
+    const formatLabel = detectedFormats.length > 1
+      ? "Dạng bảng & Ma trận"
+      : (detectedFormats[0] === "matrix" ? "Ma trận" : "Dạng bảng");
+
+    fileInfoEl.textContent = `${parsedRecords.length} dòng KPI • ${months.length} kỳ (${months.map(fmtMonthLabel).join(", ")}) • ${formatFileSizeBytes(currentFile.size)}`;
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = `Nhập ${parsedRecords.length} dòng KPI (${months.length} tháng)`;
+
+    const monthPillsHtml = months.length > 1
+      ? `
+        <div class="kpi-month-strip" style="margin-bottom:10px">
+          <button type="button" class="kpi-month-chip ${previewMonthFilter === "__ALL__" ? "active" : ""}" data-pm="__ALL__">Tất cả (${parsedRecords.length})</button>
+          ${months.map((m) => {
+            const cnt = parsedRecords.filter((r) => r.month === m).length;
+            return `<button type="button" class="kpi-month-chip ${previewMonthFilter === m ? "active" : ""}" data-pm="${esc(m)}">${esc(fmtMonthLabel(m))} (${cnt})</button>`;
+          }).join("")}
+        </div>
+      `
+      : "";
+
+    const sample = shownList.slice(0, 100);
+    previewEl.innerHTML = `
+      ${monthPillsHtml}
+      <div class="kpi-preview-bar">
+        <div class="kpi-preview-title">
+          <span>Xem trước (${shownList.length} dòng)</span>
+          <span class="kpi-format-badge">${esc(formatLabel)}</span>
+          ${newEmpSet.size > 0 ? `<span class="badge badge-amber">+${newEmpSet.size} NV mới</span>` : ""}
+        </div>
+        <div class="kpi-preview-grades">
+          <span class="badge badge-green">A: ${gradeCount.A}</span>
+          <span class="badge badge-blue">B: ${gradeCount.B}</span>
+          <span class="badge badge-amber">C: ${gradeCount.C}</span>
+          <span class="badge badge-red">D: ${gradeCount.D}</span>
+        </div>
+      </div>
+      <div class="kpi-preview-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Nhân viên</th>
+              <th>Chi nhánh / Phòng ban</th>
+              <th>Kỳ</th>
+              <th class="num">Chuyên môn</th>
+              <th class="num">MKT</th>
+              <th class="num">Nề nếp</th>
+              <th class="num">Tổng</th>
+              <th class="center">Hạng</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sample.map((r) => {
+              const bCls = getBranchColorClass(r.department, previewColorMap);
+              return `
+              <tr>
+                <td><strong>${esc(r.employee_name)}</strong></td>
+                <td><span class="emp-branch-tag ${bCls}" style="max-width:none;font-size:12px;padding:2px 8px;background:var(--br-tint)">${esc(r.department)}</span></td>
+                <td style="white-space:nowrap">${esc(fmtMonthLabel(r.month))}</td>
+                <td class="num">${r.unranked ? "—" : fmtScore(r.business_score)}</td>
+                <td class="num">${r.unranked ? "—" : fmtScore(r.mkt_score)}</td>
+                <td class="num">${r.unranked ? "—" : fmtScore(r.discipline_score)}</td>
+                <td class="num"><strong>${r.unranked ? "—" : fmtScore(r.total_score)}</strong></td>
+                <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+      ${shownList.length > 100 ? `<div style="font-size:13.5px;color:#475569;margin-top:8px">Đang hiển thị 100 / ${shownList.length} dòng (khi bấm Nhập sẽ lưu đầy đủ toàn bộ ${parsedRecords.length} dòng).</div>` : ""}
+    `;
+
+    previewEl.querySelectorAll("[data-pm]").forEach((btn) => {
+      btn.onclick = () => {
+        previewMonthFilter = btn.getAttribute("data-pm") || "__ALL__";
+        renderImportPreview();
+      };
+    });
+  }
+
   function parseLoadedWorkbook() {
     if (!workbookRef || !currentFile) return;
     const defaultMonth = monthInput.value || state.month;
     const chosenSheet = sheetSelect.value || "__ALL__";
     const sheetNames = chosenSheet === "__ALL__" ? workbookRef.SheetNames : [chosenSheet];
 
+    // Pre-scan entire workbook for an explicit 4-digit year so year-less tabs ("T10", "Tháng 11") inherit it cleanly
+    let wbYear = yearFromMonthStr(defaultMonth);
+    for (const sname of workbookRef.SheetNames) {
+      const ms = extractKpiMonthFromText(sname);
+      if (ms) { wbYear = yearFromMonthStr(ms); break; }
+      const ws0 = workbookRef.Sheets[sname];
+      if (!ws0) continue;
+      const topRows = XLSX.utils.sheet_to_json(ws0, { header: 1, defval: "", raw: false }).slice(0, 6);
+      let foundYr = null;
+      for (const r of topRows) {
+        for (let c = 0; c < Math.min((r || []).length, 6); c++) {
+          const mc = extractKpiMonthFromText(r[c]);
+          if (mc) { foundYr = yearFromMonthStr(mc); break; }
+        }
+        if (foundYr) break;
+      }
+      if (foundYr) { wbYear = foundYr; break; }
+    }
+
     parsedRecords = [];
     detectedFormats = [];
+    previewMonthFilter = "__ALL__";
     for (const sname of sheetNames) {
       const ws = workbookRef.Sheets[sname];
       if (!ws) continue;
-      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
-      const res = parseKpiSheetAoa(aoa, defaultMonth, sname);
+      const aoa = sheetToAoaWithMerges(ws);
+      const res = parseKpiSheetAoa(aoa, defaultMonth, sname, wbYear);
       if (res.records.length > 0) {
         parsedRecords.push(...res.records);
         if (!detectedFormats.includes(res.format)) detectedFormats.push(res.format);
@@ -5421,72 +5857,8 @@ function openKpiImportModal() {
     }
 
     fileCard.classList.remove("is-error");
-    if (modalBox) modalBox.style.maxWidth = "860px";
-
-    const months = [...new Set(parsedRecords.map((r) => r.month))];
-    const gradeCount = { A: 0, B: 0, C: 0, D: 0 };
-    const newEmpSet = new Set();
-    parsedRecords.forEach((r) => {
-      if (gradeCount[r.grade] !== undefined) gradeCount[r.grade]++;
-      const nk = stripAccentsKey(r.employee_name);
-      if (nk && !existingEmpKeys.has(nk)) newEmpSet.add(nk);
-    });
-
-    const formatLabel = detectedFormats.length > 1
-      ? "Dạng bảng & Ma trận"
-      : (detectedFormats[0] === "matrix" ? "Ma trận" : "Dạng bảng");
-
-    fileInfoEl.textContent = `${parsedRecords.length} dòng KPI • ${months.map(fmtMonthLabel).join(", ")} • ${formatFileSizeBytes(currentFile.size)}`;
-    confirmBtn.disabled = false;
-    confirmBtn.textContent = `Nhập ${parsedRecords.length} dòng KPI`;
-
-    const sample = parsedRecords.slice(0, 10);
-    previewEl.innerHTML = `
-      <div class="kpi-preview-bar">
-        <div class="kpi-preview-title">
-          <span>Xem trước (${parsedRecords.length} nhân sự)</span>
-          <span class="kpi-format-badge">${esc(formatLabel)}</span>
-          ${newEmpSet.size > 0 ? `<span class="badge badge-amber">+${newEmpSet.size} NV mới</span>` : ""}
-        </div>
-        <div class="kpi-preview-grades">
-          <span class="badge badge-green">A: ${gradeCount.A}</span>
-          <span class="badge badge-blue">B: ${gradeCount.B}</span>
-          <span class="badge badge-amber">C: ${gradeCount.C}</span>
-          <span class="badge badge-red">D: ${gradeCount.D}</span>
-        </div>
-      </div>
-      <div class="kpi-preview-table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Nhân viên</th>
-              <th>Phòng ban</th>
-              <th>Kỳ</th>
-              <th class="num">Chuyên môn</th>
-              <th class="num">MKT</th>
-              <th class="num">Nề nếp</th>
-              <th class="num">Tổng</th>
-              <th class="center">Hạng</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${sample.map((r) => `
-              <tr>
-                <td><strong>${esc(r.employee_name)}</strong></td>
-                <td>${esc(r.department)}</td>
-                <td style="white-space:nowrap">${esc(fmtMonthLabel(r.month))}</td>
-                <td class="num">${r.unranked ? "—" : fmtScore(r.business_score)}</td>
-                <td class="num">${r.unranked ? "—" : fmtScore(r.mkt_score)}</td>
-                <td class="num">${r.unranked ? "—" : fmtScore(r.discipline_score)}</td>
-                <td class="num"><strong>${r.unranked ? "—" : fmtScore(r.total_score)}</strong></td>
-                <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-      </div>
-      ${parsedRecords.length > 10 ? `<div style="font-size:13.5px;color:#475569;margin-top:8px">Đang hiển thị 10 / ${parsedRecords.length} dòng.</div>` : ""}
-    `;
+    if (modalBox) modalBox.style.maxWidth = "880px";
+    renderImportPreview();
   }
 
   async function processKpiFile(file) {
@@ -5509,7 +5881,7 @@ function openKpiImportModal() {
       const lowerName = file.name.toLowerCase();
       const isTextCsv = lowerName.endsWith(".csv") || lowerName.endsWith(".tsv");
       workbookRef = isTextCsv
-        ? XLSX.read(new TextDecoder("utf-8").decode(buf), { type: "string" })
+        ? XLSX.read(new TextDecoder("utf-8").decode(buf), { type: "string", raw: true })
         : XLSX.read(buf, { type: "array" });
 
       if (workbookRef.SheetNames.length > 1) {
