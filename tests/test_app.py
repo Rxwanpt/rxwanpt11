@@ -2703,6 +2703,86 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         names_after_hire = {r["employee_name"] for r in self.client.get(f"/api/kpi?month={cur_month}").json()["records"]}
         self.assertIn("Đặng Tuyển Mới", names_after_hire)
 
+    def test_30_employee_profile_kpi_avg_and_reports_discipline(self):
+        self.client.delete("/api/system/reset-data")
+        emp = self.client.post("/api/employees", json={
+            "full_name": "Vũ Trung Bình",
+            "department": "CN Mê Linh",
+            "position": "Nhân viên Kinh doanh",
+            "base_salary": 10000000,
+        }).json()
+        emp_id = emp["id"]
+
+        # Unranked auto-synced month should NOT count as graded or produce fake 0 average
+        prof0 = self.client.get(f"/api/employees/{emp_id}").json()
+        self.assertEqual(prof0["kpi_summary"]["ranked_months"], 0)
+        self.assertIsNone(prof0["kpi_summary"]["avg_score"])
+        self.assertEqual(prof0["kpi_summary"]["year_end_rank"], "Chưa xếp hạng")
+
+        # Score 2 graded months: 90.0 (A) and 80.0 (B) -> avg = 85.0 (A), plus 1 unranked current month
+        self.client.post("/api/kpi", json={
+            "month": "2026-09", "employee_id": emp_id,
+            "c1_sales": 26, "c2_care": 5, "c3_info": 9, "c4_hot": 5,
+            "c5_mkt_daily": 9, "c6_mkt_system": 8, "c7_delivery": 8,
+            "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5,
+        })
+        self.client.post("/api/kpi", json={
+            "month": "2026-10", "employee_id": emp_id,
+            "c1_sales": 22, "c2_care": 4, "c3_info": 8, "c4_hot": 4,
+            "c5_mkt_daily": 8, "c6_mkt_system": 7, "c7_delivery": 7,
+            "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5,
+        })
+
+        prof = self.client.get(f"/api/employees/{emp_id}").json()
+        ks = prof["kpi_summary"]
+        self.assertEqual(ks["ranked_months"], 2)
+        self.assertEqual(ks["avg_score"], 85.0)
+        self.assertEqual(ks["avg_business"], 41.5)
+        self.assertEqual(ks["avg_mkt"], 23.5)
+        self.assertEqual(ks["avg_discipline"], 20.0)
+        self.assertEqual(ks["avg_grade"], "A")
+        self.assertEqual(ks["counts"]["A"], 1)
+        self.assertEqual(ks["counts"]["B"], 1)
+
+        # Add 1 Discipline + 1 Reward and verify Reports Overview surfaces them immediately
+        d_res = self.client.post("/api/rewards", json={
+            "employee_id": emp_id,
+            "category": "Kỷ luật",
+            "action_type": "Khiển trách bằng văn bản",
+            "month": "2026-10",
+            "decision_date": "2026-10-20",
+            "amount": 500000,
+            "reason": "Đi muộn nhiều lần không phép",
+        })
+        self.assertEqual(d_res.status_code, 200)
+        r_res = self.client.post("/api/rewards", json={
+            "employee_id": emp_id,
+            "category": "Khen thưởng",
+            "action_type": "Thưởng nóng doanh số",
+            "month": "2026-09",
+            "decision_date": "2026-09-28",
+            "amount": 1000000,
+            "reason": "Vượt chỉ tiêu tháng 9",
+        })
+        self.assertEqual(r_res.status_code, 200)
+
+        rep = self.client.get("/api/reports/overview").json()
+        self.assertEqual(rep["rd_totals"]["total_disciplines"], 1)
+        self.assertEqual(rep["rd_totals"]["total_discipline_amount"], 500000)
+        self.assertEqual(rep["rd_totals"]["disciplined_employees"], 1)
+        self.assertEqual(rep["rd_totals"]["total_rewards"], 1)
+        self.assertEqual(rep["rd_totals"]["total_reward_amount"], 1000000)
+        self.assertEqual(len(rep["rewards_discipline_summary"]), 1)
+        self.assertEqual(rep["rewards_discipline_summary"][0]["discipline_count"], 1)
+        self.assertEqual(rep["rewards_discipline_summary"][0]["latest_discipline_summary"], "Khiển trách bằng văn bản")
+        self.assertEqual(len(rep["rewards_discipline_records"]), 2)
+
+        akpi_row = next(r for r in rep["annual_kpi"] if r["id"] == emp_id)
+        self.assertEqual(akpi_row["months_evaluated"], 2)
+        self.assertEqual(akpi_row["avg_score"], 85.0)
+        self.assertEqual(akpi_row["discipline_count"], 1)
+        self.assertEqual(akpi_row["reward_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

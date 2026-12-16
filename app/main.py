@@ -1975,11 +1975,48 @@ def get_employee_detail(emp_id: int, request: Request):
                 c.setdefault(k_dst, emp_dict.get(k_src, ""))
             contracts_out.append(c)
 
+        kpis_out = rows_to_dicts(c_kpi.fetchall())
+        ranked_kpis = [k for k in kpis_out if not k.get("unranked")]
+        ranked_cnt = len(ranked_kpis)
+        if ranked_cnt:
+            avg_score = round(sum(float(k.get("total_score") or 0) for k in ranked_kpis) / ranked_cnt, 1)
+            avg_biz = round(sum(float(k.get("business_score") or 0) for k in ranked_kpis) / ranked_cnt, 1)
+            avg_mkt = round(sum(float(k.get("mkt_score") or 0) for k in ranked_kpis) / ranked_cnt, 1)
+            avg_disc = round(sum(float(k.get("discipline_score") or 0) for k in ranked_kpis) / ranked_cnt, 1)
+            avg_grade = compute_grade(avg_score, False)
+            if avg_score >= 85:
+                avg_rank = "Tốt (A)"
+            elif avg_score >= 75:
+                avg_rank = "Khá (B)"
+            elif avg_score >= 60:
+                avg_rank = "Trung bình (C)"
+            else:
+                avg_rank = "Yếu (D)"
+        else:
+            avg_score = None
+            avg_biz = None
+            avg_mkt = None
+            avg_disc = None
+            avg_grade = ""
+            avg_rank = "Chưa xếp hạng"
+        kpi_summary = {
+            "total_months": len(kpis_out),
+            "ranked_months": ranked_cnt,
+            "avg_score": avg_score,
+            "avg_business": avg_biz,
+            "avg_mkt": avg_mkt,
+            "avg_discipline": avg_disc,
+            "avg_grade": avg_grade,
+            "year_end_rank": avg_rank,
+            "counts": {g: sum(1 for k in ranked_kpis if k.get("grade") == g) for g in ("A", "B", "C", "D")},
+        }
+
         return {
             "employee": emp_dict,
             "contracts": contracts_out,
             "bhxh": rows_to_dicts(c_bhxh.fetchall()),
-            "kpis": rows_to_dicts(c_kpi.fetchall()),
+            "kpis": kpis_out,
+            "kpi_summary": kpi_summary,
             "requests": rows_to_dicts(c_req.fetchall()),
             "rewards": rows_to_dicts(c_rew.fetchall()),
             "resignation_documents": rows_to_dicts(c_resig.fetchall()),
@@ -5011,7 +5048,7 @@ def get_reports_overview(request: Request):
     cid = _cid(request)
     conn = get_conn()
     try:
-        c_dept, c_pbm, c_pbd, c_akpi, c_bhxh = exec_batch(
+        c_dept, c_pbm, c_pbd, c_akpi, c_bhxh, c_rd_emp, c_rd_list = exec_batch(
             conn,
             [
                 (
@@ -5065,7 +5102,8 @@ def get_reports_overview(request: Request):
                 (
                     """
                     SELECT e.id, e.code, e.full_name, e.department, e.status,
-                           COUNT(k.id) as months_evaluated,
+                           SUM(CASE WHEN k.unranked=0 THEN 1 ELSE 0 END) as months_evaluated,
+                           COUNT(k.id) as total_kpi_rows,
                            ROUND(AVG(CASE WHEN k.unranked=0 THEN k.total_score END), 1) as avg_score,
                            SUM(CASE WHEN k.grade='A' AND k.unranked=0 THEN 1 ELSE 0 END) as count_a,
                            SUM(CASE WHEN k.grade='B' AND k.unranked=0 THEN 1 ELSE 0 END) as count_b,
@@ -5075,7 +5113,7 @@ def get_reports_overview(request: Request):
                     JOIN kpi_evaluations k ON e.id = k.employee_id
                     WHERE e.company_id = ? AND k.company_id = ?
                     GROUP BY e.id
-                    ORDER BY avg_score DESC
+                    ORDER BY CASE WHEN avg_score IS NULL THEN 1 ELSE 0 END, avg_score DESC
                     """,
                     (cid, cid),
                 ),
@@ -5088,15 +5126,57 @@ def get_reports_overview(request: Request):
                     """,
                     (cid,),
                 ),
+                (
+                    """
+                    SELECT e.id as employee_id, e.code, e.full_name, e.department, e.status,
+                           SUM(CASE WHEN r.category='Khen thưởng' THEN 1 ELSE 0 END) as reward_count,
+                           SUM(CASE WHEN r.category='Khen thưởng' THEN r.amount ELSE 0 END) as reward_amount,
+                           SUM(CASE WHEN r.category='Kỷ luật' THEN 1 ELSE 0 END) as discipline_count,
+                           SUM(CASE WHEN r.category='Kỷ luật' THEN r.amount ELSE 0 END) as discipline_amount,
+                           MAX(CASE WHEN r.category='Kỷ luật' THEN r.decision_date ELSE '' END) as latest_discipline_date
+                    FROM rewards_discipline r
+                    JOIN employees e ON r.employee_id = e.id
+                    WHERE r.company_id = ? AND e.company_id = ?
+                    GROUP BY e.id
+                    ORDER BY discipline_count DESC, discipline_amount DESC, reward_count DESC
+                    """,
+                    (cid, cid),
+                ),
+                (
+                    """
+                    SELECT r.id, r.decision_no, r.employee_id, e.code as emp_code, e.full_name, e.department,
+                           r.category, r.action_type, r.month, r.decision_date, r.amount, r.reason, r.approver
+                    FROM rewards_discipline r
+                    JOIN employees e ON r.employee_id = e.id
+                    WHERE r.company_id = ? AND e.company_id = ?
+                    ORDER BY r.decision_date DESC, r.id DESC
+                    """,
+                    (cid, cid),
+                ),
             ],
         )
         dept_hr = rows_to_dicts(c_dept.fetchall())
         payroll_by_month = rows_to_dicts(c_pbm.fetchall())
         payroll_by_dept = rows_to_dicts(c_pbd.fetchall())
         annual_kpi = rows_to_dicts(c_akpi.fetchall())
+        bhxh_summary = rows_to_dicts(c_bhxh.fetchall())
+        rd_summary = rows_to_dicts(c_rd_emp.fetchall())
+        rd_records = rows_to_dicts(c_rd_list.fetchall())
+
+        rd_by_emp = {r["employee_id"]: r for r in rd_summary}
+        latest_disc_reason: Dict[int, str] = {}
+        for rec in rd_records:
+            if rec.get("category") == "Kỷ luật" and rec["employee_id"] not in latest_disc_reason:
+                latest_disc_reason[rec["employee_id"]] = rec.get("action_type") or rec.get("reason") or ""
+        for r in rd_summary:
+            r["latest_discipline_summary"] = latest_disc_reason.get(r["employee_id"], "")
+
         for row in annual_kpi:
-            avg = row["avg_score"] or 0
-            if avg >= 85:
+            ranked_m = int(row.get("months_evaluated") or 0)
+            avg = row["avg_score"]
+            if ranked_m == 0 or avg is None:
+                row["year_end_rank"] = "Chưa xếp hạng"
+            elif avg >= 85:
                 row["year_end_rank"] = "Tốt (A)"
             elif avg >= 75:
                 row["year_end_rank"] = "Khá (B)"
@@ -5104,7 +5184,19 @@ def get_reports_overview(request: Request):
                 row["year_end_rank"] = "Trung bình (C)"
             else:
                 row["year_end_rank"] = "Yếu (D)"
-        bhxh_summary = rows_to_dicts(c_bhxh.fetchall())
+            emp_rd = rd_by_emp.get(row["id"]) or {}
+            row["discipline_count"] = int(emp_rd.get("discipline_count") or 0)
+            row["discipline_amount"] = int(emp_rd.get("discipline_amount") or 0)
+            row["reward_count"] = int(emp_rd.get("reward_count") or 0)
+            row["reward_amount"] = int(emp_rd.get("reward_amount") or 0)
+
+        rd_totals = {
+            "total_rewards": sum(1 for r in rd_records if r.get("category") == "Khen thưởng"),
+            "total_reward_amount": sum(int(r.get("amount") or 0) for r in rd_records if r.get("category") == "Khen thưởng"),
+            "total_disciplines": sum(1 for r in rd_records if r.get("category") == "Kỷ luật"),
+            "total_discipline_amount": sum(int(r.get("amount") or 0) for r in rd_records if r.get("category") == "Kỷ luật"),
+            "disciplined_employees": sum(1 for r in rd_summary if int(r.get("discipline_count") or 0) > 0),
+        }
 
         return {
             "dept_hr": dept_hr,
@@ -5112,6 +5204,9 @@ def get_reports_overview(request: Request):
             "payroll_by_dept": payroll_by_dept,
             "annual_kpi": annual_kpi,
             "bhxh_summary": bhxh_summary,
+            "rewards_discipline_summary": rd_summary,
+            "rewards_discipline_records": rd_records,
+            "rd_totals": rd_totals,
         }
     finally:
         conn.close()

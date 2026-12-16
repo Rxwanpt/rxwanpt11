@@ -55,6 +55,7 @@ const state = {
   requestViewMode: "table",
   rewardCatFilter: "",
   reportTab: "annual_kpi",
+  reportRdFilter: "",
   auth: { authenticated: false, username: "", source: "default" },
   company: null,
 };
@@ -1293,6 +1294,36 @@ async function openEmployeeProfile(empId) {
   state.contractMap = state.contractMap || {};
   (data.contracts || []).forEach((c) => { state.contractMap[c.id] = c; });
   const resigDocs = data.resignation_documents || [];
+  const kpis = data.kpis || [];
+  const ks = data.kpi_summary || (() => {
+    const ranked = kpis.filter((k) => !k.unranked);
+    const n = ranked.length;
+    const avg = n ? Math.round((ranked.reduce((s, k) => s + Number(k.total_score || 0), 0) / n) * 10) / 10 : null;
+    const avgBiz = n ? Math.round((ranked.reduce((s, k) => s + Number(k.business_score || 0), 0) / n) * 10) / 10 : null;
+    const avgMkt = n ? Math.round((ranked.reduce((s, k) => s + Number(k.mkt_score || 0), 0) / n) * 10) / 10 : null;
+    const avgDisc = n ? Math.round((ranked.reduce((s, k) => s + Number(k.discipline_score || 0), 0) / n) * 10) / 10 : null;
+    const avgGrade = avg === null ? "" : avg >= 85 ? "A" : avg >= 75 ? "B" : avg >= 60 ? "C" : "D";
+    return {
+      total_months: kpis.length,
+      ranked_months: n,
+      avg_score: avg,
+      avg_business: avgBiz,
+      avg_mkt: avgMkt,
+      avg_discipline: avgDisc,
+      avg_grade: avgGrade,
+      year_end_rank: avg === null ? "Chưa xếp hạng" : avg >= 85 ? "Tốt (A)" : avg >= 75 ? "Khá (B)" : avg >= 60 ? "Trung bình (C)" : "Yếu (D)",
+      counts: {
+        A: ranked.filter((k) => k.grade === "A").length,
+        B: ranked.filter((k) => k.grade === "B").length,
+        C: ranked.filter((k) => k.grade === "C").length,
+        D: ranked.filter((k) => k.grade === "D").length,
+      },
+    };
+  })();
+
+  const kpiAvgInline = ks.ranked_months > 0
+    ? `<strong style="font-size:14.5px;color:var(--accent)">${fmtScore(ks.avg_score)}</strong><span style="color:var(--text-muted)">/100</span> ${gradeBadge(ks.avg_grade, 0)} <span style="font-size:11.5px;color:var(--text-muted)">(${ks.ranked_months} tháng)</span>`
+    : `<span style="color:var(--text-muted)">Chưa chấm điểm</span>`;
 
   openModal(
     `Hồ sơ & Hợp đồng — ${e.full_name}`,
@@ -1312,6 +1343,7 @@ async function openEmployeeProfile(empId) {
         <div><div class="k">Lương CB + Phụ cấp</div><div class="v">${fmtMoney(e.base_salary)} + ${fmtMoney(e.allowance)}</div></div>
         <div><div class="k">Ngày vào làm</div><div class="v">${esc(e.join_date || "—")}</div></div>
         <div><div class="k">Tài khoản ngân hàng</div><div class="v">${esc(e.bank_name)} ${e.bank_account ? `— ${esc(e.bank_account)}` : ""}</div></div>
+        <div><div class="k">Điểm KPI trung bình</div><div class="v">${kpiAvgInline}</div></div>
       </div>
 
       <div style="margin:14px 0 4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 12px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
@@ -1394,34 +1426,47 @@ async function openEmployeeProfile(empId) {
             </div>`
       }
 
-      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">BHXH & Đơn từ / Khen thưởng</h4>
+      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">BHXH, Đơn từ &amp; Khen thưởng – Kỷ luật</h4>
       <div style="font-size:12.5px;display:flex;flex-direction:column;gap:5px;color:var(--text-secondary)">
         ${data.bhxh.map((b) => `<div>BHXH: <strong>${esc(b.bhxh_code)}</strong> • Mức đóng: ${fmtMoney(b.salary_base)} • ${statusBadge(b.status)}</div>`).join("") || "<span style='color:var(--text-muted)'>Chưa có dữ liệu BHXH</span>"}
         ${data.requests.map((r) => `<div>${esc(r.request_type)} (${esc(r.start_date)}) ${statusBadge(r.status)} — ${esc(r.reason)}</div>`).join("")}
-        ${data.rewards.map((rw) => `<div>${statusBadge(rw.category)} ${esc(rw.decision_no)} (${fmtMoney(rw.amount)}) — ${esc(rw.reason)}</div>`).join("")}
+        ${data.rewards.map((rw) => `<div>${statusBadge(rw.category)} <strong>${esc(rw.action_type || "")}</strong> • ${esc(rw.decision_no)} (${fmtMoney(rw.amount)}) — ${esc(rw.reason)}</div>`).join("")}
       </div>
 
-      <h4 style="margin:16px 0 8px;font-size:13px;font-weight:600">Lịch sử đánh giá KPI (${data.kpis.length} tháng)</h4>
+      <div style="margin:16px 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <h4 style="margin:0;font-size:13px;font-weight:600">Điểm KPI trung bình${ks.ranked_months > 0 ? ` (${ks.ranked_months} tháng)` : ""}</h4>
+        ${
+          ks.ranked_months > 0
+            ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px">
+                <span class="badge badge-green">A: ${ks.counts.A || 0}</span>
+                <span class="badge badge-blue">B: ${ks.counts.B || 0}</span>
+                <span class="badge badge-amber">C: ${ks.counts.C || 0}</span>
+                <span class="badge badge-red">D: ${ks.counts.D || 0}</span>
+              </div>`
+            : ""
+        }
+      </div>
       ${
-        data.kpis.length === 0
-          ? `<div class="stat-meta">Chưa có dữ liệu KPI.</div>`
-          : `<table>
-              <thead><tr><th>Tháng</th><th class="num">Chuyên môn (50)</th><th class="num">MKT (30)</th><th class="num">Nề nếp (20)</th><th class="num">Tổng</th><th class="center">Xếp loại</th></tr></thead>
-              <tbody>
-                ${data.kpis
-                  .map(
-                    (k) => `<tr>
-                    <td>${esc(fmtMonthLabel(k.month))}</td>
-                    <td class="num">${fmtScore(k.business_score)}</td>
-                    <td class="num">${fmtScore(k.mkt_score)}</td>
-                    <td class="num">${fmtScore(k.discipline_score)}</td>
-                    <td class="num"><strong>${fmtScore(k.total_score)}</strong></td>
-                    <td class="center">${gradeBadge(k.grade, k.unranked)}</td>
-                  </tr>`
-                  )
-                  .join("")}
-              </tbody>
-            </table>`
+        ks.ranked_months > 0
+          ? `<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:10px 12px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
+              <div>
+                <div style="font-size:11px;color:var(--text-muted)">KPI trung bình</div>
+                <div style="font-size:16px;font-weight:700;color:var(--accent);margin-top:2px">${fmtScore(ks.avg_score)} <span style="font-size:11.5px;font-weight:500;color:var(--text-muted)">/ 100</span></div>
+              </div>
+              <div>
+                <div style="font-size:11px;color:var(--text-muted)">Chuyên môn TB</div>
+                <div style="font-size:14px;font-weight:600;margin-top:3px">${fmtScore(ks.avg_business)} <span style="font-size:11px;color:var(--text-muted)">/ 50</span></div>
+              </div>
+              <div>
+                <div style="font-size:11px;color:var(--text-muted)">MKT TB</div>
+                <div style="font-size:14px;font-weight:600;margin-top:3px">${fmtScore(ks.avg_mkt)} <span style="font-size:11px;color:var(--text-muted)">/ 30</span></div>
+              </div>
+              <div>
+                <div style="font-size:11px;color:var(--text-muted)">Nề nếp TB • Xếp loại</div>
+                <div style="font-size:14px;font-weight:600;margin-top:3px">${fmtScore(ks.avg_discipline)}<span style="font-size:11px;color:var(--text-muted)">/20</span> ${gradeBadge(ks.avg_grade, 0)}</div>
+              </div>
+            </div>`
+          : `<div class="stat-meta">Chưa có điểm KPI.</div>`
       }
 
       <h4 style="margin:16px 0 6px;font-size:13px;font-weight:600">Danh mục hồ sơ bản cứng cần lưu (công chứng trong 6 tháng)</h4>
@@ -6581,11 +6626,21 @@ function openRewardModal(existing = null) {
 async function renderReports() {
   const data = await api("/api/reports/overview");
   const area = document.getElementById("content-area");
+  const rdSummary = data.rewards_discipline_summary || [];
+  const rdRecords = data.rewards_discipline_records || [];
+  const rdTotals = data.rd_totals || {
+    total_rewards: 0,
+    total_reward_amount: 0,
+    total_disciplines: 0,
+    total_discipline_amount: 0,
+    disciplined_employees: 0,
+  };
 
   const tabsHtml = `
     <div class="toolbar">
       <div class="segmented">
         <button class="seg-btn ${state.reportTab === "annual_kpi" ? "active" : ""}" onclick="setReportTab('annual_kpi')">KPI xét thưởng cuối năm</button>
+        <button class="seg-btn ${state.reportTab === "rewards_discipline" ? "active" : ""}" onclick="setReportTab('rewards_discipline')">Khen thưởng &amp; Kỷ luật${rdTotals.total_disciplines ? ` <span class="badge badge-red" style="margin-left:4px">${rdTotals.total_disciplines} KL</span>` : ""}</button>
         <button class="seg-btn ${state.reportTab === "payroll" ? "active" : ""}" onclick="setReportTab('payroll')">Quỹ lương & Chi phí</button>
         <button class="seg-btn ${state.reportTab === "hr" ? "active" : ""}" onclick="setReportTab('hr')">Cơ cấu & Biến động nhân sự</button>
       </div>
@@ -6611,6 +6666,7 @@ async function renderReports() {
                       <th>Họ và tên</th><th>Chi nhánh</th><th>Trạng thái</th>
                       <th class="center">Số tháng ĐG</th><th class="num">Điểm TB</th>
                       <th class="center">A</th><th class="center">B</th><th class="center">C</th><th class="center">D</th>
+                      <th class="center">Kỷ luật</th>
                       <th>Xếp loại cuối năm</th>
                     </tr>
                   </thead>
@@ -6622,12 +6678,13 @@ async function renderReports() {
                         <td><a href="#" onclick="openEmployeeProfile(${r.id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
                         <td>${esc(r.department)}</td>
                         <td>${statusBadge(r.status)}</td>
-                        <td class="center">${r.months_evaluated}</td>
-                        <td class="num"><strong>${r.avg_score || 0}</strong></td>
+                        <td class="center">${r.months_evaluated || 0}</td>
+                        <td class="num"><strong>${r.avg_score !== null && r.avg_score !== undefined ? r.avg_score : "—"}</strong></td>
                         <td class="center"><span class="badge badge-green">${r.count_a}</span></td>
                         <td class="center"><span class="badge badge-blue">${r.count_b}</span></td>
                         <td class="center"><span class="badge badge-amber">${r.count_c}</span></td>
                         <td class="center"><span class="badge badge-red">${r.count_d}</span></td>
+                        <td class="center">${r.discipline_count > 0 ? `<span class="badge badge-red">${r.discipline_count} lần</span>` : `<span style="color:var(--text-muted)">—</span>`}</td>
                         <td><strong>${esc(r.year_end_rank)}</strong></td>
                       </tr>
                     `
@@ -6639,6 +6696,110 @@ async function renderReports() {
         }
       </div>
     `;
+  } else if (state.reportTab === "rewards_discipline") {
+    const filteredRd = state.reportRdFilter
+      ? rdRecords.filter((r) => r.category === state.reportRdFilter)
+      : rdRecords;
+    inner = rdRecords.length === 0
+      ? `<div class="card">${renderEmptyState("scale", "Chưa có dữ liệu khen thưởng / kỷ luật")}</div>`
+      : `
+      <div class="stats-grid" style="margin-bottom:16px">
+        <div class="stat-card">
+          <div class="stat-label">Tổng lượt kỷ luật <span class="stat-dot dot-red"></span></div>
+          <div class="stat-value" style="color:var(--danger)">${rdTotals.total_disciplines}</div>
+          <div class="stat-meta">${rdTotals.disciplined_employees} nhân sự bị kỷ luật</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Tổng phạt / khấu trừ</div>
+          <div class="stat-value" style="color:var(--danger)">${fmtMoney(rdTotals.total_discipline_amount)}</div>
+          <div class="stat-meta">Quyết định kỷ luật</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Tổng lượt khen thưởng <span class="stat-dot dot-green"></span></div>
+          <div class="stat-value" style="color:var(--success)">${rdTotals.total_rewards}</div>
+          <div class="stat-meta">Quyết định khen thưởng</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Tổng tiền khen thưởng</div>
+          <div class="stat-value" style="color:var(--success)">${fmtMoney(rdTotals.total_reward_amount)}</div>
+          <div class="stat-meta">Cộng dồn tất cả kỳ</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-header"><h3 class="card-title">Tổng hợp Kỷ luật &amp; Khen thưởng theo nhân sự</h3></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Họ và tên</th><th>Chi nhánh</th><th>Trạng thái</th>
+                <th class="center">Số lần kỷ luật</th><th class="num">Tiền phạt</th>
+                <th class="center">Khen thưởng</th><th class="num">Tiền thưởng</th>
+                <th>Kỷ luật gần nhất</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rdSummary
+                .map(
+                  (r) => `<tr>
+                  <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
+                  <td>${esc(r.department)}</td>
+                  <td>${statusBadge(r.status)}</td>
+                  <td class="center">${r.discipline_count > 0 ? `<span class="badge badge-red">${r.discipline_count}</span>` : `<span style="color:var(--text-muted)">0</span>`}</td>
+                  <td class="num" style="color:${r.discipline_amount > 0 ? "var(--danger)" : "var(--text-muted)"}">${r.discipline_amount > 0 ? fmtMoney(r.discipline_amount) : "—"}</td>
+                  <td class="center">${r.reward_count > 0 ? `<span class="badge badge-green">${r.reward_count}</span>` : `<span style="color:var(--text-muted)">0</span>`}</td>
+                  <td class="num" style="color:${r.reward_amount > 0 ? "var(--success)" : "var(--text-muted)"}">${r.reward_amount > 0 ? fmtMoney(r.reward_amount) : "—"}</td>
+                  <td style="font-size:12.5px;color:var(--text-secondary)">${r.latest_discipline_summary ? `${esc(r.latest_discipline_summary)}${r.latest_discipline_date ? ` <span style="color:var(--text-muted)">(${esc(r.latest_discipline_date)})</span>` : ""}` : "—"}</td>
+                </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 class="card-title">Chi tiết quyết định (${filteredRd.length})</h3>
+          <div class="segmented">
+            <button class="seg-btn ${state.reportRdFilter === "" ? "active" : ""}" onclick="setReportRdFilter('')">Tất cả</button>
+            <button class="seg-btn ${state.reportRdFilter === "Kỷ luật" ? "active" : ""}" onclick="setReportRdFilter('Kỷ luật')">Kỷ luật (${rdTotals.total_disciplines})</button>
+            <button class="seg-btn ${state.reportRdFilter === "Khen thưởng" ? "active" : ""}" onclick="setReportRdFilter('Khen thưởng')">Khen thưởng (${rdTotals.total_rewards})</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Số QĐ</th><th>Nhân sự</th><th>Chi nhánh</th><th>Phân loại</th>
+                <th>Hình thức</th><th>Kỳ</th><th>Ngày QĐ</th><th class="num">Số tiền</th><th>Lý do</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                filteredRd.length === 0
+                  ? `<tr><td colspan="9" class="center" style="color:var(--text-muted)">Không có quyết định phù hợp</td></tr>`
+                  : filteredRd
+                      .map(
+                        (r) => `<tr>
+                        <td><strong>${esc(r.decision_no)}</strong></td>
+                        <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
+                        <td>${esc(r.department)}</td>
+                        <td>${statusBadge(r.category)}</td>
+                        <td>${esc(r.action_type)}</td>
+                        <td>${esc(fmtMonthLabel(r.month))}</td>
+                        <td style="white-space:nowrap">${esc(r.decision_date)}</td>
+                        <td class="num" style="color:${r.category === "Kỷ luật" ? "var(--danger)" : "var(--success)"}"><strong>${r.amount ? fmtMoney(r.amount) : "—"}</strong></td>
+                        <td style="font-size:12.5px;color:var(--text-secondary)">${esc(r.reason || "—")}</td>
+                      </tr>`
+                      )
+                      .join("")
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
   } else if (state.reportTab === "payroll") {
     inner = data.payroll_by_month.length === 0
       ? `<div class="card">${renderEmptyState("wallet", "Chưa có dữ liệu quỹ lương")}</div>`
@@ -6648,7 +6809,7 @@ async function renderReports() {
           <div class="card-header"><h3 class="card-title">Biến động Quỹ lương theo tháng</h3></div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Tháng</th><th class="center">Số NV</th><th class="num">Lương CB + PC</th><th class="num">Thưởng KPI</th><th class="num">Tổng Thực lĩnh</th></tr></thead>
+              <thead><tr><th>Tháng</th><th class="center">Số NV</th><th class="num">Lương CB + PC</th><th class="num">Thưởng KPI</th><th class="num">Khen thưởng</th><th class="num">Phạt / KL</th><th class="num">Tổng Thực lĩnh</th></tr></thead>
               <tbody>
                 ${data.payroll_by_month
                   .map(
@@ -6657,6 +6818,8 @@ async function renderReports() {
                     <td class="center">${m.headcount}</td>
                     <td class="num">${fmtMoney(m.sum_base + m.sum_allowance)}</td>
                     <td class="num" style="color:var(--success)">${fmtMoney(m.sum_kpi_bonus)}</td>
+                    <td class="num" style="color:var(--success)">${fmtMoney(m.sum_rewards || 0)}</td>
+                    <td class="num" style="color:${(m.sum_penalties || 0) > 0 ? "var(--danger)" : "var(--text-muted)"}">${fmtMoney(m.sum_penalties || 0)}</td>
                     <td class="num"><strong>${fmtMoney(m.sum_net)}</strong></td>
                   </tr>`
                   )
@@ -6747,6 +6910,11 @@ async function renderReports() {
 
 function setReportTab(t) {
   state.reportTab = t;
+  renderReports();
+}
+
+function setReportRdFilter(cat) {
+  state.reportRdFilter = cat;
   renderReports();
 }
 
