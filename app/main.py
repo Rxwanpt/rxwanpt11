@@ -948,6 +948,9 @@ class HrRequestReviewIn(BaseModel):
 class KpiScoreIn(BaseModel):
     month: str
     employee_id: int
+    employee_name: Optional[str] = None
+    department: Optional[str] = None
+    sync_employee_profile: bool = True
     c1_sales: float = Field(default=0, ge=0, le=30)
     c2_care: float = Field(default=0, ge=0, le=5)
     c3_info: float = Field(default=0, ge=0, le=10)
@@ -961,6 +964,14 @@ class KpiScoreIn(BaseModel):
     unranked: int = 0
     over_3_absences: int = 0
     comment: str = ""
+
+
+class KpiQuickAddEmployeeIn(BaseModel):
+    month: str
+    employee_id: Optional[int] = None
+    full_name: Optional[str] = None
+    department: Optional[str] = None
+    position: Optional[str] = "Nhân viên Kinh doanh"
 
 
 class RewardDisciplineIn(BaseModel):
@@ -3986,11 +3997,21 @@ def get_kpi_month(request: Request, month: Optional[str] = None, department: str
 @app.post("/api/kpi")
 def upsert_kpi_score(payload: KpiScoreIn, request: Request):
     cid = _cid(request)
+    actor = _actor(request)
     conn = get_conn()
     try:
         emp = conn.execute("SELECT * FROM employees WHERE id=? AND company_id=?", (payload.employee_id, cid)).fetchone()
         if not emp:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
+
+        eff_name = (payload.employee_name or "").strip() or str(emp["full_name"])
+        eff_dept = (payload.department or "").strip() or str(emp["department"])
+
+        if payload.sync_employee_profile and (eff_name != emp["full_name"] or eff_dept != emp["department"]):
+            conn.execute(
+                "UPDATE employees SET full_name=?, department=? WHERE id=? AND company_id=?",
+                (eff_name, eff_dept, emp["id"], cid),
+            )
 
         if payload.unranked:
             biz = mkt = disc = total = 0.0
@@ -4013,6 +4034,8 @@ def upsert_kpi_score(payload: KpiScoreIn, request: Request):
                 total_score, grade, comment
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(month, employee_id) DO UPDATE SET
+                employee_name=excluded.employee_name,
+                department=excluded.department,
                 c1_sales=excluded.c1_sales,
                 c2_care=excluded.c2_care,
                 c3_info=excluded.c3_info,
@@ -4033,7 +4056,7 @@ def upsert_kpi_score(payload: KpiScoreIn, request: Request):
                 comment=excluded.comment
             """,
             (
-                cid, payload.month, emp["id"], emp["full_name"], emp["department"],
+                cid, payload.month, emp["id"], eff_name, eff_dept,
                 payload.c1_sales, payload.c2_care, payload.c3_info, payload.c4_hot,
                 payload.c5_mkt_daily, payload.c6_mkt_system, payload.c7_delivery,
                 payload.c8_late, payload.c9_absence, payload.c10_teamwork,
@@ -4041,8 +4064,122 @@ def upsert_kpi_score(payload: KpiScoreIn, request: Request):
                 total, grade, payload.comment,
             ),
         )
+        log_audit(conn, actor, "upsert_kpi", "kpi", f"{payload.month}:{emp['id']}", f"{eff_name} ({eff_dept}) total={total}", company_id=cid)
         conn.commit()
-        return {"ok": True, "total_score": total, "grade": grade}
+        return {"ok": True, "total_score": total, "grade": grade, "employee_name": eff_name, "department": eff_dept}
+    finally:
+        conn.close()
+
+
+@app.post("/api/kpi/add-employee")
+def add_employee_to_kpi(payload: KpiQuickAddEmployeeIn, request: Request):
+    cid = _cid(request)
+    actor = _actor(request)
+    prefix = _company_code_prefix(request)
+    month = _default_month(payload.month)
+    conn = get_conn()
+    try:
+        emp_id = payload.employee_id
+        if emp_id:
+            emp = conn.execute("SELECT * FROM employees WHERE id=? AND company_id=?", (emp_id, cid)).fetchone()
+            if not emp:
+                raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
+            emp_name = str(emp["full_name"])
+            emp_dept = (payload.department or "").strip() or str(emp["department"])
+        else:
+            emp_name = (payload.full_name or "").strip()
+            if not emp_name:
+                raise HTTPException(status_code=400, detail="Vui lòng nhập họ tên nhân viên hoặc chọn nhân viên có sẵn")
+            emp_dept = (payload.department or "").strip() or "Phòng Kinh doanh"
+            emp_pos = (payload.position or "").strip() or "Nhân viên Kinh doanh"
+            new_code = generate_unique_code(conn, "employees", "code", prefix, width=3, company_id=cid)
+            cur = conn.execute(
+                """
+                INSERT INTO employees (company_id, code, full_name, department, position, join_date, status, base_salary, allowance)
+                VALUES (?, ?, ?, ?, ?, ?, 'Đang làm việc', 9000000, 1800000)
+                """,
+                (cid, new_code, emp_name, emp_dept, emp_pos, f"{month}-01"),
+            )
+            emp_id = cur.lastrowid
+
+        conn.execute(
+            """
+            INSERT INTO kpi_evaluations (
+                company_id, month, employee_id, employee_name, department,
+                c1_sales, c2_care, c3_info, c4_hot,
+                c5_mkt_daily, c6_mkt_system, c7_delivery,
+                c8_late, c9_absence, c10_teamwork,
+                unranked, over_3_absences, business_score, mkt_score, discipline_score,
+                total_score, grade, comment
+            ) VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 10, 5, 5, 0, 0, 0, 0, 20, 20, 'D', '')
+            ON CONFLICT(month, employee_id) DO UPDATE SET
+                employee_name=excluded.employee_name,
+                department=excluded.department
+            """,
+            (cid, month, emp_id, emp_name, emp_dept),
+        )
+        log_audit(conn, actor, "add_kpi_employee", "kpi", f"{month}:{emp_id}", f"{emp_name} ({emp_dept})", company_id=cid)
+        conn.commit()
+        return {"ok": True, "employee_id": emp_id, "employee_name": emp_name, "department": emp_dept, "month": month}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/kpi/{kpi_id}")
+def delete_kpi_record(kpi_id: int, request: Request):
+    cid = _cid(request)
+    actor = _actor(request)
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT id, month, employee_name, department FROM kpi_evaluations WHERE id=? AND company_id=?",
+            (kpi_id, cid),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dòng KPI cần xóa")
+        conn.execute("DELETE FROM kpi_evaluations WHERE id=? AND company_id=?", (kpi_id, cid))
+        log_audit(conn, actor, "delete_kpi", "kpi", str(kpi_id), f"{row['month']} {row['employee_name']} ({row['department']})", company_id=cid)
+        conn.commit()
+        return {"ok": True, "deleted_id": kpi_id, "month": row["month"]}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/kpi")
+def delete_kpi_bulk(
+    request: Request,
+    month: Optional[str] = None,
+    department: Optional[str] = None,
+    all_months: bool = False,
+):
+    cid = _cid(request)
+    actor = _actor(request)
+    if not all_months and not (month or "").strip():
+        raise HTTPException(status_code=400, detail="Vui lòng chọn tháng cần xóa hoặc bật xóa toàn bộ")
+    conn = get_conn()
+    try:
+        if all_months:
+            cur = conn.execute("DELETE FROM kpi_evaluations WHERE company_id=?", (cid,))
+            scope = "ALL"
+        else:
+            m = (month or "").strip()
+            dept = (department or "").strip()
+            if dept:
+                cur = conn.execute(
+                    "DELETE FROM kpi_evaluations WHERE company_id=? AND month=? AND department=?",
+                    (cid, m, dept),
+                )
+                scope = f"{m}:{dept}"
+            else:
+                cur = conn.execute(
+                    "DELETE FROM kpi_evaluations WHERE company_id=? AND month=?",
+                    (cid, m),
+                )
+                scope = m
+        deleted_cnt = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+        log_audit(conn, actor, "delete_kpi_bulk", "kpi", scope, f"deleted={deleted_cnt}", company_id=cid)
+        conn.commit()
+        return {"ok": True, "deleted": deleted_cnt, "scope": scope}
     finally:
         conn.close()
 

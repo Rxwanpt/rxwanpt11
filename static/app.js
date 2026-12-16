@@ -178,12 +178,12 @@ function fmtScore(v) {
   return Number.isInteger(num) ? String(num) : num.toFixed(1);
 }
 
-function renderEmptyState(iconName, title, desc, actionsHtml = "") {
+function renderEmptyState(iconName, title, desc = "", actionsHtml = "") {
   return `
     <div class="empty-state">
       <div class="empty-icon">${icon(iconName)}</div>
       <div class="empty-title">${esc(title)}</div>
-      <div class="empty-desc">${esc(desc)}</div>
+      ${desc ? `<div class="empty-desc">${esc(desc)}</div>` : ""}
       ${actionsHtml ? `<div class="empty-actions">${actionsHtml}</div>` : ""}
     </div>
   `;
@@ -515,7 +515,7 @@ async function refreshGlobalState() {
 
 function renderTrendSvg(trends) {
   if (!trends.length) {
-    return renderEmptyState("barChart", "Chưa có dữ liệu KPI", "Nhập điểm KPI hoặc tải lên file Excel / CSV để theo dõi xu hướng qua các tháng.");
+    return renderEmptyState("barChart", "Chưa có dữ liệu KPI");
   }
   const w = 540;
   const h = 210;
@@ -684,10 +684,7 @@ async function renderDashboard() {
             <div class="onboard-item">
               <div style="display:flex;align-items:center;gap:12px">
                 <span class="onboard-step">1</span>
-                <div>
-                  <div style="font-weight:600">Tuyển dụng &amp; Tiếp nhận ứng viên</div>
-                  <div style="font-size:13px;color:var(--text-muted)">Quét CV/ảnh bên Web Tuyển dụng, ứng viên trúng tuyển sẽ tự đồng bộ sang đây để tiếp nhận thành nhân viên.</div>
-                </div>
+                <div style="font-weight:600">Tuyển dụng &amp; Tiếp nhận ứng viên</div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <a href="/tuyen-dung/" target="_blank" class="btn btn-sm">Mở Web Tuyển dụng</a>
@@ -697,10 +694,7 @@ async function renderDashboard() {
             <div class="onboard-item">
               <div style="display:flex;align-items:center;gap:12px">
                 <span class="onboard-step">2</span>
-                <div>
-                  <div style="font-weight:600">Nhập danh sách Nhân viên &amp; Quản lý</div>
-                  <div style="font-size:13px;color:var(--text-muted)">Thêm trực tiếp hoặc nhập hàng loạt từ file Excel/CSV gồm phòng ban, chức vụ và phương thức liên lạc.</div>
-                </div>
+                <div style="font-weight:600">Nhập danh sách Nhân viên &amp; Quản lý</div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button class="btn btn-sm" onclick="switchTab('employees');setTimeout(()=>openEmployeeForm(),100)">Thêm nhân viên</button>
@@ -710,10 +704,7 @@ async function renderDashboard() {
             <div class="onboard-item">
               <div style="display:flex;align-items:center;gap:12px">
                 <span class="onboard-step">3</span>
-                <div>
-                  <div style="font-weight:600">Gửi link Nộp đơn cho Nhân viên &amp; Theo dõi theo tháng</div>
-                  <div style="font-size:13px;color:var(--text-muted)">Nhân viên nộp đơn qua cổng riêng, đơn được duyệt tự động cộng vào Chấm công, KPI và Bảng lương hàng tháng.</div>
-                </div>
+                <div style="font-weight:600">Đơn từ nhân sự &amp; Chấm công</div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button class="btn btn-sm" onclick="copyPublicRequestLink()">Copy link Nộp đơn NV</button>
@@ -914,9 +905,9 @@ async function renderEmployees() {
       wrap.innerHTML = renderEmptyState(
         "users",
         "Chưa có hồ sơ nhân sự",
-        "Thêm nhân viên/quản lý mới, nhập từ file Excel/CSV hoặc tiếp nhận từ Web Tuyển dụng.",
-        `<button class="btn btn-primary" onclick="openEmployeeForm()">Thêm nhân viên đầu tiên</button>
-         <button class="btn" onclick="openEmployeeImportModal()">Nhập file Excel / CSV</button>`
+        "",
+        `<button class="btn btn-primary" onclick="openEmployeeForm()">Thêm nhân viên</button>
+         <button class="btn" onclick="openEmployeeImportModal()">Nhập Excel / CSV</button>`
       );
       return;
     }
@@ -1082,44 +1073,32 @@ async function openSystemToolsModal() {
   const masterBlock = isDongNam
     ? `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid #c7d2fe;background:#eef2ff;border-radius:10px">
-        <div>
-          <div style="font-weight:600;color:#3730a3">Nạp danh sách gốc Auto Đông Nam (DN001–DN067)</div>
-          <div style="font-size:12px;color:#4338ca">Tự động cập nhật 65 hồ sơ nhân sự &amp; hợp đồng (Đào tạo, Thử việc, 1 năm) vào hệ thống</div>
-        </div>
+        <div style="font-weight:600;color:#3730a3">Nạp danh sách gốc Auto Đông Nam (DN001–DN067)</div>
         <button class="btn btn-primary btn-sm" id="btn-import-dn-master" onclick="importDongNamMaster()">Nạp ngay</button>
       </div>`
     : "";
 
-  openModal("Hệ thống &amp; Sao lưu dữ liệu", `
+  openModal("Hệ thống &amp; Sao lưu", `
     <div style="display:flex;flex-direction:column;gap:12px">
       <div style="padding:12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc">
-        <div style="font-weight:600;margin-bottom:4px">Kiểm tra gửi Email tự động</div>
+        <div style="font-weight:600;margin-bottom:4px">Email tự động</div>
         ${emailHtml}
       </div>
       ${masterBlock}
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid var(--border);border-radius:10px">
-        <div>
-          <div style="font-weight:600">Sao lưu toàn bộ dữ liệu (JSON)</div>
-          <div style="font-size:12px;color:var(--text-muted)">Tải về máy 1 file dự phòng toàn bộ nhân sự, hợp đồng, chấm công, KPI, lương của công ty này</div>
-        </div>
+        <div style="font-weight:600">Sao lưu dữ liệu (JSON)</div>
         <a class="btn btn-sm" href="/api/system/backup-json">Tải sao lưu</a>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid var(--border);border-radius:10px">
-        <div>
-          <div style="font-weight:600">Nhật ký thao tác</div>
-          <div style="font-size:12px;color:var(--text-muted)">Xem lịch sử tạo, sửa, xóa, duyệt đơn và gửi email gần đây</div>
-        </div>
+        <div style="font-weight:600">Nhật ký thao tác</div>
         <button class="btn btn-sm" onclick="openAuditLogsModal()">Xem nhật ký</button>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px">
-        <div>
-          <div style="font-weight:600;color:#b91c1c">Xóa toàn bộ dữ liệu công ty</div>
-          <div style="font-size:12px;color:#991b1b">Làm mới sạch sẽ dữ liệu của công ty hiện tại (không ảnh hưởng công ty khác)</div>
-        </div>
+        <div style="font-weight:600;color:#b91c1c">Xóa toàn bộ dữ liệu công ty</div>
         <button class="btn btn-danger btn-sm" onclick="closeModal();resetAllSystemData()">Xóa sạch</button>
       </div>
     </div>
-  `, 580);
+  `, 540);
 }
 
 async function sendQuickSystemTestEmail() {
@@ -1165,31 +1144,22 @@ async function importDongNamMaster() {
 
 async function openEmailSettingsModal() {
   const cfg = await api("/api/system/email-settings");
-  openModal("Cài đặt Email Thông Báo Duyệt Đơn", `
+  openModal("Cài đặt Email Thông Báo", `
     <form id="email-cfg-form">
-      <p style="font-size:13px;color:var(--text-muted);margin-top:0">
-        Khi nhân viên nộp đơn, hệ thống gửi email cho Quản lý kèm nút bấm <strong>vào thẳng trang duyệt không cần đăng nhập</strong>.
-        <br/><em>(Lưu ý: Hồ sơ của Quản lý cần có sẵn địa chỉ Email.)</em>
-      </p>
       <div class="form-grid">
         <div class="form-field full">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600">
-            <input type="checkbox" name="enabled" ${cfg.enabled ? "checked" : ""}/> Bật tự động gửi Email cho Quản lý
+            <input type="checkbox" name="enabled" ${cfg.enabled ? "checked" : ""}/> Bật gửi Email tự động
           </label>
         </div>
 
         <div class="form-field smtp-only">
-          <label>Gmail dùng để gửi thông báo</label>
-          <input class="text-input" name="smtp_user" placeholder="VD: nhansu.dongnam@gmail.com" value="${esc(cfg.smtp_user || "")}"/>
+          <label>Gmail gửi thông báo</label>
+          <input class="text-input" name="smtp_user" placeholder="VD: nhansu@gmail.com" value="${esc(cfg.smtp_user || "")}"/>
         </div>
         <div class="form-field smtp-only">
-          <label>Mật khẩu ứng dụng Gmail (16 ký tự) ${cfg.has_smtp_password ? '<span style="color:var(--success)">(Đã lưu)</span>' : ""}</label>
-          <input type="password" class="text-input" name="smtp_password" placeholder="${cfg.has_smtp_password ? "Để trống để giữ nguyên" : "Dán 16 ký tự App Password"}"/>
-        </div>
-        <div class="form-field full smtp-only" style="margin-top:-6px">
-          <div style="font-size:12px;color:var(--text-muted)">
-            Lấy nhanh tại <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (cần bật Xác minh 2 bước của Google).
-          </div>
+          <label>App Password Gmail ${cfg.has_smtp_password ? '<span style="color:var(--success)">(Đã lưu)</span>' : ""} · <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener" style="font-weight:500">Lấy mã</a></label>
+          <input type="password" class="text-input" name="smtp_password" placeholder="${cfg.has_smtp_password ? "Để trống để giữ nguyên" : "16 ký tự App Password"}"/>
         </div>
 
         <div class="form-field resend-only hidden full">
@@ -1860,13 +1830,9 @@ function openEmployeeImportModal() {
   let parsedRows = [];
   ensureXlsxLoaded();
 
-  openModal("Nhập danh sách Nhân viên & Quản lý", `
+  openModal("Nhập danh sách nhân sự", `
     <div style="display:flex;flex-direction:column;gap:16px">
-      <div class="import-banner-box">
-        <div>
-          <div style="font-weight:600;color:var(--text);margin-bottom:2px">Định dạng hỗ trợ: Excel (.xlsx, .xls) &amp; CSV</div>
-          <div style="font-size:13px;color:var(--text-muted)">Tự nhận cột: Họ tên, Phòng ban, Chức vụ, SĐT, Email, Zalo/FB, Lương...</div>
-        </div>
+      <div style="display:flex;justify-content:flex-end">
         <button type="button" class="btn btn-sm" onclick="downloadEmployeeTemplateXlsx()">
           <span class="btn-icon">${icon("download")}</span>
           <span>Tải file mẫu</span>
@@ -2822,14 +2788,11 @@ async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfte
             <input class="text-input" id="tpl-signer-title" value="${esc(tpl.signer_title || "")}" placeholder="VD: NGƯỜI SỬ DỤNG LAO ĐỘNG / TỔNG GIÁM ĐỐC"/>
           </div>
           <div class="form-field full">
-            <label>Phần căn cứ pháp lý (mỗi dòng 1 căn cứ)</label>
+            <label>Căn cứ pháp lý</label>
             <textarea class="textarea-input" id="tpl-legal" rows="2">${esc(tpl.legal_basis || "")}</textarea>
           </div>
           <div class="form-field full">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
-              <label style="margin:0;">Nội dung các điều khoản (bấm vào thẻ xanh bên dưới để chèn tự động dữ liệu nhân sự)</label>
-              <span style="font-size:11px;color:var(--text-muted)">Dùng **chữ đậm** hoặc *chữ nghiêng*</span>
-            </div>
+            <label>Nội dung điều khoản</label>
             <div class="tpl-var-chips">
               ${chips.map((ch) => `<button type="button" class="tpl-var-chip" data-insert-var="${esc(ch)}">${esc(ch)}</button>`).join("")}
             </div>
@@ -2998,7 +2961,7 @@ async function renderContracts() {
       </div>
       ${
         rows.length === 0
-          ? renderEmptyState("fileText", "Chưa có hợp đồng lao động", "Tạo hợp đồng lao động cho nhân viên để hệ thống tự động theo dõi thời hạn và nhắc gia hạn.", `<button class="btn" onclick="openDocTemplatesManagerModal('contract_hdld')">Tùy chỉnh mẫu HĐ &amp; QĐ</button><button class="btn btn-primary" onclick="openContractForm()">Ký hợp đồng mới</button>`)
+          ? renderEmptyState("fileText", "Chưa có hợp đồng lao động", "", `<button class="btn" onclick="openDocTemplatesManagerModal('contract_hdld')">Tùy chỉnh mẫu HĐ &amp; QĐ</button><button class="btn btn-primary" onclick="openContractForm()">Ký hợp đồng mới</button>`)
           : `<div class="table-wrap">
               <table>
                 <thead>
@@ -3412,7 +3375,7 @@ async function openPrintContractModal(c, forcedKind = null) {
       </div>
 
       <div class="no-print doc-edit-tip">
-        <span><strong>Mẹo:</strong> Bấm trực tiếp vào bất kỳ dòng chữ nào trên tờ hợp đồng bên dưới để sửa tự do trước khi in, hoặc bấm <strong>Sửa mẫu mặc định</strong> để lưu lại dùng lâu dài.</span>
+        <span>Bấm trực tiếp vào văn bản bên dưới để sửa</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" class="btn btn-xs" id="btn-edit-contract-tpl">Sửa mẫu mặc định</button>
           <button type="button" class="btn btn-primary btn-xs" onclick="printPayslip()">
@@ -3620,7 +3583,7 @@ async function openPrintResignationModal(emp, opts = {}) {
       </div>
 
       <div class="no-print doc-edit-tip">
-        <span><strong>Mẹo:</strong> Bạn có thể bấm trực tiếp vào bất kỳ dòng nào trên tờ Quyết định bên dưới để sửa nhanh trước khi in, hoặc bấm <strong>Sửa mẫu QĐ mặc định</strong> để lưu dùng chung.</span>
+        <span>Bấm trực tiếp vào văn bản bên dưới để sửa</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" class="btn btn-xs" id="btn-edit-resig-tpl">Sửa mẫu QĐ mặc định</button>
           <button type="button" class="btn btn-primary btn-xs" onclick="printPayslip()">
@@ -3633,13 +3596,12 @@ async function openPrintResignationModal(emp, opts = {}) {
       <div id="qdtv-preview">${renderDecHtml(initFields)}</div>
 
       <details class="no-print" ${opts.preselectDocId ? "open" : ""} style="margin-top:14px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
-        <summary style="cursor:pointer;font-weight:700;font-size:13px;color:#0f172a">Upload bản Scan dấu đỏ (PDF / Ảnh) &amp; Gửi Email cho nhân viên (làm BH thất nghiệp)</summary>
+        <summary style="cursor:pointer;font-weight:700;font-size:13.5px;color:#0f172a">Upload bản Scan &amp; Gửi Email</summary>
         <div class="form-grid" style="margin-top:10px">
-          <div class="form-field full"><label>Email nhân viên nhận quyết định</label><input id="qdtv-email" type="email" class="text-input" placeholder="Nhập email nhân viên..." value="${esc(emp.email || "")}"/></div>
+          <div class="form-field full"><label>Email nhân viên</label><input id="qdtv-email" type="email" class="text-input" placeholder="Nhập email nhân viên..." value="${esc(emp.email || "")}"/></div>
           <div class="form-field full">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-              <label style="margin:0;font-weight:600;color:#0f172a">Đính kèm file Scan Quyết định có dấu đỏ</label>
-              <span style="font-size:11.5px;color:var(--text-muted)">Hỗ trợ PDF, PNG, JPG, WEBP, DOC/DOCX (tối đa 8MB)</span>
+              <label style="margin:0;font-weight:600;color:#0f172a">File Scan (PDF / Ảnh)</label>
             </div>
             <div id="qdtv-dropzone" style="border:1.5px dashed #cbd5e1;border-radius:10px;padding:12px;background:#ffffff;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -3648,11 +3610,11 @@ async function openPrintResignationModal(emp, opts = {}) {
                   <span>Chọn file PDF / Ảnh scan</span>
                 </label>
                 <input id="qdtv-scan-file" type="file" accept=".pdf,image/*,.doc,.docx" class="hidden"/>
-                <button type="button" id="btn-save-qdtv-scan" class="btn btn-sm hidden">Chỉ lưu bản scan vào hồ sơ</button>
+                <button type="button" id="btn-save-qdtv-scan" class="btn btn-sm hidden">Lưu bản scan</button>
               </div>
-              <label style="font-size:12px;color:#475569;display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0">
+              <label style="font-size:12.5px;color:#475569;display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0">
                 <input type="checkbox" id="qdtv-save-profile" checked/>
-                <span>Lưu file scan vào hồ sơ NV</span>
+                <span>Lưu vào hồ sơ NV</span>
               </label>
             </div>
             <div id="qdtv-scan-preview" style="margin-top:8px"></div>
@@ -3663,16 +3625,6 @@ async function openPrintResignationModal(emp, opts = {}) {
                 <span id="btn-send-qdtv-label">Gửi Email cho NV</span>
               </button>
             </div>
-            <details style="margin-top:6px;font-size:11.5px;color:var(--text-muted)">
-              <summary style="cursor:pointer">Ghi chú nếu dùng Gmail Webhook (Google Apps Script) để đính kèm file</summary>
-              <div style="margin-top:4px;background:#ffffff;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:monospace;font-size:11px;white-space:pre-wrap;color:#334155">const opts = { htmlBody: data.html };
-if (Array.isArray(data.attachments) && data.attachments.length) {
-  opts.attachments = data.attachments.map(a =>
-    Utilities.newBlob(Utilities.base64Decode(a.contentBase64), a.mimeType, a.filename)
-  );
-}
-GmailApp.sendEmail(data.to, data.subject, data.text || "", opts);</div>
-            </details>
           </div>
         </div>
       </details>
@@ -3929,7 +3881,7 @@ async function renderBhxh() {
       </div>
       ${
         rows.length === 0
-          ? renderEmptyState("shield", "Chưa có hồ sơ BHXH", "Thêm mã sổ BHXH và mức đóng cho nhân viên để tự động tính khấu trừ vào tiền lương.", `<button class="btn btn-primary" onclick="openBhxhCreate()">Thêm hồ sơ BHXH</button>`)
+          ? renderEmptyState("shield", "Chưa có hồ sơ BHXH", "", `<button class="btn btn-primary" onclick="openBhxhCreate()">Thêm hồ sơ BHXH</button>`)
           : `<div class="table-wrap">
               <table>
                 <thead>
@@ -4056,10 +4008,7 @@ async function renderAttendance() {
   document.getElementById("content-area").innerHTML = `
     <div class="card">
       <div class="card-header">
-        <div>
-          <h3 class="card-title">Chấm công — ${esc(fmtMonthLabel(state.month))}</h3>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Đi muộn &gt;5p: 2 lần đầu nhắc nhở, từ lần 3 trừ 2đ/lần • Nghỉ vượt QĐ: trừ 2đ/ngày, quá 3 ngày trừ 1 hạng</div>
-        </div>
+        <h3 class="card-title">Chấm công — ${esc(fmtMonthLabel(state.month))}</h3>
         <div class="toolbar-group">
           <button class="btn btn-sm btn-primary" onclick="initAttendanceMonth()">Khởi tạo công tháng</button>
           <button class="btn btn-sm" onclick="syncAttendanceToKpi()">
@@ -4070,7 +4019,7 @@ async function renderAttendance() {
       </div>
       ${
         rows.length === 0
-          ? renderEmptyState("clock", `Chưa có bảng chấm công ${fmtMonthLabel(state.month)}`, "Nhấn \"Khởi tạo công tháng\" để tạo bảng chấm công cho các nhân viên đang làm việc.", `<button class="btn btn-primary" onclick="initAttendanceMonth()">Khởi tạo công tháng</button>`)
+          ? renderEmptyState("clock", `Chưa có bảng chấm công ${fmtMonthLabel(state.month)}`, "", `<button class="btn btn-primary" onclick="initAttendanceMonth()">Khởi tạo công tháng</button>`)
           : `<div class="table-wrap">
               <table>
                 <thead>
@@ -4270,7 +4219,7 @@ async function renderRequests() {
 
     ${
       rows.length === 0
-        ? `<div class="card">${renderEmptyState("inbox", "Chưa có đơn từ nhân sự", "Hỗ trợ đầy đủ 8 loại đơn: nghỉ phép, nghỉ ốm, thai sản, nghỉ việc, đi muộn/về sớm, làm thêm giờ, công tác và giải trình chấm công.", `<button class="btn btn-primary" onclick="openRequestModal()">Tạo đơn từ mới</button>`)}</div>`
+        ? `<div class="card">${renderEmptyState("inbox", "Chưa có đơn từ nhân sự", "", `<button class="btn btn-primary" onclick="openRequestModal()">Tạo đơn từ mới</button>`)}</div>`
         : state.requestViewMode === "cards"
         ? `<div class="req-cards-grid">
             ${pagedRows
@@ -4551,7 +4500,7 @@ async function renderKpi() {
         const isActive = state.kpiDeptFilter === b.department;
         return `
       <div class="branch-pill-card ${cls} ${isActive ? "is-active" : ""}" onclick="toggleKpiBranchFilter('${esc(b.department)}')" title="Nhấn để lọc theo chi nhánh ${esc(b.department)}">
-        <div class="b-name">${esc(b.department)}</div>
+        <div class="b-name"><span class="b-dot"></span><span>${esc(b.department)}</span></div>
         <div class="b-score">${b.avg_score} <span style="font-size:12px;font-weight:500;color:var(--text-muted)">đ TB</span></div>
         <div class="b-grades">A: ${b.A} • B: ${b.B} • C: ${b.C} • D: ${b.D} (${b.count} NV)</div>
       </div>
@@ -4567,7 +4516,7 @@ async function renderKpi() {
         ${renderEmptyState(
           "award",
           `Chưa có dữ liệu KPI ${fmtMonthLabel(state.month)}`,
-          "Tải lên file Excel (.xlsx, .xls) hoặc CSV bảng đánh giá KPI, tải file mẫu Excel hoặc khởi tạo trực tiếp từ danh sách nhân sự.",
+          "",
           `
             <button class="btn btn-primary" onclick="openKpiImportModal()">Nhập Excel / CSV</button>
             <button class="btn" onclick="initKpiMonth()">Khởi tạo từ danh sách NV</button>
@@ -4580,7 +4529,7 @@ async function renderKpi() {
     const criteria = data.criteria;
     const renderCriterionRow = (c) => `
       <tr>
-        <td class="sticky-col-1" title="${esc(c.method)}"><strong>${esc(c.name.split(" - ")[0])}</strong><div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${esc(c.method)}</div></td>
+        <td class="sticky-col-1" title="${esc(c.method)}"><strong>${esc(c.name.split(" - ")[0])}</strong></td>
         <td class="sticky-col-2" style="font-size:12px;color:var(--text-secondary)">${esc(c.evaluator)}</td>
         <td class="sticky-col-3"><strong>${c.max_score}</strong></td>
         ${records
@@ -4595,7 +4544,6 @@ async function renderKpi() {
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">BẢNG XẾP HẠNG KPI ${esc(fmtMonthLabel(state.month).toUpperCase())} <span style="font-size:13px;font-weight:500;color:var(--text-muted)">(${records.length} nhân sự)</span></h3>
-          <span style="font-size:12.5px;color:var(--text-muted)">Chọn tên nhân viên hoặc ô điểm để chấm điểm • Nhấn thẻ chi nhánh phía trên để lọc nhanh</span>
         </div>
         <div class="kpi-matrix-wrap">
           <table class="kpi-matrix">
@@ -4604,13 +4552,14 @@ async function renderKpi() {
                 <th class="sticky-col-1" rowspan="2">Tiêu chí đánh giá</th>
                 <th class="sticky-col-2" rowspan="2">Bộ phận đánh giá</th>
                 <th class="sticky-col-3" rowspan="2">Tối đa</th>
-                ${branchGroups.map((bg, bi) => `<th class="branch-th ${bg.colorCls} ${bi > 0 ? "branch-start-col" : ""}" colspan="${bg.items.length}">${esc(bg.department)}<span class="branch-th-count">${bg.items.length} NV</span></th>`).join("")}
+                ${branchGroups.map((bg, bi) => `<th class="branch-th ${bg.colorCls} ${bi > 0 ? "branch-start-col" : ""}" colspan="${bg.items.length}"><span class="branch-th-dot"></span>${esc(bg.department)}<span class="branch-th-count">${bg.items.length} NV</span></th>`).join("")}
               </tr>
               <tr>
                 ${records
                   .map(
                     (r, idx) => `
-                      <th class="emp-th ${colBranchCls(r, idx)}" onclick="openKpiEditById(${r.id})" title="${esc(r.employee_name)} — ${esc(r.department)}">
+                      <th class="emp-th ${colBranchCls(r, idx)}" onclick="openKpiEditById(${r.id})" title="Nhấn để sửa thông tin & chấm điểm ${esc(r.employee_name)} (${esc(r.department)})">
+                        <button type="button" class="emp-th-del" title="Xóa ${esc(r.employee_name)} khỏi bảng KPI" onclick="event.stopPropagation();deleteKpiRecord(${r.id})">&times;</button>
                         <span class="emp-th-name">${esc(r.employee_name)}</span>
                         <span class="emp-branch-tag">${esc(r.department)}</span>
                       </th>`
@@ -4692,14 +4641,17 @@ async function renderKpi() {
                     return `
                 <tr>
                   <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.employee_name)}</a></td>
-                  <td><span class="emp-branch-tag ${bCls}" style="max-width:none;font-size:12px;padding:3px 9px;background:var(--br-tint)">${esc(r.department)}</span></td>
+                  <td><span class="emp-branch-tag ${bCls}" style="max-width:none;font-size:12px;padding:3px 9px">${esc(r.department)}</span></td>
                   <td class="num">${fmtScore(r.business_score)}</td>
                   <td class="num">${fmtScore(r.mkt_score)}</td>
                   <td class="num">${fmtScore(r.discipline_score)}</td>
                   <td class="num"><strong>${fmtScore(r.total_score)}</strong></td>
                   <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
                   <td style="font-size:12.5px;color:var(--text-muted)">${esc(r.comment || "—")}</td>
-                  <td class="center"><button class="btn btn-xs" onclick="openKpiEditById(${r.id})">Chấm điểm</button></td>
+                  <td class="center" style="white-space:nowrap">
+                    <button class="btn btn-xs" onclick="openKpiEditById(${r.id})">Sửa / Chấm điểm</button>
+                    <button class="btn btn-xs btn-danger" style="margin-left:4px" onclick="deleteKpiRecord(${r.id})">Xóa</button>
+                  </td>
                 </tr>
               `;
                   }
@@ -4742,6 +4694,7 @@ async function renderKpi() {
           <span>Nhập Excel / CSV</span>
         </button>
         ${records.length > 0 ? `<button class="btn btn-sm" onclick="exportKpiXlsx()"><span class="btn-icon">${icon("download")}</span><span>Xuất Excel</span></button>` : ""}
+        ${(records.length > 0 || kpiMonthsList.length > 0) ? `<button class="btn btn-sm btn-danger" onclick="openDeleteKpiModal(${records.length})"><span class="btn-icon">${icon("trash")}</span><span>Xóa dữ liệu</span></button>` : ""}
         <button class="btn btn-sm" onclick="openInitKpiPeriodModal()">Tạo kỳ mới</button>
         <button class="btn btn-sm btn-primary" onclick="openAddKpiEmployeeModal()">
           <span class="btn-icon">${icon("plus")}</span>
@@ -4776,9 +4729,6 @@ function openInitKpiPeriodModal() {
   if (!requireEmployeeOrNotify()) return;
   openModal("Khởi tạo kỳ đánh giá KPI mới", `
     <form id="init-kpi-period-form">
-      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
-        Chọn tháng cần khởi tạo bảng chấm điểm 10 tiêu chí cho toàn bộ nhân sự kinh doanh & hotline đang làm việc.
-      </p>
       <div class="form-field">
         <label>Chọn Tháng / Năm *</label>
         <input type="month" class="text-input" name="month" value="${esc(state.month)}" required/>
@@ -4853,16 +4803,35 @@ function openKpiEditModal(r) {
     ["c9_absence", "9. Nghỉ quá quy định (Tối đa 5)", 5],
     ["c10_teamwork", "10. Công việc tập thể (Tối đa 5)", 5],
   ];
-  openModal(`Chấm điểm KPI — ${r.employee_name} (${fmtMonthLabel(r.month)})`, `
+  const deptChoices = [...new Set([...getAllDepartments(), r.department].filter(Boolean))];
+
+  openModal(`Sửa & Chấm điểm KPI — ${fmtMonthLabel(r.month)}`, `
     <form id="kpi-edit-form">
-      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;background:#fafafa;border:1px solid var(--border);border-radius:8px;font-size:12.5px">
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-          <input type="checkbox" name="unranked" ${r.unranked ? "checked" : ""}/> Chưa xếp loại
-        </label>
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-          <input type="checkbox" name="over_3_absences" ${r.over_3_absences ? "checked" : ""}/> Nghỉ quá 3 ngày (trừ 1 hạng xếp loại)
-        </label>
+      <div class="form-grid" style="margin-bottom:14px;padding:12px 14px;background:#f8fafc;border:1px solid var(--border);border-radius:10px">
+        <div class="form-field">
+          <label>Họ và tên nhân viên *</label>
+          <input class="text-input" name="employee_name" value="${esc(r.employee_name)}" required/>
+        </div>
+        <div class="form-field">
+          <label>Chi nhánh / Phòng ban *</label>
+          <input class="text-input" name="department" list="kpi-edit-dept-list" value="${esc(r.department)}" required/>
+          <datalist id="kpi-edit-dept-list">
+            ${deptChoices.map((d) => `<option value="${esc(d)}"></option>`).join("")}
+          </datalist>
+        </div>
+        <div class="form-field full" style="flex-direction:row;align-items:center;gap:18px;flex-wrap:wrap;padding-top:2px">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+            <input type="checkbox" name="sync_employee_profile" checked/> Cập nhật cả Hồ sơ nhân sự
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+            <input type="checkbox" name="unranked" ${r.unranked ? "checked" : ""}/> Chưa xếp loại
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500">
+            <input type="checkbox" name="over_3_absences" ${r.over_3_absences ? "checked" : ""}/> Nghỉ quá 3 ngày (trừ 1 hạng)
+          </label>
+        </div>
       </div>
+
       <div class="form-grid">
         ${kpiFields.map(([k, lbl, max]) => {
           const val = Number(r[k] || 0);
@@ -4879,16 +4848,22 @@ function openKpiEditModal(r) {
 
         <div class="form-field full"><label>Nhận xét</label><input class="text-input" name="comment" value="${esc(r.comment || "")}"/></div>
       </div>
-      <div style="margin-top:14px;padding:10px 14px;background:var(--accent-soft);border:1px solid #c7d2fe;border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:13px">
+      <div style="margin-top:14px;padding:10px 14px;background:var(--accent-soft);border:1px solid #c7d2fe;border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:14px">
         <div>Tổng điểm dự kiến: <strong id="kpi-preview-total" style="font-size:16px">${fmtScore(r.total_score)}</strong> / 100</div>
         <div>Xếp loại: <strong id="kpi-preview-grade" style="font-size:16px">${esc(r.grade)}</strong></div>
       </div>
-      <div class="form-actions">
-        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary">Lưu điểm KPI</button>
+      <div class="form-actions" style="justify-content:space-between">
+        <button type="button" class="btn btn-danger" onclick="deleteKpiRecord(${r.id}, true)">
+          <span class="btn-icon">${icon("trash")}</span>
+          <span>Xóa khỏi bảng KPI</span>
+        </button>
+        <div style="display:flex;gap:10px">
+          <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
+        </div>
       </div>
     </form>
-  `);
+  `, 780);
 
   const form = document.getElementById("kpi-edit-form");
   function updatePreview() {
@@ -4936,6 +4911,9 @@ function openKpiEditModal(r) {
     const body = {
       month: r.month,
       employee_id: r.employee_id,
+      employee_name: String(fd.get("employee_name") || "").trim(),
+      department: String(fd.get("department") || "").trim(),
+      sync_employee_profile: !!fd.get("sync_employee_profile"),
       c1_sales: Number(fd.get("c1_sales") || 0),
       c2_care: Number(fd.get("c2_care") || 0),
       c3_info: Number(fd.get("c3_info") || 0),
@@ -4951,38 +4929,202 @@ function openKpiEditModal(r) {
       comment: fd.get("comment") || "",
     };
     const res = await api("/api/kpi", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    toast(`Đã lưu KPI: ${res.total_score} điểm — Hạng ${res.grade}`, "success");
+    toast(`Đã lưu KPI ${res.employee_name}: ${res.total_score} điểm — Hạng ${res.grade}`, "success");
     closeModal();
+    await refreshGlobalState();
+    renderKpi();
+  };
+}
+
+async function deleteKpiRecord(kpiId, fromModal = false) {
+  const rec = state.kpiMap[kpiId];
+  const label = rec ? `${rec.employee_name} (${rec.department}) khỏi kỳ ${fmtMonthLabel(rec.month)}` : `dòng KPI #${kpiId}`;
+  if (!confirm(`Xác nhận xóa ${label}?`)) return;
+  try {
+    await api(`/api/kpi/${kpiId}`, { method: "DELETE" });
+    toast("Đã xóa nhân viên khỏi bảng KPI", "success");
+    if (fromModal) closeModal();
+    await refreshGlobalState();
+    renderKpi();
+  } catch (err) {
+    toast(`Không thể xóa: ${err.message}`, "error");
+  }
+}
+
+function openDeleteKpiModal(curMonthCount = 0) {
+  const monthLabel = fmtMonthLabel(state.month);
+  const deptFilter = state.kpiDeptFilter || "";
+  openModal("Xóa dữ liệu KPI", `
+    <div style="display:flex;flex-direction:column;gap:12px">
+      ${deptFilter ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border:1px solid #e2e8f0;border-radius:12px;background:#fff">
+          <div style="font-size:15px;font-weight:600;color:#0f172a">Chi nhánh ${esc(deptFilter)} (${esc(monthLabel)})</div>
+          <button type="button" class="btn btn-sm btn-danger" id="btn-del-kpi-dept">Xóa</button>
+        </div>
+      ` : ""}
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border:1px solid #e2e8f0;border-radius:12px;background:#fff">
+        <div style="font-size:15px;font-weight:600;color:#0f172a">Toàn bộ ${esc(monthLabel)}</div>
+        <button type="button" class="btn btn-sm btn-danger" id="btn-del-kpi-month">Xóa kỳ này</button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border:1px solid #fecaca;border-radius:12px;background:#fef2f2">
+        <div style="font-size:15px;font-weight:600;color:#991b1b">Tất cả các tháng</div>
+        <button type="button" class="btn btn-sm btn-danger" id="btn-del-kpi-all">Xóa tất cả</button>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+      </div>
+    </div>
+  `, 520);
+
+  const deptBtn = document.getElementById("btn-del-kpi-dept");
+  if (deptBtn) {
+    deptBtn.onclick = async () => {
+      if (!confirm(`Xác nhận xóa tất cả KPI của ${deptFilter} trong ${monthLabel}?`)) return;
+      const res = await api(`/api/kpi?month=${encodeURIComponent(state.month)}&department=${encodeURIComponent(deptFilter)}`, { method: "DELETE" });
+      toast(`Đã xóa ${res.deleted} dòng KPI của ${deptFilter}`, "success");
+      closeModal();
+      await refreshGlobalState();
+      renderKpi();
+    };
+  }
+  document.getElementById("btn-del-kpi-month").onclick = async () => {
+    if (!confirm(`Xác nhận xóa toàn bộ dữ liệu KPI của ${monthLabel}?`)) return;
+    const res = await api(`/api/kpi?month=${encodeURIComponent(state.month)}`, { method: "DELETE" });
+    toast(`Đã xóa ${res.deleted} dòng KPI của ${monthLabel}`, "success");
+    closeModal();
+    await refreshGlobalState();
+    renderKpi();
+  };
+  document.getElementById("btn-del-kpi-all").onclick = async () => {
+    if (!confirm("Xác nhận XÓA TOÀN BỘ dữ liệu KPI của tất cả các tháng? Hành động này không thể hoàn tác.")) return;
+    const res = await api("/api/kpi?all_months=true", { method: "DELETE" });
+    toast(`Đã xóa sạch ${res.deleted} dòng KPI`, "success");
+    closeModal();
+    await refreshGlobalState();
     renderKpi();
   };
 }
 
 function openAddKpiEmployeeModal() {
-  if (!requireEmployeeOrNotify()) return;
-  openModal(`Thêm nhân viên vào Bảng KPI ${fmtMonthLabel(state.month)}`, `
-    <form id="add-kpi-emp-form">
-      <div class="form-field">
-        <label>Chọn nhân viên</label>
-        <select class="select-input" name="employee_id">
-          ${state.employees.filter((e) => e.status !== "Đã nghỉ việc").map((e) => `<option value="${e.id}">${esc(e.full_name)} — ${esc(e.department)}</option>`).join("")}
-        </select>
+  const activeEmps = (state.employees || []).filter((e) => e.status !== "Đã nghỉ việc");
+  const defaultMode = activeEmps.length > 0 ? "existing" : "new";
+  const deptChoices = [...new Set([...getAllDepartments(), ...BRANCHES].filter(Boolean))];
+
+  openModal(`Thêm nhân viên vào KPI ${fmtMonthLabel(state.month)}`, `
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div class="auth-tabs" style="margin-bottom:2px">
+        <button type="button" class="auth-tab-btn ${defaultMode === "existing" ? "active" : ""}" id="kpi-add-tab-existing">Chọn NV có sẵn (${activeEmps.length})</button>
+        <button type="button" class="auth-tab-btn ${defaultMode === "new" ? "active" : ""}" id="kpi-add-tab-new">Tạo nhân viên mới</button>
       </div>
-      <div class="form-actions">
-        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary">Thêm vào bảng</button>
-      </div>
-    </form>
-  `, 460);
-  document.getElementById("add-kpi-emp-form").onsubmit = async (ev) => {
+
+      <form id="add-kpi-existing-form" class="${defaultMode === "existing" ? "" : "hidden"}" style="display:flex;flex-direction:column;gap:12px">
+        ${activeEmps.length > 0 ? `
+          <div class="form-field">
+            <label>Chọn nhân viên *</label>
+            <select class="select-input" name="employee_id" id="kpi-add-emp-select">
+              ${activeEmps.map((e) => `<option value="${e.id}" data-dept="${esc(e.department)}">${esc(e.full_name)} — ${esc(e.department)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-field">
+            <label>Chi nhánh / Phòng ban trong bảng KPI</label>
+            <input class="text-input" name="department" id="kpi-add-emp-dept" list="kpi-add-dept-list" value="${esc(activeEmps[0].department || "")}" placeholder="Nhập hoặc chọn chi nhánh..."/>
+          </div>
+        ` : `<div style="padding:12px 14px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;font-size:14px;color:#475569">Chưa có nhân viên nào trong hồ sơ. Chuyển sang tab <strong>Tạo nhân viên mới</strong> để thêm ngay.</div>`}
+        <div class="form-actions">
+          <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+          <button type="submit" class="btn btn-primary" ${activeEmps.length === 0 ? "disabled" : ""}>Thêm vào bảng KPI</button>
+        </div>
+      </form>
+
+      <form id="add-kpi-new-form" class="${defaultMode === "new" ? "" : "hidden"}" style="display:flex;flex-direction:column;gap:12px">
+        <div class="form-field">
+          <label>Họ và tên nhân viên *</label>
+          <input class="text-input" name="full_name" required placeholder="VD: Nguyễn Văn Minh"/>
+        </div>
+        <div class="form-field">
+          <label>Chi nhánh / Phòng ban *</label>
+          <input class="text-input" name="department" list="kpi-add-dept-list" required value="${esc(state.kpiDeptFilter || deptChoices[0] || "Phòng Kinh doanh")}" placeholder="Chọn hoặc nhập tên chi nhánh..."/>
+        </div>
+        <div class="form-field">
+          <label>Chức vụ</label>
+          <input class="text-input" name="position" value="Nhân viên Kinh doanh" placeholder="VD: Nhân viên Kinh doanh"/>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn" onclick="closeModal()">Hủy</button>
+          <button type="submit" class="btn btn-primary">Tạo &amp; Thêm vào KPI</button>
+        </div>
+      </form>
+
+      <datalist id="kpi-add-dept-list">
+        ${deptChoices.map((d) => `<option value="${esc(d)}"></option>`).join("")}
+      </datalist>
+    </div>
+  `, 520);
+
+  const tabEx = document.getElementById("kpi-add-tab-existing");
+  const tabNew = document.getElementById("kpi-add-tab-new");
+  const formEx = document.getElementById("add-kpi-existing-form");
+  const formNew = document.getElementById("add-kpi-new-form");
+
+  tabEx.onclick = () => {
+    tabEx.classList.add("active");
+    tabNew.classList.remove("active");
+    formEx.classList.remove("hidden");
+    formNew.classList.add("hidden");
+  };
+  tabNew.onclick = () => {
+    tabNew.classList.add("active");
+    tabEx.classList.remove("active");
+    formNew.classList.remove("hidden");
+    formEx.classList.add("hidden");
+  };
+
+  const empSel = document.getElementById("kpi-add-emp-select");
+  const deptInp = document.getElementById("kpi-add-emp-dept");
+  if (empSel && deptInp) {
+    empSel.onchange = () => {
+      const opt = empSel.options[empSel.selectedIndex];
+      if (opt && opt.dataset.dept) deptInp.value = opt.dataset.dept;
+    };
+  }
+
+  formEx.onsubmit = async (ev) => {
     ev.preventDefault();
-    const empId = Number(new FormData(ev.target).get("employee_id"));
-    await api("/api/kpi", {
+    const fd = new FormData(formEx);
+    await api("/api/kpi/add-employee", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ month: state.month, employee_id: empId }),
+      body: JSON.stringify({
+        month: state.month,
+        employee_id: Number(fd.get("employee_id")),
+        department: String(fd.get("department") || "").trim() || null,
+      }),
     });
     toast("Đã thêm nhân viên vào bảng KPI", "success");
     closeModal();
+    await refreshGlobalState();
+    renderKpi();
+  };
+
+  formNew.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(formNew);
+    const res = await api("/api/kpi/add-employee", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        month: state.month,
+        full_name: String(fd.get("full_name") || "").trim(),
+        department: String(fd.get("department") || "").trim(),
+        position: String(fd.get("position") || "").trim() || "Nhân viên Kinh doanh",
+      }),
+    });
+    toast(`Đã tạo và thêm ${res.employee_name} vào bảng KPI`, "success");
+    closeModal();
+    await refreshGlobalState();
     renderKpi();
   };
 }
@@ -5778,7 +5920,7 @@ function openKpiImportModal() {
               return `
               <tr>
                 <td><strong>${esc(r.employee_name)}</strong></td>
-                <td><span class="emp-branch-tag ${bCls}" style="max-width:none;font-size:12px;padding:2px 8px;background:var(--br-tint)">${esc(r.department)}</span></td>
+                <td><span class="emp-branch-tag ${bCls}" style="max-width:none;font-size:12px;padding:2px 8px">${esc(r.department)}</span></td>
                 <td style="white-space:nowrap">${esc(fmtMonthLabel(r.month))}</td>
                 <td class="num">${r.unranked ? "—" : fmtScore(r.business_score)}</td>
                 <td class="num">${r.unranked ? "—" : fmtScore(r.mkt_score)}</td>
@@ -5790,7 +5932,7 @@ function openKpiImportModal() {
           </tbody>
         </table>
       </div>
-      ${shownList.length > 100 ? `<div style="font-size:13.5px;color:#475569;margin-top:8px">Đang hiển thị 100 / ${shownList.length} dòng (khi bấm Nhập sẽ lưu đầy đủ toàn bộ ${parsedRecords.length} dòng).</div>` : ""}
+      ${shownList.length > 100 ? `<div style="font-size:13px;color:#64748b;margin-top:8px">Hiển thị 100 / ${shownList.length} dòng</div>` : ""}
     `;
 
     previewEl.querySelectorAll("[data-pm]").forEach((btn) => {
@@ -5984,7 +6126,7 @@ async function renderPayroll() {
       </div>
       ${
         data.rows.length === 0
-          ? renderEmptyState("wallet", `Chưa có bảng lương ${fmtMonthLabel(state.month)}`, "Nhấn \"Tính bảng lương\" để hệ thống tự động tổng hợp từ công thực tế, phụ cấp, OT, thưởng KPI và BHXH.", `<button class="btn btn-primary" onclick="openCalcPayrollModal()">Tính bảng lương</button>`)
+          ? renderEmptyState("wallet", `Chưa có bảng lương ${fmtMonthLabel(state.month)}`, "", `<button class="btn btn-primary" onclick="openCalcPayrollModal()">Tính bảng lương</button>`)
           : `<div class="table-wrap">
               <table>
                 <thead>
@@ -6031,7 +6173,6 @@ function openCalcPayrollModal() {
   if (!requireEmployeeOrNotify()) return;
   openModal(`Tính bảng lương ${fmtMonthLabel(state.month)}`, `
     <form id="calc-pay-form">
-      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">Tổng hợp từ Công thực tế, OT, Khen thưởng/Kỷ luật, Khấu trừ BHXH và xếp loại KPI tháng ${esc(state.month)}. Các dòng đã "Đã chốt" hoặc "Đã chi trả" sẽ được bảo vệ mặc định.</p>
       <div class="form-grid">
         <div class="form-field"><label>Thưởng KPI Hạng A (Tốt)</label><input type="number" class="text-input" name="bonus_a" value="3000000"/></div>
         <div class="form-field"><label>Thưởng KPI Hạng B (Khá)</label><input type="number" class="text-input" name="bonus_b" value="1500000"/></div>
@@ -6160,7 +6301,7 @@ async function renderRewards() {
       </div>
       ${
         rows.length === 0
-          ? renderEmptyState("scale", "Chưa có quyết định Khen thưởng / Kỷ luật", "Ban hành quyết định thưởng nóng, bằng khen hoặc xử lý vi phạm để tự động cộng/trừ vào bảng lương.", `<button class="btn" onclick="openDocTemplatesManagerModal('reward_discipline')">Sửa mẫu QĐ</button><button class="btn btn-primary" onclick="openRewardModal()">Lập quyết định</button>`)
+          ? renderEmptyState("scale", "Chưa có quyết định Khen thưởng / Kỷ luật", "", `<button class="btn" onclick="openDocTemplatesManagerModal('reward_discipline')">Sửa mẫu QĐ</button><button class="btn btn-primary" onclick="openRewardModal()">Lập quyết định</button>`)
           : `<div class="table-wrap">
               <table>
                 <thead>
@@ -6322,7 +6463,7 @@ async function openPrintRewardModal(r) {
       </div>
 
       <div class="no-print doc-edit-tip">
-        <span><strong>Mẹo:</strong> Bấm trực tiếp vào văn bản bên dưới để chỉnh sửa trước khi in, hoặc bấm <strong>Sửa mẫu QĐ mặc định</strong> để lưu lại.</span>
+        <span>Bấm trực tiếp vào văn bản bên dưới để sửa</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" class="btn btn-xs" id="btn-edit-rd-tpl">Sửa mẫu QĐ mặc định</button>
           <button type="button" class="btn btn-primary btn-xs" onclick="printPayslip()">
@@ -6462,7 +6603,7 @@ async function renderReports() {
         <div class="card-header"><h3 class="card-title">Tổng hợp KPI các tháng & Xếp loại xét thưởng cuối năm</h3></div>
         ${
           data.annual_kpi.length === 0
-            ? renderEmptyState("barChart", "Chưa có dữ liệu tổng kết KPI", "Báo cáo sẽ tự động tổng hợp khi bạn chấm điểm hoặc Import dữ liệu KPI.")
+            ? renderEmptyState("barChart", "Chưa có dữ liệu KPI")
             : `<div class="table-wrap">
                 <table>
                   <thead>
@@ -6500,7 +6641,7 @@ async function renderReports() {
     `;
   } else if (state.reportTab === "payroll") {
     inner = data.payroll_by_month.length === 0
-      ? `<div class="card">${renderEmptyState("wallet", "Chưa có dữ liệu quỹ lương", "Tính bảng lương tháng để xem báo cáo biến động quỹ lương và chi phí theo chi nhánh.")}</div>`
+      ? `<div class="card">${renderEmptyState("wallet", "Chưa có dữ liệu quỹ lương")}</div>`
       : `
       <div class="grid-2">
         <div class="card">
@@ -6550,7 +6691,7 @@ async function renderReports() {
     `;
   } else {
     inner = data.dept_hr.length === 0
-      ? `<div class="card">${renderEmptyState("users", "Chưa có dữ liệu nhân sự", "Thêm nhân viên để xem báo cáo cơ cấu chi nhánh và tình hình tham gia BHXH.")}</div>`
+      ? `<div class="card">${renderEmptyState("users", "Chưa có dữ liệu nhân sự")}</div>`
       : `
       <div class="grid-2">
         <div class="card">
@@ -6747,8 +6888,8 @@ async function openHrAccountModal(defaultTab = "username") {
     </div>
 
     <div id="hr-delete-panel" class="${initialTab === "delete" ? "" : "hidden"}">
-      <div style="padding:12px 14px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;font-size:12.5px;color:#991b1b;line-height:1.55;margin-bottom:12px;">
-        <strong>Cảnh báo:</strong> Xóa vĩnh viễn tài khoản <strong>${esc(curUser)}</strong> và toàn bộ dữ liệu liên quan (nhân sự, hợp đồng, chấm công, đơn từ, KPI, lương, tuyển dụng). Không ảnh hưởng các công ty khác và <strong>không thể khôi phục</strong>.
+      <div style="padding:10px 12px;border:1px solid #fecaca;background:#fef2f2;border-radius:10px;font-size:13px;color:#991b1b;margin-bottom:12px;">
+        Xóa vĩnh viễn tài khoản <strong>${esc(curUser)}</strong> và toàn bộ dữ liệu của công ty này (không thể khôi phục).
       </div>
       <form id="hr-delete-form" style="display:flex;flex-direction:column;gap:12px;">
         <div class="form-field">

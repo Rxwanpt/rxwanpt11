@@ -60,11 +60,12 @@ STYLE_GRADE_D = 19         # Red badge cell
 STYLE_UNRANKED = 20        # Muted italic center
 STYLE_MUTED_LEFT = 21      # 11pt slate secondary, left, wrap
 STYLE_SIGN = 22            # 12pt bold centered, no border
-STYLE_BRANCH_TEAL = 23     # Teal #0F766E branch header
-STYLE_BRANCH_AMBER = 24    # Amber #B45309 branch header
-STYLE_BRANCH_ROSE = 25     # Rose #BE123C branch header
-STYLE_BRANCH_SKY = 26      # Sky #0369A1 branch header
-_BRANCH_STYLES = (STYLE_HEADER, STYLE_BRANCH_TEAL, STYLE_BRANCH_AMBER, STYLE_BRANCH_ROSE, STYLE_BRANCH_SKY)
+STYLE_BR_INDIGO = 23       # Soft Indigo pastel branch header
+STYLE_BR_EMERALD = 24      # Soft Emerald pastel branch header
+STYLE_BR_AMBER = 25        # Soft Amber pastel branch header
+STYLE_BR_SKY = 26          # Soft Sky pastel branch header
+STYLE_BR_ROSE = 27         # Soft Rose pastel branch header
+_BRANCH_STYLES = (STYLE_BR_INDIGO, STYLE_BR_EMERALD, STYLE_BR_AMBER, STYLE_BR_SKY, STYLE_BR_ROSE)
 
 
 def _grade_style(grade: str, unranked: bool = False) -> int:
@@ -139,14 +140,14 @@ def _build_styles_xml() -> str:
         '<fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/><bgColor indexed="64"/></patternFill></fill>',
         # 12: Emp Header #E2E8F0
         '<fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/><bgColor indexed="64"/></patternFill></fill>',
-        # 13: Teal #0F766E
-        '<fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/><bgColor indexed="64"/></patternFill></fill>',
-        # 14: Amber #B45309
-        '<fill><patternFill patternType="solid"><fgColor rgb="FFB45309"/><bgColor indexed="64"/></patternFill></fill>',
-        # 15: Rose #BE123C
-        '<fill><patternFill patternType="solid"><fgColor rgb="FFBE123C"/><bgColor indexed="64"/></patternFill></fill>',
-        # 16: Sky #0369A1
-        '<fill><patternFill patternType="solid"><fgColor rgb="FF0369A1"/><bgColor indexed="64"/></patternFill></fill>',
+        # 13: Soft Emerald #ECFDF5
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/><bgColor indexed="64"/></patternFill></fill>',
+        # 14: Soft Amber #FFFBEB
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/><bgColor indexed="64"/></patternFill></fill>',
+        # 15: Soft Sky #F0F9FF
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFF0F9FF"/><bgColor indexed="64"/></patternFill></fill>',
+        # 16: Soft Rose #FFF1F2
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF1F2"/><bgColor indexed="64"/></patternFill></fill>',
     ]
 
     # Borders (0=none is mandatory)
@@ -194,10 +195,11 @@ def _build_styles_xml() -> str:
         _xf(12, 5, 1, "center", True),  # 20 STYLE_UNRANKED
         _xf(13, 6, 1, "left", True),    # 21 STYLE_MUTED_LEFT
         _xf(4, 0, 0, "center", True),   # 22 STYLE_SIGN
-        _xf(3, 13, 1, "center", True),  # 23 STYLE_BRANCH_TEAL
-        _xf(3, 14, 1, "center", True),  # 24 STYLE_BRANCH_AMBER
-        _xf(3, 15, 1, "center", True),  # 25 STYLE_BRANCH_ROSE
-        _xf(3, 16, 1, "center", True),  # 26 STYLE_BRANCH_SKY
+        _xf(5, 4, 1, "center", True),   # 23 STYLE_BR_INDIGO (#EEF2FF + #312E81)
+        _xf(8, 13, 1, "center", True),  # 24 STYLE_BR_EMERALD (#ECFDF5 + #166534)
+        _xf(10, 14, 1, "center", True), # 25 STYLE_BR_AMBER (#FFFBEB + #92400E)
+        _xf(9, 15, 1, "center", True),  # 26 STYLE_BR_SKY (#F0F9FF + #3730A3)
+        _xf(11, 16, 1, "center", True), # 27 STYLE_BR_ROSE (#FFF1F2 + #991B1B)
     ]
 
     return (
@@ -409,9 +411,9 @@ def _build_flat_sheet(month: str, records: List[Dict[str, Any]], company_name: s
     sb.add_merge(1, 0, 1, len(headers) - 1)
 
     note = (
-        "Hướng dẫn: Điền điểm từng tiêu chí vào các cột tương ứng (cột Tổng điểm tự động cộng). Lưu file và tải trực tiếp lên phần mềm."
+        f"Kỳ đánh giá: Tháng {int(m)}/{y}  •  A (>=85)  |  B (>=75)  |  C (>=60)  |  D (<60)"
         if is_template
-        else f"Tổng số nhân sự: {len(records)}  •  Xếp loại: A (>=85)  |  B (>=75)  |  C (>=60)  |  D (<60)"
+        else f"Tổng số nhân sự: {len(records)}  •  A (>=85)  |  B (>=75)  |  C (>=60)  |  D (<60)"
     )
     sb.add_row([(note, STYLE_SUBTITLE, None)] + [("", STYLE_SUBTITLE, None)] * (len(headers) - 1), height=24)
     sb.add_merge(2, 0, 2, len(headers) - 1)

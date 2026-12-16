@@ -2435,6 +2435,79 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(by_name_3["Vũ Lan"]["department"], "CN Nam Định")
         self.assertEqual(by_name_3["Hoàng Sơn"]["department"], "BP Hotline")
 
+    def test_28_kpi_crud_add_edit_and_delete(self):
+        # 1) Quick-create new employee directly into KPI month 2026-05
+        add1 = self.client.post("/api/kpi/add-employee", json={
+            "month": "2026-05",
+            "full_name": "Ngô Thanh Tùng",
+            "department": "CN Mê Linh",
+            "position": "Nhân viên Kinh doanh",
+        })
+        self.assertEqual(add1.status_code, 200, add1.text)
+        emp1_id = add1.json()["employee_id"]
+
+        add2 = self.client.post("/api/kpi/add-employee", json={
+            "month": "2026-05",
+            "full_name": "Bùi Thảo Vy",
+            "department": "CN Thanh Trì",
+        })
+        self.assertEqual(add2.status_code, 200, add2.text)
+
+        # Also add emp1 into 2026-06 by existing employee_id
+        add3 = self.client.post("/api/kpi/add-employee", json={
+            "month": "2026-06",
+            "employee_id": emp1_id,
+            "department": "CN Mê Linh",
+        })
+        self.assertEqual(add3.status_code, 200, add3.text)
+
+        # 2) Edit employee_name + department + scores inside KPI & verify sync to employees table
+        upd = self.client.post("/api/kpi", json={
+            "month": "2026-05",
+            "employee_id": emp1_id,
+            "employee_name": "Ngô Thanh Tùng (Đã sửa)",
+            "department": "CN Chương Mỹ",
+            "sync_employee_profile": True,
+            "c1_sales": 28, "c2_care": 5, "c3_info": 9, "c4_hot": 5,
+            "c5_mkt_daily": 10, "c6_mkt_system": 10, "c7_delivery": 10,
+            "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5,
+        })
+        self.assertEqual(upd.status_code, 200, upd.text)
+        self.assertEqual(upd.json()["total_score"], 97.0)
+        self.assertEqual(upd.json()["department"], "CN Chương Mỹ")
+
+        emp_profile = self.client.get(f"/api/employees/{emp1_id}").json()["employee"]
+        self.assertEqual(emp_profile["full_name"], "Ngô Thanh Tùng (Đã sửa)")
+        self.assertEqual(emp_profile["department"], "CN Chương Mỹ")
+
+        # 3) Delete 1 single KPI row (and verify cross-company isolation returns 404)
+        rows_05 = self.client.get("/api/kpi?month=2026-05").json()["records"]
+        self.assertEqual(len(rows_05), 2)
+        target_kpi_id = next(r["id"] for r in rows_05 if r["employee_id"] == emp1_id)
+
+        from app.main import app as fastapi_app
+        c2 = TestClient(fastapi_app)
+        self.assertEqual(c2.post("/api/auth/register", json={"username": "Cty Test KPI 28", "password": "Pass28Test!"}).status_code, 200)
+        self.assertEqual(c2.delete(f"/api/kpi/{target_kpi_id}").status_code, 404)
+        self.assertEqual(c2.post("/api/auth/delete-account", json={"current_password": "Pass28Test!"}).status_code, 200)
+
+        del1 = self.client.delete(f"/api/kpi/{target_kpi_id}")
+        self.assertEqual(del1.status_code, 200, del1.text)
+        self.assertEqual(len(self.client.get("/api/kpi?month=2026-05").json()["records"]), 1)
+
+        # 4) Bulk delete by month + by all_months
+        del_m = self.client.delete("/api/kpi?month=2026-05")
+        self.assertEqual(del_m.status_code, 200)
+        self.assertEqual(del_m.json()["deleted"], 1)
+        self.assertEqual(len(self.client.get("/api/kpi?month=2026-05").json()["records"]), 0)
+        # Month 2026-06 still intact until all_months=true
+        self.assertEqual(len(self.client.get("/api/kpi?month=2026-06").json()["records"]), 1)
+
+        del_all = self.client.delete("/api/kpi?all_months=true")
+        self.assertEqual(del_all.status_code, 200)
+        self.assertGreaterEqual(del_all.json()["deleted"], 1)
+        self.assertEqual(len(self.client.get("/api/kpi?month=2026-06").json()["records"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
