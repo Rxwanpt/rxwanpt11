@@ -1989,6 +1989,273 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertNotIn("Ứng Viên Sắp Xóa", [x["name"] for x in stale_sync.json()["data"]])
         self.assertNotIn("Ứng Viên Sắp Xóa", [x["full_name"] for x in self.client.get("/api/candidates").json()])
 
+    def test_25_editable_contracts_rewards_and_doc_templates(self):
+        """Verify editing contracts, editing rewards/discipline, and per-company custom document templates."""
+        self.client.delete("/api/system/reset-data")
+        emp = self.client.post("/api/employees", json={
+            "code": "EDIT-001",
+            "full_name": "Nguyễn Văn Mẫu",
+            "department": "Phòng Kinh doanh",
+            "position": "Chuyên viên",
+            "base_salary": 12000000,
+        }).json()
+
+        # 1) Create & edit contract with custom contract type
+        con = self.client.post("/api/contracts", json={
+            "employee_id": emp["id"],
+            "contract_type": "Thử việc",
+            "signed_date": "2026-01-01",
+            "start_date": "2026-01-01",
+            "end_date": "2026-03-01",
+            "salary": 10000000,
+        }).json()
+        upd_con = self.client.put(f"/api/contracts/{con['id']}", json={
+            "contract_no": "HD-CTV-2026/09",
+            "employee_id": emp["id"],
+            "contract_type": "Hợp đồng Cộng tác viên",
+            "signed_date": "2026-01-05",
+            "start_date": "2026-01-05",
+            "end_date": "2027-01-05",
+            "salary": 15000000,
+            "status": "Đang hiệu lực",
+            "notes": "Đã chỉnh sửa điều khoản",
+        })
+        self.assertEqual(upd_con.status_code, 200, upd_con.text)
+        con_rows = self.client.get("/api/contracts").json()
+        self.assertEqual(con_rows[0]["contract_no"], "HD-CTV-2026/09")
+        self.assertEqual(con_rows[0]["contract_type"], "Hợp đồng Cộng tác viên")
+        self.assertEqual(con_rows[0]["salary"], 15000000)
+
+        # 2) Create & edit reward/discipline decision
+        rew = self.client.post("/api/rewards", json={
+            "employee_id": emp["id"],
+            "category": "Khen thưởng",
+            "action_type": "Thưởng nóng",
+            "month": "2026-12",
+            "decision_date": "2026-12-10",
+            "amount": 1000000,
+            "reason": "Hoàn thành vượt KPI",
+        }).json()
+        upd_rew = self.client.put(f"/api/rewards/{rew['id']}", json={
+            "decision_no": "QĐ-KT-2026/99",
+            "employee_id": emp["id"],
+            "category": "Khen thưởng",
+            "action_type": "Thưởng sáng kiến đặc biệt",
+            "month": "2026-12",
+            "decision_date": "2026-12-12",
+            "amount": 2500000,
+            "reason": "Sáng kiến cải tiến quy trình",
+            "approver": "Giám đốc Điều hành",
+        })
+        self.assertEqual(upd_rew.status_code, 200, upd_rew.text)
+        rew_rows = self.client.get("/api/rewards").json()
+        self.assertEqual(rew_rows[0]["decision_no"], "QĐ-KT-2026/99")
+        self.assertEqual(rew_rows[0]["action_type"], "Thưởng sáng kiến đặc biệt")
+        self.assertEqual(rew_rows[0]["amount"], 2500000)
+        self.assertEqual(rew_rows[0]["position"].lower(), "chuyên viên")
+
+        # 3) Save custom templates (resignation, custom contract type, doc_meta) & verify bootstrap + isolation
+        res_tpl = self.client.put("/api/doc-templates/resignation", json={
+            "label": "QĐ Thôi việc chuẩn",
+            "title": "QUYẾT ĐỊNH CHẤM DỨT HỢP ĐỒNG",
+            "subtitle": "V/v: Nghỉ việc theo nguyện vọng",
+            "legal_basis": "- Căn cứ Bộ luật Lao động 2019;",
+            "body": "Điều 1: Cho {{ho_ten}} nghỉ việc từ ngày {{ngay_nghi}}.",
+            "footer": "Nơi nhận: Phòng HCNS",
+            "signer_title": "GIÁM ĐỐC",
+        })
+        self.assertEqual(res_tpl.status_code, 200, res_tpl.text)
+        cust_tpl = self.client.put("/api/doc-templates/contract_custom_ctv", json={
+            "label": "Hợp đồng Cộng tác viên",
+            "title": "HỢP ĐỒNG CỘNG TÁC VIÊN",
+            "body": "Điều 1: Công việc cộng tác của {{ho_ten}} mức thù lao {{luong}} VNĐ.",
+            "signer_title": "ĐẠI DIỆN CÔNG TY",
+        })
+        self.assertEqual(cust_tpl.status_code, 200, cust_tpl.text)
+        # Reject invalid template keys
+        self.assertEqual(self.client.put("/api/doc-templates/bad_key", json={"title": "X"}).status_code, 400)
+
+        boot = self.client.get("/api/bootstrap").json()
+        self.assertIn("resignation", boot["doc_templates"])
+        self.assertIn("contract_custom_ctv", boot["doc_templates"])
+
+        # Company 2 sees ZERO of Company 1's custom templates and cannot edit Company 1's contract/reward
+        from app.main import app as fastapi_app
+        c2 = TestClient(fastapi_app)
+        self.assertEqual(c2.post("/api/auth/register", json={"username": "Cty Mẫu Test 25", "password": "Pass25Test!"}).status_code, 200)
+        self.assertEqual(c2.get("/api/doc-templates").json()["templates"], {})
+        self.assertEqual(c2.put(f"/api/contracts/{con['id']}", json={
+            "employee_id": emp["id"], "contract_type": "Hack", "signed_date": "2026-01-01", "start_date": "2026-01-01", "salary": 1,
+        }).status_code, 404)
+        self.assertEqual(c2.put(f"/api/rewards/{rew['id']}", json={
+            "employee_id": emp["id"], "category": "Kỷ luật", "action_type": "Hack", "month": "2026-12", "decision_date": "2026-12-10", "amount": 1,
+        }).status_code, 404)
+
+        # Reset custom template cleanly
+        self.assertEqual(self.client.delete("/api/doc-templates/contract_custom_ctv").status_code, 200)
+        self.assertNotIn("contract_custom_ctv", self.client.get("/api/doc-templates").json()["templates"])
+        self.assertEqual(c2.post("/api/auth/delete-account", json={"current_password": "Pass25Test!"}).status_code, 200)
+
+    def test_26_kpi_import_xlsx_flat_and_records(self):
+        import io
+        import zipfile
+        from xml.sax.saxutils import escape as xml_esc
+
+        def _col_letter(idx: int) -> str:
+            res = ""
+            n = idx + 1
+            while n > 0:
+                n, rem = divmod(n - 1, 26)
+                res = chr(65 + rem) + res
+            return res
+
+        def _build_xlsx(sheets_spec):
+            shared = []
+            shared_idx = {}
+
+            def _si(val: str) -> int:
+                if val not in shared_idx:
+                    shared_idx[val] = len(shared)
+                    shared.append(val)
+                return shared_idx[val]
+
+            sheet_xmls = []
+            for _, rows in sheets_spec:
+                lines = ['<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>']
+                for r_i, row in enumerate(rows, start=1):
+                    lines.append(f'<row r="{r_i}">')
+                    for c_i, val in enumerate(row):
+                        if val is None or val == "":
+                            continue
+                        ref = f"{_col_letter(c_i)}{r_i}"
+                        if isinstance(val, (int, float)):
+                            lines.append(f'<c r="{ref}"><v>{val}</v></c>')
+                        else:
+                            idx = _si(str(val))
+                            lines.append(f'<c r="{ref}" t="s"><v>{idx}</v></c>')
+                    lines.append("</row>")
+                lines.append("</sheetData></worksheet>")
+                sheet_xmls.append("".join(lines))
+
+            ss_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                + "".join(f"<si><t>{xml_esc(s)}</t></si>" for s in shared)
+                + "</sst>"
+            )
+            wb_sheets = "".join(
+                f'<sheet name="{xml_esc(name)}" sheetId="{i}" r:id="rId{i}"/>'
+                for i, (name, _) in enumerate(sheets_spec, start=1)
+            )
+            wb_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                f"<sheets>{wb_sheets}</sheets></workbook>"
+            )
+            rels_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                + "".join(
+                    f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                    for i in range(1, len(sheets_spec) + 1)
+                )
+                + "</Relationships>"
+            )
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("xl/workbook.xml", wb_xml)
+                zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+                zf.writestr("xl/sharedStrings.xml", ss_xml)
+                for i, sxml in enumerate(sheet_xmls, start=1):
+                    zf.writestr(f"xl/worksheets/sheet{i}.xml", sxml)
+            return buf.getvalue()
+
+        # 1) Multi-sheet .xlsx containing BOTH flat table (sheet 1) and matrix format (sheet 2)
+        flat_rows = [
+            ["Họ và tên", "Phòng ban / Chi nhánh", "Tháng", "1. Doanh số (30đ)", "2. Chăm sóc KH (5đ)", "3. Khai thác TT (10đ)", "4. Báo cáo KH nóng (5đ)", "5. BC MKT ngày (10đ)", "6. MKT hệ thống (10đ)", "7. Giao xe (10đ)", "8. Đi muộn (10đ)", "9. Nghỉ phép (5đ)", "10. Tập thể (5đ)", "Nhận xét"],
+            ["Nguyễn Excel Một", "CN Mê Linh", "2026-10", 28, 5, 9, 5, 10, 9, 10, 10, 5, 5, "Xuất sắc"],
+            ["Trần Excel Hai", "CN Thanh Trì", "2026-10", 20, 4, 7, 4, 8, 8, 9, 10, 5, 4, "Đạt chỉ tiêu"],
+        ]
+        matrix_rows = [
+            ["BẢNG XẾP HẠNG KPI THÁNG 11/2026 - PKD"],
+            ["", "", "", "", "CN Chương Mỹ"],
+            ["Tiêu chí đánh giá", "Cách thức đánh giá", "Bộ phận Đánh giá", "Điểm tối đa", "Lê Ma Trận Ba"],
+            ["Doanh số - Số HĐ ký mới", "", "PKD", 30, 26],
+            ["Chăm sóc KH định kỳ", "", "PKD", 5, 5],
+            ["Khai thác thông tin KH", "", "PKD", 10, 9],
+            ["Báo cáo KH ấm hot", "", "PKD", 5, 5],
+            ["Báo cáo - Đảm bảo MKT", "", "MKT", 10, 9],
+            ["Hoạt động MKT hệ thống", "", "MKT", 10, 9],
+            ["Hoạt động giao xe", "", "MKT", 10, 10],
+            ["Đi muộn quá 5 phút", "", "HCNS", 10, 10],
+            ["Nghỉ quá số ngày quy định", "", "HCNS", 5, 5],
+            ["Tham gia các công việc tập thể", "", "PKD", 5, 5],
+            ["Tổng điểm", "", "", 100, 93],
+            ["Phân loại", "", "", "", "A"],
+            ["Nhận xét", "", "", "", "Rất tốt"],
+        ]
+        xlsx_bytes = _build_xlsx([("KPI_T10", flat_rows), ("KPI_T11_MaTran", matrix_rows)])
+
+        res = self.client.post(
+            "/api/kpi/import",
+            files={"file": ("bang_kpi_2026.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"default_month": "2026-10"},
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["imported"], 3)
+        self.assertEqual(set(body["months"]), {"2026-10", "2026-11"})
+
+        kpi_t10 = self.client.get("/api/kpi?month=2026-10").json()["records"]
+        by_name_10 = {r["employee_name"]: r for r in kpi_t10}
+        self.assertIn("Nguyễn Excel Một", by_name_10)
+        self.assertEqual(by_name_10["Nguyễn Excel Một"]["total_score"], 96.0)
+        self.assertEqual(by_name_10["Nguyễn Excel Một"]["grade"], "A")
+        self.assertEqual(by_name_10["Trần Excel Hai"]["total_score"], 79.0)
+        self.assertEqual(by_name_10["Trần Excel Hai"]["grade"], "B")
+
+        kpi_t11 = self.client.get("/api/kpi?month=2026-11").json()["records"]
+        self.assertTrue(any(r["employee_name"] == "Lê Ma Trận Ba" and r["total_score"] == 93.0 and r["grade"] == "A" for r in kpi_t11))
+
+        # 2) Semicolon-delimited CSV flat table upload to /api/kpi/import-csv
+        semi_csv = (
+            "Họ và tên;Phòng ban;Doanh số;Chăm sóc KH;Khai thác TT;Báo cáo KH nóng;BC MKT ngày;MKT hệ thống;Giao xe;Đi muộn;Nghỉ phép;Tập thể;Nhận xét\n"
+            "Phạm CSV Chấm Phẩy;BP Hotline;24;5;8;5;8;8;8;10;5;5;Ổn định\n"
+        ).encode("utf-8-sig")
+        res_csv = self.client.post(
+            "/api/kpi/import-csv",
+            files={"file": ("kpi_semi.csv", semi_csv, "text/csv")},
+            data={"default_month": "2026-09"},
+        )
+        self.assertEqual(res_csv.status_code, 200, res_csv.text)
+        self.assertEqual(res_csv.json()["imported"], 1)
+        kpi_t09 = self.client.get("/api/kpi?month=2026-09").json()["records"]
+        self.assertTrue(any(r["employee_name"] == "Phạm CSV Chấm Phẩy" and r["total_score"] == 86.0 and r["grade"] == "A" for r in kpi_t09))
+
+        # 3) JSON /api/kpi/import-records endpoint (used by SheetJS web UI for .xlsx/.xls/.ods/.csv)
+        rec_res = self.client.post("/api/kpi/import-records", json={
+            "default_month": "2026-08",
+            "records": [
+                {
+                    "employee_name": "Vũ SheetJS Bốn",
+                    "department": "CN Nam Định",
+                    "c1_sales": 25, "c2_care": 5, "c3_info": 10, "c4_hot": 5,
+                    "c5_mkt_daily": 10, "c6_mkt_system": 10, "c7_delivery": 10,
+                    "c8_late": 10, "c9_absence": 0, "c10_teamwork": 5,
+                    "over_3_absences": 1,
+                    "comment": "Nghỉ quá 3 ngày hạ 1 hạng",
+                }
+            ],
+        })
+        self.assertEqual(rec_res.status_code, 200, rec_res.text)
+        self.assertEqual(rec_res.json()["imported"], 1)
+        kpi_t08 = self.client.get("/api/kpi?month=2026-08").json()["records"]
+        rec4 = next(r for r in kpi_t08 if r["employee_name"] == "Vũ SheetJS Bốn")
+        self.assertEqual(rec4["total_score"], 90.0)
+        self.assertEqual(rec4["over_3_absences"], 1)
+        self.assertEqual(rec4["grade"], "B")  # 90 -> A downgraded to B due to over_3_absences
+
 
 if __name__ == "__main__":
     unittest.main()

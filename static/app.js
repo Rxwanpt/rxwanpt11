@@ -37,6 +37,8 @@ const state = {
   candidateMap: {},
   kpiMap: {},
   payrollMap: {},
+  rewardMap: {},
+  docTemplates: {},
   dashCache: {},
   apiCache: {},
   _inFlight: {},
@@ -265,6 +267,7 @@ async function api(url, options = {}) {
     !url.startsWith("/api/auth/") &&
     !url.startsWith("/api/candidates") &&
     !url.startsWith("/api/recruitment") &&
+    !url.startsWith("/api/doc-templates") &&
     !url.startsWith("/api/system/") &&
     !url.startsWith("/api/audit-logs");
 
@@ -385,7 +388,7 @@ function gradeBadge(g, unranked = 0) {
 
 function requireEmployeeOrNotify() {
   if (state.employees.length === 0) {
-    toast("Vui lòng thêm ít nhất 1 nhân viên hoặc Import CSV KPI trước.", "error");
+    toast("Vui lòng thêm ít nhất 1 nhân viên hoặc nhập Excel / CSV KPI trước.", "error");
     return false;
   }
   return true;
@@ -462,6 +465,7 @@ async function refreshGlobalState() {
   state._refreshPromise = (async () => {
     const boot = await api(`/api/bootstrap?month=${encodeURIComponent(state.month)}`, { noCache: true });
     if (boot.company) state.company = boot.company;
+    if (boot.doc_templates) state.docTemplates = boot.doc_templates;
     if (boot.auth) applyHrAuthUiState({ ...boot.auth, company: boot.company || state.company });
     const dash = boot.dashboard;
     state.employees = boot.employees || [];
@@ -511,7 +515,7 @@ async function refreshGlobalState() {
 
 function renderTrendSvg(trends) {
   if (!trends.length) {
-    return renderEmptyState("barChart", "Chưa có dữ liệu KPI", "Nhập điểm KPI hoặc Import file CSV để theo dõi xu hướng qua các tháng.");
+    return renderEmptyState("barChart", "Chưa có dữ liệu KPI", "Nhập điểm KPI hoặc tải lên file Excel / CSV để theo dõi xu hướng qua các tháng.");
   }
   const w = 540;
   const h = 210;
@@ -1383,6 +1387,7 @@ async function openEmployeeProfile(empId) {
                         <td>${statusBadge(c.status)}</td>
                         <td class="center" style="white-space:nowrap">
                           <button type="button" class="btn btn-xs" onclick="openPrintContractById(${c.id})">Xem / In HĐ</button>
+                          <button type="button" class="btn btn-xs" onclick="openEditContractById(${c.id}, () => openEmployeeProfile(${e.id}))">Sửa</button>
                           ${c.status === "Sắp hết hạn" || c.status === "Đã hết hạn" ? `<button type="button" class="btn btn-xs btn-primary" onclick="openRenewContractModal(${c.id}, '${esc(e.full_name)}', ${c.salary}, () => openEmployeeProfile(${e.id}))">Gia hạn</button>` : ""}
                         </td>
                       </tr>
@@ -1869,10 +1874,17 @@ function openEmployeeImportModal() {
       </div>
 
       <label class="upload-dropzone" id="emp-dropzone">
-        <input type="file" id="emp-import-file" accept=".xlsx,.xls,.csv" style="display:none" />
+        <input type="file" id="emp-import-file" accept=".xlsx,.xls,.xlsm,.ods,.csv" style="display:none" />
         <div class="upload-dropzone-icon">${icon("upload")}</div>
-        <div class="upload-dropzone-title" id="emp-dropzone-title">Nhấn để chọn file hoặc kéo thả vào đây</div>
-        <div class="upload-dropzone-sub" id="emp-dropzone-sub">File .xlsx, .xls hoặc .csv từ máy tính của bạn</div>
+        <div class="upload-dropzone-title" id="emp-dropzone-title">Kéo thả file Excel hoặc CSV vào đây, hoặc nhấn để chọn file</div>
+        <div class="upload-dropzone-sub" id="emp-dropzone-sub">Tự động nhận diện cột và xem trước dữ liệu trước khi nhập</div>
+        <div class="file-format-pills">
+          <span class="file-format-pill">.XLSX</span>
+          <span class="file-format-pill">.XLS</span>
+          <span class="file-format-pill">.XLSM</span>
+          <span class="file-format-pill">.ODS</span>
+          <span class="file-format-pill">.CSV</span>
+        </div>
       </label>
 
       <label class="modern-check-row">
@@ -2106,28 +2118,93 @@ async function syncRecruitmentCloud() {
 }
 
 function openImportRecruitmentJsonModal() {
-  openModal("Import JSON sao lưu từ Web Tuyển dụng", `
-    <form id="imp-rec-json-form">
-      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
-        Chọn file JSON đã sao lưu/tải về từ mục <strong>Khôi phục</strong> trên Web Tuyển dụng.
-      </p>
-      <div class="form-field">
-        <label>Chọn file JSON *</label>
-        <input type="file" name="file" accept=".json" required class="text-input" style="height:auto;padding:7px"/>
+  let selectedFile = null;
+  openModal("Nhập dữ liệu sao lưu từ Web Tuyển dụng", `
+    <form id="imp-rec-json-form" style="display:flex;flex-direction:column;gap:14px">
+      <div class="import-banner-box">
+        <div>
+          <div style="font-weight:600;color:var(--text);margin-bottom:2px">Khôi phục ứng viên từ file sao lưu JSON</div>
+          <div style="font-size:13px;color:var(--text-muted)">Chọn file <code>.json</code> đã xuất từ mục <strong>Khôi phục</strong> trên Web Tuyển dụng.</div>
+        </div>
       </div>
+
+      <label class="upload-dropzone" id="rec-json-dropzone">
+        <input type="file" name="file" id="rec-json-file" accept=".json,application/json" style="display:none"/>
+        <div class="upload-dropzone-icon">${icon("upload")}</div>
+        <div class="upload-dropzone-title" id="rec-json-dz-title">Kéo thả file JSON vào đây hoặc nhấn để chọn file</div>
+        <div class="upload-dropzone-sub" id="rec-json-dz-sub">Hỗ trợ file sao lưu ứng viên từ Web Tuyển dụng</div>
+        <div class="file-format-pills"><span class="file-format-pill">.JSON</span></div>
+      </label>
+
+      <div id="rec-json-preview"></div>
+
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary">Import ứng viên</button>
+        <button type="submit" class="btn btn-primary" id="btn-confirm-rec-json" disabled>Import ứng viên</button>
       </div>
     </form>
-  `, 480);
+  `, 560);
+
+  const dz = document.getElementById("rec-json-dropzone");
+  const fileInp = document.getElementById("rec-json-file");
+  const dzTitle = document.getElementById("rec-json-dz-title");
+  const dzSub = document.getElementById("rec-json-dz-sub");
+  const previewEl = document.getElementById("rec-json-preview");
+  const submitBtn = document.getElementById("btn-confirm-rec-json");
+
+  async function handleJsonFile(file) {
+    if (!file) return;
+    selectedFile = file;
+    dz.classList.add("has-file");
+    dzTitle.textContent = file.name;
+    dzSub.textContent = "Đang kiểm tra dữ liệu JSON...";
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.data) ? parsed.data : []);
+      if (!list.length) {
+        submitBtn.disabled = true;
+        dzSub.textContent = "Không tìm thấy danh sách ứng viên trong file";
+        previewEl.innerHTML = `<div style="padding:10px 12px;background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:10px;color:var(--warning);font-size:13px">File JSON không chứa bản ghi ứng viên nào.</div>`;
+        return;
+      }
+      dzSub.textContent = `${formatFileSizeBytes(file.size)} • Hợp lệ (${list.length} ứng viên)`;
+      submitBtn.disabled = false;
+      submitBtn.textContent = `Import ${list.length} ứng viên`;
+      previewEl.innerHTML = `<div class="kpi-preview-summary" style="margin-bottom:0"><span>Sẵn sàng nhập <strong>${list.length}</strong> hồ sơ ứng viên vào hệ thống.</span></div>`;
+    } catch (err) {
+      submitBtn.disabled = true;
+      dzSub.textContent = "File JSON không hợp lệ";
+      previewEl.innerHTML = `<div style="padding:10px 12px;background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:10px;color:var(--danger);font-size:13px">Lỗi đọc JSON: ${esc(err.message)}</div>`;
+    }
+  }
+
+  fileInp.onchange = (ev) => handleJsonFile(ev.target.files && ev.target.files[0]);
+  dz.addEventListener("dragover", (ev) => { ev.preventDefault(); dz.classList.add("is-dragover"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("is-dragover"));
+  dz.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    dz.classList.remove("is-dragover");
+    const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if (f) handleJsonFile(f);
+  });
+
   document.getElementById("imp-rec-json-form").onsubmit = async (ev) => {
     ev.preventDefault();
-    const res = await api("/api/recruitment/import-json", { method: "POST", body: new FormData(ev.target) });
-    toast(`Đã nhập ${res.created} mới, ${res.updated} cập nhật`, "success");
-    closeModal();
-    await refreshGlobalState();
-    renderRecruitment();
+    if (!selectedFile) return;
+    submitBtn.disabled = true;
+    const fd = new FormData();
+    fd.append("file", selectedFile);
+    try {
+      const res = await api("/api/recruitment/import-json", { method: "POST", body: fd });
+      toast(`Đã nhập ${res.created} mới, ${res.updated} cập nhật`, "success");
+      closeModal();
+      await refreshGlobalState();
+      renderRecruitment();
+    } catch (err) {
+      submitBtn.disabled = false;
+      toast(`Lỗi import JSON: ${err.message}`, "error");
+    }
   };
 }
 
@@ -2398,7 +2475,508 @@ async function openCandidateForm(candId = null) {
   };
 }
 
-// ---------- 4. CONTRACTS ----------
+// ---------- 4. CONTRACTS & DOCUMENT TEMPLATES ----------
+
+function getDocMeta() {
+  const comp = getCompanyInfo();
+  const saved = (state.docTemplates && state.docTemplates.doc_meta) || {};
+  return {
+    company_name: (saved.company_name || comp.name || "Hệ thống Quản trị Nhân sự").trim(),
+    company_address: (saved.company_address || comp.address || "").trim(),
+    director_name: (saved.director_name || comp.director_name || "Tổng Giám đốc").trim(),
+    director_title: (saved.director_title || "Tổng Giám đốc").trim(),
+  };
+}
+
+function getDefaultDocTemplate(key) {
+  if (key === "contract_dao_tao") {
+    return {
+      label: "Hợp đồng Đào tạo nghề",
+      title: "HỢP ĐỒNG ĐÀO TẠO NGHỀ",
+      subtitle: "",
+      legal_basis: "Căn cứ Bộ luật lao động năm 2019\nCăn cứ vào các văn bản hướng dẫn thi hành của Bộ luật lao động hiện hành;",
+      body: [
+        "Hai bên thống nhất ký kết Hợp đồng đào tạo nghề với các điều khoản sau đây:",
+        "",
+        "Điều 1: NGHỀ ĐÀO TẠO VÀ MỤC TIÊU",
+        "1.1 Nghề/vị trí đào tạo: {{chuc_danh}}",
+        "1.2 Thời gian: Từ ngày {{tu_ngay}} đến ngày {{den_ngay}}",
+        "1.3 Địa điểm đào tạo: {{dia_chi_cong_ty}} hoặc địa điểm khác do Bên A bố trí phù hợp với chương trình đào tạo.",
+        "1.4 Mục tiêu: Trang bị kiến thức sản phẩm, quy trình làm việc và kỹ năng nghiệp vụ cần thiết để Bên B đáp ứng yêu cầu của vị trí {{chuc_danh}}.",
+        "1.5 Nội dung đào tạo gồm:",
+        "- Kiến thức về Công ty, cơ cấu tổ chức, quy định nội bộ và quy trình phối hợp công việc;",
+        "- Kiến thức chuyên môn, sản phẩm/dịch vụ và chính sách nghiệp vụ;",
+        "- Kỹ năng giao tiếp, tư vấn, xử lý tình huống và thực hành theo hướng dẫn của người phụ trách.",
+        "1.6 Kế hoạch đào tạo chi tiết và kết quả đánh giá từng giai đoạn được lập thành phụ lục kèm theo hợp đồng.",
+        "",
+        "Điều 2: KHOẢN HỖ TRỢ VÀ CHI PHÍ ĐÀO TẠO",
+        "**2.1. Quyền lợi:**",
+        "2.1.1 Bên A hỗ trợ Bên B trong thời gian đào tạo với mức: **{{luong}} VNĐ/Tháng**",
+        "2.1.2 Hình thức trả: Trả qua tài khoản Ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng.",
+        "**2.2. Quyền và nghĩa vụ của Bên B:**",
+        "2.2.1 Tham gia chương trình đào tạo đầy đủ, chủ động học tập và thực hành theo hướng dẫn.",
+        "2.2.2 Chấp hành nội quy, quy định an toàn và bảo mật thông tin, dữ liệu khách hàng của Công ty.",
+        "2.2.3 Bảo quản và hoàn trả tài sản, thiết bị, tài liệu được giao khi kết thúc đào tạo.",
+        "",
+        "Điều 3: QUYỀN VÀ NGHĨA VỤ CỦA BÊN A",
+        "3.1 Tổ chức đào tạo theo mục tiêu, nội dung và kế hoạch đã thống nhất; bố trí người hướng dẫn phù hợp.",
+        "3.2 Cung cấp tài liệu, điều kiện cần thiết và chi trả khoản hỗ trợ đúng thỏa thuận.",
+        "3.3 Theo dõi, đánh giá kết quả đào tạo và thông báo cho Bên B.",
+        "",
+        "Điều 4: CHẤM DỨT HỢP ĐỒNG",
+        "4.1 Hợp đồng chấm dứt khi hoàn thành chương trình đào tạo, theo thỏa thuận bằng văn bản hoặc theo quy định pháp luật.",
+        "4.2 Khi chấm dứt hợp đồng, hai bên phối hợp đối chiếu các khoản tồn đọng và bàn giao tài sản, tài liệu (nếu có).",
+        "",
+        "Điều 5: ĐIỀU KHOẢN THI HÀNH",
+        "1. Hai bên cam kết thực hiện đúng các nội dung đã thỏa thuận. Mọi sửa đổi, bổ sung phải được lập thành văn bản.",
+        "2. Hợp đồng được lập thành 02 bản có giá trị như nhau, mỗi bên giữ 01 bản và có hiệu lực từ ngày ký.",
+      ].join("\n"),
+      footer: "Hợp đồng này làm tại {{ten_cong_ty}}, vào ngày {{ngay_ky}}",
+      signer_title: "NGƯỜI SỬ DỤNG LAO ĐỘNG",
+    };
+  }
+  if (key === "contract_thu_viec") {
+    return {
+      label: "Thỏa thuận Thử việc",
+      title: "THỎA THUẬN THỬ VIỆC",
+      subtitle: "",
+      legal_basis: "Căn cứ Bộ luật lao động năm 2019\nCăn cứ vào các văn bản hướng dẫn thi hành của Bộ luật lao động hiện hành;",
+      body: [
+        "Thỏa thuận ký kết Thỏa thuận thử việc và cam kết làm đúng những điều khoản sau đây:",
+        "",
+        "Điều 1: Thời hạn và công việc thử việc",
+        "- Loại hợp đồng: **{{loai_hd}}**",
+        "- Từ ngày: **{{tu_ngay}}** đến ngày: **{{den_ngay}}**",
+        "- Địa điểm làm việc: {{dia_chi_cong_ty}}",
+        "- Chức danh công việc: **{{chuc_danh}}**",
+        "- Công việc phải làm: theo sự phân công của Công ty.",
+        "",
+        "Điều 2: Chế độ làm việc",
+        "- Thời giờ làm việc: 48 giờ/tuần (theo lịch điều động của Công ty).",
+        "- Sáng làm việc từ: 08h00 đến 12h00; Chiều từ: 13h00 đến 17h00.",
+        "- Điều kiện an toàn và vệ sinh lao động tại nơi làm việc theo quy định hiện hành của Nhà nước.",
+        "",
+        "Điều 3: Nghĩa vụ và quyền lợi của người lao động",
+        "**1. Quyền lợi:**",
+        "- Mức lương thử việc: **{{luong}} VNĐ/Tháng**",
+        "- Hình thức trả lương: Chuyển khoản ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng.",
+        "- Được trang bị các dụng cụ cần thiết để làm việc; nghỉ phép, lễ, tết theo quy định của pháp luật và Công ty.",
+        "**2. Nghĩa vụ:**",
+        "- Hoàn thành tốt công việc được giao, chấp hành nội quy kỷ luật lao động và bảo mật thông tin.",
+        "- Chấm dứt thỏa thuận thử việc: Mỗi bên có quyền hủy bỏ thỏa thuận thử việc mà không cần báo trước và không phải bồi thường.",
+        "",
+        "Điều 4: Nghĩa vụ và quyền hạn của người sử dụng lao động",
+        "- Bảo đảm việc làm, thanh toán đầy đủ, đúng thời hạn quyền lợi cho người lao động theo thỏa thuận.",
+        "- Điều hành, đánh giá kết quả thử việc và quyết định ký hợp đồng lao động chính thức khi đạt yêu cầu.",
+        "",
+        "Điều 5: Điều khoản thi hành",
+        "- Thỏa thuận thử việc làm thành 02 bản có giá trị ngang nhau, mỗi bên giữ 01 bản và có hiệu lực từ ngày ký kết.",
+      ].join("\n"),
+      footer: "Thỏa thuận này làm tại {{ten_cong_ty}}, vào ngày {{ngay_ky}}",
+      signer_title: "NGƯỜI SỬ DỤNG LAO ĐỘNG",
+    };
+  }
+  if (key === "resignation") {
+    return {
+      label: "Quyết định thôi việc",
+      title: "QUYẾT ĐỊNH/ DECISION",
+      subtitle: "V/v: Nghỉ việc của nhân viên\n*Rev: Resignation of employees*",
+      legal_basis: "- Căn cứ chức năng nhiệm vụ và quyền hạn của {{chuc_vu_dai_dien}} {{ten_cong_ty}};\n- Căn cứ quy trình nghỉ việc của công ty;\n- Căn cứ vào đơn xin nghỉ việc của nhân viên;",
+      body: [
+        "Điều 1: Nay quyết định cho Ông/Bà **{{ho_ten}}** (Ngày sinh: {{ngay_sinh}} — CCCD: {{cccd}}), Chức danh: **{{chuc_danh}}**, Bộ phận: **{{phong_ban}}** được nghỉ việc kể từ ngày **{{ngay_nghi}}**.",
+        "- Lý do nghỉ việc: **{{ly_do}}**.",
+        "",
+        "Điều 2: Quyết định này có hiệu lực kể từ ngày ký. Ông/Bà **{{ho_ten}}** có trách nhiệm bàn giao đầy đủ công việc, hồ sơ, tài sản cho bộ phận liên quan trước khi nghỉ việc.",
+        "",
+        "Điều 3: Các Ông/Bà Phòng Hành chính Nhân sự, Phòng Tài chính Kế toán và Ông/Bà **{{ho_ten}}** căn cứ quyết định thi hành.",
+      ].join("\n"),
+      footer: "Nơi nhận:\n- Như Điều 3;\n- Lưu VT.",
+      signer_title: "TỔNG GIÁM ĐỐC",
+    };
+  }
+  if (key === "reward_discipline") {
+    return {
+      label: "QĐ Khen thưởng / Kỷ luật",
+      title: "QUYẾT ĐỊNH",
+      subtitle: "V/v: {{phan_loai}} — {{hinh_thuc}}",
+      legal_basis: "- Căn cứ Nội quy lao động và Quy chế khen thưởng – kỷ luật của {{ten_cong_ty}};\n- Căn cứ đề xuất của Quản lý bộ phận và Phòng Hành chính Nhân sự;",
+      body: [
+        "Điều 1: Nay quyết định áp dụng hình thức **{{phan_loai}} ({{hinh_thuc}})** đối với Ông/Bà **{{ho_ten}}** (Mã NV: {{ma_nv}}), Chức danh: **{{chuc_danh}}**, Bộ phận: **{{phong_ban}}**.",
+        "- Lý do: **{{ly_do}}**.",
+        "- Mức tiền thưởng/phạt áp dụng vào kỳ lương **{{thang_luong}}**: **{{so_tien}} VNĐ**.",
+        "",
+        "Điều 2: Quyết định này có hiệu lực kể từ ngày ký.",
+        "",
+        "Điều 3: Phòng Hành chính Nhân sự, Phòng Kế toán và Ông/Bà **{{ho_ten}}** chịu trách nhiệm thi hành Quyết định này.",
+      ].join("\n"),
+      footer: "Nơi nhận:\n- Như Điều 3;\n- Lưu hồ sơ nhân sự.",
+      signer_title: "BAN GIÁM ĐỐC",
+    };
+  }
+  // Default: contract_hdld or any new custom contract template
+  return {
+    label: "Hợp đồng Lao động",
+    title: "HỢP ĐỒNG LAO ĐỘNG",
+    subtitle: "",
+    legal_basis: "Căn cứ Bộ luật lao động năm 2019\nCăn cứ vào các văn bản hướng dẫn thi hành của Bộ luật lao động hiện hành;",
+    body: [
+      "Thỏa thuận ký kết Hợp đồng lao động và cam kết làm đúng những điều khoản sau đây:",
+      "",
+      "Điều 1: Thời hạn và công việc theo hợp đồng",
+      "- Loại hợp đồng lao động: **{{loai_hd}}**",
+      "- Từ ngày: **{{tu_ngay}}** {{den_ngay_text}}",
+      "- Địa điểm làm việc: {{dia_chi_cong_ty}}",
+      "- Chức danh công việc: **{{chuc_danh}}**",
+      "- Công việc phải làm: theo sự phân công của Công ty.",
+      "",
+      "Điều 2: Chế độ làm việc",
+      "- Thời giờ làm việc: 48 giờ/tuần (theo lịch điều động của Công ty).",
+      "- Sáng làm việc từ: 08h00 đến 12h00; Chiều từ: 13h00 đến 17h00.",
+      "- Chiều thứ 7 hàng tuần làm việc từ: 13h00 đến 16h00.",
+      "- Điều kiện an toàn và vệ sinh lao động tại nơi làm việc theo quy định hiện hành của Nhà nước.",
+      "",
+      "Điều 3: Nghĩa vụ và quyền lợi của người lao động",
+      "**1. Quyền lợi:**",
+      "- Mức lương chính: **{{luong}} VNĐ/Tháng**",
+      "- Hình thức trả lương: Trả lương qua tài khoản Ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng.",
+      "- Tiền thưởng, chế độ phúc lợi, nâng lương: Theo quy định của Công ty.",
+      "- Chế độ nghỉ ngơi, nghỉ hàng tuần, phép năm, lễ, tết: Theo quy định pháp luật lao động và Công ty.",
+      "- Bảo hiểm xã hội, bảo hiểm y tế, bảo hiểm thất nghiệp: Theo quy định của Nhà nước.",
+      "**2. Nghĩa vụ:**",
+      "- Hoàn thành công việc đã cam kết trong hợp đồng; chấp hành nội quy kỷ luật lao động, an toàn lao động.",
+      "- Khi đơn phương chấm dứt HĐLĐ, người lao động phải tuân thủ thời hạn báo trước theo quy định của Bộ luật Lao động (30 ngày với HĐ XĐTH, 45 ngày với HĐ KTH).",
+      "",
+      "Điều 4: Nghĩa vụ và quyền hạn của người sử dụng lao động",
+      "- Bảo đảm việc làm và thanh toán đầy đủ, đúng thời hạn các chế độ, quyền lợi cho người lao động.",
+      "- Điều hành người lao động hoàn thành công việc; tạm hoãn, chấm dứt HĐLĐ, kỷ luật theo đúng quy định pháp luật và nội quy doanh nghiệp.",
+      "",
+      "Điều 5: Điều khoản thi hành",
+      "- Hợp đồng lao động làm thành 02 bản có giá trị ngang nhau, mỗi bên giữ 01 bản và có hiệu lực từ ngày ký kết.",
+      "- Mọi phụ lục hợp đồng ký kết kèm theo có giá trị như nội dung của bản hợp đồng này.",
+    ].join("\n"),
+    footer: "Hợp đồng này làm tại {{ten_cong_ty}}, vào ngày {{ngay_ky}}",
+    signer_title: "NGƯỜI SỬ DỤNG LAO ĐỘNG",
+  };
+}
+
+function getDocTemplate(key) {
+  const base = getDefaultDocTemplate(key);
+  const saved = (state.docTemplates && state.docTemplates[key]) || null;
+  if (!saved) return { ...base, isCustomSaved: false };
+  return {
+    label: saved.label || base.label,
+    title: saved.title || base.title,
+    subtitle: saved.subtitle !== undefined ? saved.subtitle : base.subtitle,
+    legal_basis: saved.legal_basis !== undefined ? saved.legal_basis : base.legal_basis,
+    body: saved.body !== undefined ? saved.body : base.body,
+    footer: saved.footer !== undefined ? saved.footer : base.footer,
+    signer_title: saved.signer_title || base.signer_title,
+    isCustomSaved: true,
+  };
+}
+
+function getAllContractTemplateEntries() {
+  const entries = [
+    { key: "contract_hdld", label: getDocTemplate("contract_hdld").label || "Hợp đồng Lao động", builtin: true },
+    { key: "contract_thu_viec", label: getDocTemplate("contract_thu_viec").label || "Thỏa thuận Thử việc", builtin: true },
+    { key: "contract_dao_tao", label: getDocTemplate("contract_dao_tao").label || "Hợp đồng Đào tạo nghề", builtin: true },
+  ];
+  const savedAll = state.docTemplates || {};
+  Object.keys(savedAll)
+    .filter((k) => k.startsWith("contract_custom_"))
+    .sort()
+    .forEach((k) => {
+      const item = savedAll[k] || {};
+      entries.push({ key: k, label: item.label || item.title || "Loại hợp đồng tùy chỉnh", builtin: false });
+    });
+  return entries;
+}
+
+function getContractTypeSuggestions() {
+  const set = new Set([
+    "Đào tạo nghề",
+    "Thử việc",
+    "XĐTH 1 năm",
+    "XĐTH 2 năm",
+    "XĐTH 3 năm",
+    "Không xác định thời hạn",
+    "Hợp đồng cộng tác viên",
+    "Hợp đồng thời vụ",
+  ]);
+  getAllContractTemplateEntries().forEach((e) => {
+    if (!e.builtin && e.label) set.add(e.label);
+  });
+  Object.values(state.contractMap || {}).forEach((c) => {
+    if (c && c.contract_type) set.add(c.contract_type);
+  });
+  return Array.from(set);
+}
+
+function resolveContractTemplateKey(rawType, forcedKind = null) {
+  if (forcedKind) {
+    if (forcedKind.startsWith("contract_")) return forcedKind;
+    if (forcedKind === "dao_tao") return "contract_dao_tao";
+    if (forcedKind === "thu_viec") return "contract_thu_viec";
+    return "contract_hdld";
+  }
+  const low = String(rawType || "").trim().toLowerCase();
+  const customMatch = getAllContractTemplateEntries().find(
+    (e) => !e.builtin && e.label && low && e.label.toLowerCase() === low
+  );
+  if (customMatch) return customMatch.key;
+  if (low.includes("đào tạo")) return "contract_dao_tao";
+  if (low.includes("thử việc")) return "contract_thu_viec";
+  return "contract_hdld";
+}
+
+function formatInlineDocMarkup(escapedText) {
+  let out = escapedText.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  out = out.replace(/(^|[^*])\*([^*]+?)\*(?!\*)/g, "$1<em>$2</em>");
+  return out;
+}
+
+function renderDocTemplateText(rawText, vars, opts = {}) {
+  const substituted = String(rawText || "").replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) =>
+    vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : ""
+  );
+  const blocks = substituted.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+  if (opts.inlineLines) {
+    return substituted
+      .split("\n")
+      .map((line) => formatInlineDocMarkup(esc(line.trim())))
+      .filter(Boolean)
+      .join("<br/>");
+  }
+  return blocks
+    .map((block) => {
+      const lines = block.split("\n").map((ln) => {
+        const trimmed = ln.trim();
+        const safe = formatInlineDocMarkup(esc(trimmed));
+        if (/^(Điều\s+\d+[:.]|Nơi nhận:)/i.test(trimmed) && !safe.startsWith("<strong>")) {
+          return `<strong>${safe}</strong>`;
+        }
+        return safe;
+      });
+      return `<p>${lines.join("<br/>")}</p>`;
+    })
+    .join("");
+}
+
+async function ensureDocTemplatesLoaded() {
+  try {
+    const res = await api("/api/doc-templates", { noCache: true });
+    if (res && res.templates) state.docTemplates = res.templates;
+  } catch (_) {}
+}
+
+async function openDocTemplatesManagerModal(initialKey = "contract_hdld", onAfterSave = null) {
+  await ensureDocTemplatesLoaded();
+  let activeKey = initialKey || "contract_hdld";
+  if (activeKey === "hdld") activeKey = "contract_hdld";
+  if (activeKey === "thu_viec") activeKey = "contract_thu_viec";
+  if (activeKey === "dao_tao") activeKey = "contract_dao_tao";
+
+  const varChipsFor = (key) => {
+    if (key === "resignation") {
+      return ["{{ho_ten}}", "{{ngay_sinh}}", "{{cccd}}", "{{chuc_danh}}", "{{phong_ban}}", "{{so_qd}}", "{{ngay_nghi}}", "{{ly_do}}", "{{ngay_ky}}", "{{ten_cong_ty}}", "{{dai_dien}}", "{{chuc_vu_dai_dien}}"];
+    }
+    if (key === "reward_discipline") {
+      return ["{{ho_ten}}", "{{ma_nv}}", "{{chuc_danh}}", "{{phong_ban}}", "{{so_qd}}", "{{phan_loai}}", "{{hinh_thuc}}", "{{so_tien}}", "{{thang_luong}}", "{{ly_do}}", "{{ngay_ky}}", "{{ten_cong_ty}}", "{{nguoi_duyet}}"];
+    }
+    return ["{{ho_ten}}", "{{ma_nv}}", "{{chuc_danh}}", "{{phong_ban}}", "{{so_hd}}", "{{loai_hd}}", "{{tu_ngay}}", "{{den_ngay}}", "{{den_ngay_text}}", "{{luong}}", "{{ngay_ky}}", "{{ten_cong_ty}}", "{{dia_chi_cong_ty}}", "{{dai_dien}}", "{{chuc_vu_dai_dien}}"];
+  };
+
+  function renderManagerBody() {
+    const meta = getDocMeta();
+    const tpl = getDocTemplate(activeKey);
+    const isCustomContract = activeKey.startsWith("contract_custom_");
+    const contractEntries = getAllContractTemplateEntries();
+    const tabs = [
+      ...contractEntries.map((e) => ({ key: e.key, label: e.label })),
+      { key: "resignation", label: getDocTemplate("resignation").label || "QĐ Thôi việc" },
+      { key: "reward_discipline", label: getDocTemplate("reward_discipline").label || "QĐ Khen thưởng / Kỷ luật" },
+    ];
+    const chips = varChipsFor(activeKey);
+
+    document.getElementById("modal-body").innerHTML = `
+      <div class="tpl-tabs-bar">
+        ${tabs
+          .map(
+            (t) => `<button type="button" class="tpl-tab-pill ${t.key === activeKey ? "active" : ""}" data-tpl-tab="${esc(t.key)}">${esc(t.label)}</button>`
+          )
+          .join("")}
+        <button type="button" class="tpl-tab-pill tpl-tab-pill--add" id="btn-add-custom-contract-tpl">+ Thêm loại HĐ mới</button>
+      </div>
+
+      <form id="doc-tpl-form" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="padding:12px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
+          <div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:8px;">Thông tin Công ty / Người ký mặc định trên tất cả văn bản</div>
+          <div class="form-grid">
+            <div class="form-field"><label>Tên công ty trên văn bản</label><input class="text-input" id="tpl-meta-cname" value="${esc(meta.company_name)}"/></div>
+            <div class="form-field"><label>Địa chỉ trụ sở</label><input class="text-input" id="tpl-meta-caddr" value="${esc(meta.company_address)}" placeholder="VD: Số 10, đường..., quận..., TP..."/></div>
+            <div class="form-field"><label>Người đại diện / Người ký</label><input class="text-input" id="tpl-meta-director" value="${esc(meta.director_name)}" placeholder="Họ tên Giám đốc / Người ký"/></div>
+            <div class="form-field"><label>Chức vụ người đại diện</label><input class="text-input" id="tpl-meta-dtitle" value="${esc(meta.director_title)}" placeholder="VD: Giám đốc / Tổng Giám đốc"/></div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Tên loại mẫu hiển thị *</label>
+            <input class="text-input" id="tpl-label" required value="${esc(tpl.label)}" placeholder="VD: Hợp đồng Cộng tác viên"/>
+          </div>
+          <div class="form-field">
+            <label>Tiêu đề in lớn trên văn bản *</label>
+            <input class="text-input" id="tpl-title" required value="${esc(tpl.title)}" placeholder="VD: HỢP ĐỒNG LAO ĐỘNG"/>
+          </div>
+          <div class="form-field">
+            <label>Dòng phụ / Trích yếu (tùy chọn)</label>
+            <textarea class="textarea-input" id="tpl-subtitle" rows="2" placeholder="VD: V/v: Nghỉ việc của nhân viên">${esc(tpl.subtitle || "")}</textarea>
+          </div>
+          <div class="form-field">
+            <label>Chức danh chỗ ký (bên phải)</label>
+            <input class="text-input" id="tpl-signer-title" value="${esc(tpl.signer_title || "")}" placeholder="VD: NGƯỜI SỬ DỤNG LAO ĐỘNG / TỔNG GIÁM ĐỐC"/>
+          </div>
+          <div class="form-field full">
+            <label>Phần căn cứ pháp lý (mỗi dòng 1 căn cứ)</label>
+            <textarea class="textarea-input" id="tpl-legal" rows="2">${esc(tpl.legal_basis || "")}</textarea>
+          </div>
+          <div class="form-field full">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+              <label style="margin:0;">Nội dung các điều khoản (bấm vào thẻ xanh bên dưới để chèn tự động dữ liệu nhân sự)</label>
+              <span style="font-size:11px;color:var(--text-muted)">Dùng **chữ đậm** hoặc *chữ nghiêng*</span>
+            </div>
+            <div class="tpl-var-chips">
+              ${chips.map((ch) => `<button type="button" class="tpl-var-chip" data-insert-var="${esc(ch)}">${esc(ch)}</button>`).join("")}
+            </div>
+            <textarea class="textarea-input" id="tpl-body" rows="12" style="font-family:inherit;line-height:1.55;">${esc(tpl.body || "")}</textarea>
+          </div>
+          <div class="form-field full">
+            <label>Dòng kết / Nơi nhận</label>
+            <textarea class="textarea-input" id="tpl-footer" rows="2">${esc(tpl.footer || "")}</textarea>
+          </div>
+        </div>
+
+        <div class="form-actions" style="justify-content:space-between;">
+          <button type="button" class="btn btn-danger btn-sm" id="btn-reset-or-del-tpl">
+            ${isCustomContract ? "Xóa loại hợp đồng này" : "Khôi phục mẫu gốc"}
+          </button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-doc-tpl">Lưu mẫu mặc định</button>
+          </div>
+        </div>
+      </form>
+    `;
+
+    document.querySelectorAll("[data-tpl-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        activeKey = btn.dataset.tplTab;
+        renderManagerBody();
+      };
+    });
+
+    document.getElementById("btn-add-custom-contract-tpl").onclick = async () => {
+      const name = window.prompt("Nhập tên loại hợp đồng mới (VD: Hợp đồng Cộng tác viên, Hợp đồng Thời vụ):");
+      const cleanName = String(name || "").trim();
+      if (!cleanName) return;
+      const newKey = `contract_custom_${Date.now().toString(36)}`;
+      const base = getDefaultDocTemplate("contract_hdld");
+      const newTpl = {
+        ...base,
+        label: cleanName,
+        title: cleanName.toUpperCase(),
+      };
+      try {
+        const res = await api(`/api/doc-templates/${encodeURIComponent(newKey)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(newTpl),
+        });
+        if (res && res.templates) state.docTemplates = res.templates;
+        activeKey = newKey;
+        toast(`Đã thêm loại hợp đồng "${cleanName}"`, "success");
+        renderManagerBody();
+      } catch (err) {
+        toast(err.message || "Không thêm được loại hợp đồng mới", "error");
+      }
+    };
+
+    const bodyArea = document.getElementById("tpl-body");
+    document.querySelectorAll("[data-insert-var]").forEach((chip) => {
+      chip.onclick = () => {
+        const token = chip.dataset.insertVar;
+        const start = bodyArea.selectionStart || bodyArea.value.length;
+        const end = bodyArea.selectionEnd || start;
+        bodyArea.value = bodyArea.value.slice(0, start) + token + bodyArea.value.slice(end);
+        bodyArea.focus();
+        bodyArea.setSelectionRange(start + token.length, start + token.length);
+      };
+    });
+
+    document.getElementById("btn-reset-or-del-tpl").onclick = async () => {
+      const msg = isCustomContract
+        ? `Xóa vĩnh viễn loại hợp đồng "${tpl.label}"?`
+        : `Khôi phục "${tpl.label}" về mẫu chuẩn ban đầu?`;
+      if (!window.confirm(msg)) return;
+      try {
+        const res = await api(`/api/doc-templates/${encodeURIComponent(activeKey)}`, { method: "DELETE" });
+        if (res && res.templates) state.docTemplates = res.templates;
+        if (isCustomContract) activeKey = "contract_hdld";
+        toast(isCustomContract ? "Đã xóa loại hợp đồng" : "Đã khôi phục mẫu gốc", "info");
+        renderManagerBody();
+      } catch (err) {
+        toast(err.message || "Không thao tác được", "error");
+      }
+    };
+
+    document.getElementById("doc-tpl-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const btn = document.getElementById("btn-save-doc-tpl");
+      if (btn) { btn.disabled = true; btn.textContent = "Đang lưu..."; }
+      try {
+        const metaPayload = {
+          company_name: document.getElementById("tpl-meta-cname").value.trim(),
+          company_address: document.getElementById("tpl-meta-caddr").value.trim(),
+          director_name: document.getElementById("tpl-meta-director").value.trim(),
+          director_title: document.getElementById("tpl-meta-dtitle").value.trim(),
+        };
+        const tplPayload = {
+          label: document.getElementById("tpl-label").value.trim() || tpl.label,
+          title: document.getElementById("tpl-title").value.trim() || tpl.title,
+          subtitle: document.getElementById("tpl-subtitle").value.trim(),
+          legal_basis: document.getElementById("tpl-legal").value.trim(),
+          body: document.getElementById("tpl-body").value.trim(),
+          footer: document.getElementById("tpl-footer").value.trim(),
+          signer_title: document.getElementById("tpl-signer-title").value.trim(),
+        };
+        await api("/api/doc-templates/doc_meta", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(metaPayload),
+        });
+        const res = await api(`/api/doc-templates/${encodeURIComponent(activeKey)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(tplPayload),
+        });
+        if (res && res.templates) state.docTemplates = res.templates;
+        toast(`Đã lưu mẫu "${tplPayload.label}" thành công`, "success");
+        if (typeof onAfterSave === "function") {
+          await onAfterSave(activeKey);
+        } else {
+          renderManagerBody();
+        }
+      } catch (err) {
+        toast(err.message || "Không lưu được mẫu văn bản", "error");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Lưu mẫu mặc định"; }
+      }
+    };
+  }
+
+  openModal("Tùy chỉnh Mẫu Hợp đồng & Quyết định", `<div style="padding:20px;text-align:center;color:var(--text-muted)">Đang tải...</div>`, 920);
+  renderManagerBody();
+}
 
 async function renderContracts() {
   const rows = await api(`/api/contracts?status=${encodeURIComponent(state.contractStatusFilter)}`);
@@ -2422,14 +3000,20 @@ async function renderContracts() {
             ${["Đang hiệu lực", "Sắp hết hạn", "Đã hết hạn", "Đã thanh lý"].map((s) => `<option ${state.contractStatusFilter === s ? "selected" : ""}>${s}</option>`).join("")}
           </select>
         </div>
-        <button class="btn btn-primary" onclick="openContractForm()">
-          <span class="btn-icon">${icon("plus")}</span>
-          <span>Ký hợp đồng mới</span>
-        </button>
+        <div class="toolbar-group">
+          <button class="btn btn-sm" onclick="openDocTemplatesManagerModal('contract_hdld')">
+            <span class="btn-icon">${icon("book")}</span>
+            <span>Sửa mẫu HĐ &amp; QĐ</span>
+          </button>
+          <button class="btn btn-primary" onclick="openContractForm()">
+            <span class="btn-icon">${icon("plus")}</span>
+            <span>Ký hợp đồng mới</span>
+          </button>
+        </div>
       </div>
       ${
         rows.length === 0
-          ? renderEmptyState("fileText", "Chưa có hợp đồng lao động", "Tạo hợp đồng lao động cho nhân viên để hệ thống tự động theo dõi thời hạn và nhắc gia hạn.", `<button class="btn btn-primary" onclick="openContractForm()">Ký hợp đồng mới</button>`)
+          ? renderEmptyState("fileText", "Chưa có hợp đồng lao động", "Tạo hợp đồng lao động cho nhân viên để hệ thống tự động theo dõi thời hạn và nhắc gia hạn.", `<button class="btn" onclick="openDocTemplatesManagerModal('contract_hdld')">Tùy chỉnh mẫu HĐ &amp; QĐ</button><button class="btn btn-primary" onclick="openContractForm()">Ký hợp đồng mới</button>`)
           : `<div class="table-wrap">
               <table>
                 <thead>
@@ -2453,6 +3037,7 @@ async function renderContracts() {
                       <td>${statusBadge(c.status)}</td>
                       <td class="center" style="white-space:nowrap">
                         <button class="btn btn-xs" onclick="openPrintContractById(${c.id})">In HĐ</button>
+                        <button class="btn btn-xs" onclick="openEditContractById(${c.id})">Sửa</button>
                         ${c.status === "Sắp hết hạn" || c.status === "Đã hết hạn" ? `<button class="btn btn-xs btn-primary" onclick="openRenewContractModal(${c.id}, '${esc(c.full_name)}', ${c.salary})">Gia hạn</button>` : ""}
                         <button class="btn btn-xs btn-danger" onclick="deleteContract(${c.id})">Xóa</button>
                       </td>
@@ -2480,29 +3065,56 @@ async function deleteContract(id) {
   renderContracts();
 }
 
-function openContractForm(defaultEmpId = null, onSaved = null) {
+function openEditContractById(contractId, onSaved = null) {
+  const c = (state.contractMap || {})[contractId];
+  if (!c) {
+    toast("Không tìm thấy hợp đồng", "error");
+    return;
+  }
+  openContractForm(c.employee_id, onSaved, c);
+}
+
+function openContractForm(defaultEmpId = null, onSaved = null, existing = null) {
   if (!requireEmployeeOrNotify()) return;
-  const selEmp = state.employees.find((e) => e.id === Number(defaultEmpId));
-  openModal("Ký Hợp đồng lao động mới", `
+  const isEdit = Boolean(existing && existing.id);
+  const empIdVal = isEdit ? Number(existing.employee_id) : Number(defaultEmpId || 0);
+  const selEmp = state.employees.find((e) => e.id === empIdVal);
+  const today = new Date().toISOString().slice(0, 10);
+  const typeList = getContractTypeSuggestions();
+
+  openModal(isEdit ? `Chỉnh sửa Hợp đồng — ${existing.contract_no}` : "Ký Hợp đồng lao động mới", `
     <form id="contract-form">
       <div class="form-grid">
         <div class="form-field"><label>Nhân viên *</label>
-          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}" ${Number(defaultEmpId) === e.id ? "selected" : ""}>${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
+          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}" ${empIdVal === e.id ? "selected" : ""}>${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
         </div>
-        <div class="form-field"><label>Loại hợp đồng *</label>
-          <select class="select-input" name="contract_type">
-            <option>Đào tạo nghề</option><option>Thử việc</option><option selected>XĐTH 1 năm</option><option>XĐTH 3 năm</option><option>Không xác định thời hạn</option>
-          </select>
+        <div class="form-field">
+          <label>Số hợp đồng ${isEdit ? "*" : "(bỏ trống để tự sinh)"}</label>
+          <input class="text-input" name="contract_no" value="${esc(isEdit ? existing.contract_no : "")}" ${isEdit ? "required" : ""} placeholder="VD: HĐLĐ-2026/001"/>
         </div>
-        <div class="form-field"><label>Ngày ký</label><input type="date" class="text-input" name="signed_date" value="${new Date().toISOString().slice(0, 10)}"/></div>
-        <div class="form-field"><label>Ngày hiệu lực</label><input type="date" class="text-input" name="start_date" value="${new Date().toISOString().slice(0, 10)}"/></div>
-        <div class="form-field"><label>Ngày hết hạn (bỏ trống nếu KTH)</label><input type="date" class="text-input" name="end_date"/></div>
-        <div class="form-field"><label>Mức lương hợp đồng (VNĐ)</label><input type="number" class="text-input" name="salary" value="${selEmp ? Number(selEmp.base_salary || 9000000) : 9000000}"/></div>
-        <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes"/></div>
+        <div class="form-field">
+          <label>Loại hợp đồng * (chọn hoặc tự gõ loại mới)</label>
+          <input class="text-input" name="contract_type" list="contract-type-suggestions" required value="${esc(isEdit ? existing.contract_type : "XĐTH 1 năm")}" placeholder="Chọn hoặc nhập tên loại hợp đồng..."/>
+          <datalist id="contract-type-suggestions">
+            ${typeList.map((t) => `<option value="${esc(t)}"></option>`).join("")}
+          </datalist>
+        </div>
+        <div class="form-field"><label>Mức lương hợp đồng (VNĐ)</label><input type="number" class="text-input" name="salary" value="${isEdit ? Number(existing.salary || 0) : (selEmp ? Number(selEmp.base_salary || 9000000) : 9000000)}"/></div>
+        <div class="form-field"><label>Ngày ký</label><input type="date" class="text-input" name="signed_date" value="${esc(isEdit ? existing.signed_date : today)}"/></div>
+        <div class="form-field"><label>Ngày hiệu lực</label><input type="date" class="text-input" name="start_date" value="${esc(isEdit ? existing.start_date : today)}"/></div>
+        <div class="form-field"><label>Ngày hết hạn (bỏ trống nếu KTH)</label><input type="date" class="text-input" name="end_date" value="${esc(isEdit ? (existing.end_date || "") : "")}"/></div>
+        ${isEdit ? `
+          <div class="form-field"><label>Trạng thái</label>
+            <select class="select-input" name="status">
+              ${["Đang hiệu lực", "Sắp hết hạn", "Đã hết hạn", "Đã thanh lý"].map((st) => `<option ${existing.status === st ? "selected" : ""}>${st}</option>`).join("")}
+            </select>
+          </div>
+        ` : ""}
+        <div class="form-field full"><label>Ghi chú</label><input class="text-input" name="notes" value="${esc(isEdit ? (existing.notes || "") : "")}"/></div>
       </div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary">Lưu hợp đồng</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Lưu thay đổi" : "Lưu hợp đồng"}</button>
       </div>
     </form>
   `);
@@ -2510,15 +3122,25 @@ function openContractForm(defaultEmpId = null, onSaved = null) {
     ev.preventDefault();
     const body = Object.fromEntries(new FormData(ev.target).entries());
     body.employee_id = Number(body.employee_id);
-    body.salary = Number(body.salary);
-    await api("/api/contracts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    toast("Đã ký hợp đồng mới", "success");
-    closeModal();
-    await refreshGlobalState();
-    if (typeof onSaved === "function") {
-      await onSaved();
-    } else if (state.tab === "contracts") {
-      renderContracts();
+    body.salary = Number(body.salary || 0);
+    if (!body.contract_no) delete body.contract_no;
+    try {
+      if (isEdit) {
+        await api(`/api/contracts/${existing.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        toast("Đã cập nhật hợp đồng", "success");
+      } else {
+        await api("/api/contracts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        toast("Đã ký hợp đồng mới", "success");
+      }
+      closeModal();
+      await refreshGlobalState();
+      if (typeof onSaved === "function") {
+        await onSaved();
+      } else if (state.tab === "contracts") {
+        renderContracts();
+      }
+    } catch (err) {
+      toast(err.message || "Không lưu được hợp đồng", "error");
     }
   };
 }
@@ -2526,11 +3148,15 @@ function openContractForm(defaultEmpId = null, onSaved = null) {
 function openRenewContractModal(id, name, salary, onSaved = null) {
   const start = new Date().toISOString().slice(0, 10);
   const nextYear = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
+  const typeList = getContractTypeSuggestions();
   openModal(`Gia hạn hợp đồng — ${name}`, `
     <form id="renew-form">
       <div class="form-grid">
-        <div class="form-field"><label>Loại hợp đồng mới</label>
-          <select class="select-input" name="contract_type"><option>XĐTH 1 năm</option><option>XĐTH 3 năm</option><option>Không xác định thời hạn</option></select>
+        <div class="form-field"><label>Loại hợp đồng mới (chọn hoặc tự gõ)</label>
+          <input class="text-input" name="contract_type" list="renew-contract-type-list" value="XĐTH 1 năm" required/>
+          <datalist id="renew-contract-type-list">
+            ${typeList.map((t) => `<option value="${esc(t)}"></option>`).join("")}
+          </datalist>
         </div>
         <div class="form-field"><label>Mức lương mới (VNĐ)</label><input type="number" class="text-input" name="salary" value="${salary}"/></div>
         <div class="form-field"><label>Ngày bắt đầu</label><input type="date" class="text-input" name="start_date" value="${start}"/></div>
@@ -2583,18 +3209,18 @@ async function openPrintContractForEmployee(empId, forcedKind = "hdld") {
   const contracts = det.contracts || [];
   const matchByKind = (c) => {
     const low = String(c.contract_type || "").toLowerCase();
-    if (forcedKind === "dao_tao") return low.includes("đào tạo");
-    if (forcedKind === "thu_viec") return low.includes("thử việc");
+    if (forcedKind === "dao_tao" || forcedKind === "contract_dao_tao") return low.includes("đào tạo");
+    if (forcedKind === "thu_viec" || forcedKind === "contract_thu_viec") return low.includes("thử việc");
     return !low.includes("đào tạo") && !low.includes("thử việc");
   };
   const found = contracts.find(matchByKind) || contracts[0];
   const todayIso = new Date().toISOString().slice(0, 10);
   const startIso = (found && found.start_date) || e.join_date || todayIso;
   let defaultEnd = (found && found.end_date) || "";
-  if (!defaultEnd && startIso && forcedKind !== "dao_tao") {
+  if (!defaultEnd && startIso && forcedKind !== "dao_tao" && forcedKind !== "contract_dao_tao") {
     const d = new Date(startIso);
     if (!Number.isNaN(d.getTime())) {
-      if (forcedKind === "thu_viec") d.setMonth(d.getMonth() + 2);
+      if (forcedKind === "thu_viec" || forcedKind === "contract_thu_viec") d.setMonth(d.getMonth() + 2);
       else d.setFullYear(d.getFullYear() + 1);
       d.setDate(d.getDate() - 1);
       defaultEnd = d.toISOString().slice(0, 10);
@@ -2604,7 +3230,7 @@ async function openPrintContractForEmployee(empId, forcedKind = "hdld") {
     ? { ...found }
     : {
         contract_no: e.code || "",
-        contract_type: forcedKind === "dao_tao" ? "Đào tạo nghề" : (forcedKind === "thu_viec" ? "Thử việc" : "01 năm"),
+        contract_type: (forcedKind === "dao_tao" || forcedKind === "contract_dao_tao") ? "Đào tạo nghề" : ((forcedKind === "thu_viec" || forcedKind === "contract_thu_viec") ? "Thử việc" : "01 năm"),
         signed_date: startIso,
         start_date: startIso,
         end_date: defaultEnd,
@@ -2633,228 +3259,129 @@ function fmtContractTermLabel(rawType) {
   return s;
 }
 
-function openPrintContractModal(c, forcedKind = null) {
-  const comp = getCompanyInfo();
-  const ctLow = String(c.contract_type || "").toLowerCase();
-  const defaultKind = forcedKind || (ctLow.includes("đào tạo") ? "dao_tao" : (ctLow.includes("thử việc") ? "thu_viec" : "hdld"));
-  const companyAddr = comp.address || "...........................................................................";
-  const companyNameUpper = comp.name.toUpperCase();
-  const companyDirector = comp.director_name || "Tổng Giám đốc";
-  const initNo = c.emp_code || c.contract_no || "";
-  const initTerm = fmtContractTermLabel(c.contract_type || (defaultKind === "thu_viec" ? "Thử việc" : "01 năm"));
-  const initPos = c.position || "Nhân viên kinh doanh";
+async function openPrintContractModal(c, forcedKind = null) {
+  await ensureDocTemplatesLoaded();
+  const meta = getDocMeta();
+  const defaultTplKey = resolveContractTemplateKey(c.contract_type, forcedKind);
+  const allContractTpls = getAllContractTemplateEntries();
+  const initNo = c.contract_no || c.emp_code || "";
+  const initTerm = fmtContractTermLabel(c.contract_type || (defaultTplKey === "contract_thu_viec" ? "Thử việc" : "01 năm"));
+  const initPos = c.position || "Nhân viên";
   const initSal = Number(c.salary || 0);
   const initStart = c.start_date || "";
   const initEnd = c.end_date || "";
   const initSign = c.signed_date || c.start_date || new Date().toISOString().slice(0, 10);
 
   function buildContractHtml(opts) {
-    const { kind, docNo, termLabel, startIso, endIso, signIso, salaryNum, posName } = opts;
+    const { tplKey, docNo, termLabel, startIso, endIso, signIso, salaryNum, posName, companyName, companyAddr, directorName, directorTitle } = opts;
+    const tpl = getDocTemplate(tplKey);
     const numStr = fmtMoney(salaryNum || 0).replace(" ₫", "");
-    const title = kind === "dao_tao"
-      ? "HỢP ĐỒNG ĐÀO TẠO NGHỀ"
-      : (kind === "thu_viec" ? "THỎA THUẬN THỬ VIỆC" : "HỢP ĐỒNG LAO ĐỘNG");
-    const isDaoTao = kind === "dao_tao";
-    const isThuViec = kind === "thu_viec";
+    const isDaoTao = tplKey === "contract_dao_tao";
+    const vars = {
+      ho_ten: c.full_name || "",
+      ma_nv: c.emp_code || docNo || "",
+      ngay_sinh: fmtDocDateVn(c.dob),
+      cccd: c.cccd || "......................",
+      noi_cap_cccd: c.cccd_place || "....................",
+      ngay_cap_cccd: fmtDocDateVn(c.cccd_date),
+      dia_chi_nv: c.address || "...........................................................................",
+      chuc_danh: posName || "Nhân viên",
+      phong_ban: c.department || "",
+      so_hd: docNo || "............",
+      loai_hd: termLabel || tpl.label,
+      tu_ngay: fmtDocDateVn(startIso),
+      den_ngay: endIso ? fmtDocDateVn(endIso) : "Không xác định thời hạn",
+      den_ngay_text: endIso ? `đến ngày ${fmtDocDateVn(endIso)}` : "(Không xác định thời hạn)",
+      luong: numStr,
+      ngay_ky: fmtDocDateVn(signIso),
+      ten_cong_ty: companyName || meta.company_name,
+      dia_chi_cong_ty: companyAddr || "...........................................................................",
+      dai_dien: directorName || meta.director_name,
+      chuc_vu_dai_dien: directorTitle || meta.director_title,
+    };
 
-    const headerAndParties = `
-      <div style="text-align:center;margin-bottom:6px">
-        <div style="font-weight:700;font-size:14px">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
-        <div style="font-weight:700;text-decoration:underline;font-size:13.5px">Độc lập – Tự do – Hạnh phúc</div>
-        <h2 style="margin:12px 0 4px;font-size:17px;font-weight:700">${esc(title)}</h2>
-        <div style="font-size:13px;font-style:italic">Căn cứ Bộ luật lao động năm 2019</div>
-        <div style="font-size:13px;font-style:italic">Căn cứ vào các văn bản hướng dẫn thi hành của Bộ luật lao động hiện hành;</div>
-        <div style="text-align:right;margin-top:4px;font-size:13.5px">Số: &nbsp;<strong>${esc(docNo || "............")}</strong></div>
-      </div>
-
-      <table class="doc-kv-table">
-        <tr>
-          <td style="width:130px"><strong>BÊN A</strong></td>
-          <td style="width:14px">:</td>
-          <td colspan="3"><strong>${esc(companyNameUpper)}</strong></td>
-        </tr>
-        <tr>
-          <td>Địa chỉ</td>
-          <td>:</td>
-          <td colspan="3">${esc(companyAddr)}</td>
-        </tr>
-        <tr>
-          <td>Đại diện</td>
-          <td>:</td>
-          <td colspan="3"><strong>${esc(companyDirector.toUpperCase())}</strong></td>
-        </tr>
-        <tr>
-          <td>Chức vụ</td>
-          <td>:</td>
-          <td colspan="3">Tổng Giám đốc</td>
-        </tr>
-        <tr>
-          <td><strong>BÊN B</strong></td>
-          <td>:</td>
-          <td colspan="3">${isDaoTao ? "<strong>NGƯỜI ĐƯỢC ĐÀO TẠO</strong>" : ""}</td>
-        </tr>
-        <tr>
-          <td>Họ và Tên</td>
-          <td>:</td>
-          <td style="width:45%">ÔNG/BÀ : <strong>${esc(c.full_name || "")}</strong></td>
-          <td colspan="2">Mã nhân viên: <strong>${esc(c.emp_code || docNo || "")}</strong></td>
-        </tr>
-        <tr>
-          <td>Sinh ngày</td>
-          <td>:</td>
-          <td colspan="3">${esc(fmtDocDateVn(c.dob))}</td>
-        </tr>
-        <tr>
-          <td>HKTT</td>
-          <td>:</td>
-          <td colspan="3">${esc(c.address || "...........................................................................")}</td>
-        </tr>
-        <tr>
-          <td>CCCD số</td>
-          <td>:</td>
-          <td>${esc(c.cccd || "......................")}</td>
-          <td>Nơi cấp: ${esc(c.cccd_place || "....................")}</td>
-          <td>Cấp ngày: ${esc(fmtDocDateVn(c.cccd_date))}</td>
-        </tr>
-      </table>
-    `;
-
-    let bodyClauses = "";
-    if (isDaoTao) {
-      bodyClauses = `
-        <p style="margin-top:8px">Hai bên thống nhất ký kết Hợp đồng đào tạo nghề với các điều khoản sau đây:</p>
-        <p><strong>Điều 1: NGHỀ ĐÀO TẠO VÀ MỤC TIÊU</strong></p>
-        <p>1.1 Nghề/vị trí đào tạo: &nbsp;<strong>${esc(posName || "Nhân viên kinh doanh")}</strong><br/>
-          1.2 Thời gian: Từ ngày &nbsp;<strong>${esc(fmtDocDateVn(startIso))}</strong> &nbsp;&nbsp;đến ngày: &nbsp;<strong>${esc(fmtDocDateVn(endIso))}</strong><br/>
-          1.3 Địa điểm: Địa điểm đào tạo: Trụ sở, chi nhánh, showroom hoặc địa điểm khác do Bên A bố trí phù hợp với chương trình đào tạo.<br/>
-          1.4 Mục tiêu: Trang bị kiến thức sản phẩm, quy trình bán hàng và kỹ năng nghiệp vụ cần thiết để Bên B có thể đáp ứng yêu cầu của vị trí ${esc(posName || "nhân viên kinh doanh ô tô")}.<br/>
-          1.5 Nội dung đào tạo gồm:<br/>
-          - Kiến thức về Công ty, cơ cấu tổ chức, quy định nội bộ và quy trình phối hợp công việc;<br/>
-          - Kiến thức về dòng xe, thông số kỹ thuật, giá bán, chính sách bán hàng và chương trình khuyến mại;<br/>
-          - Kỹ năng tìm kiếm, tiếp cận, tư vấn và chăm sóc khách hàng;<br/>
-          - Quy trình lập báo giá, theo dõi giao dịch, phối hợp với các bộ phận liên quan và xử lý hồ sơ bán hàng;<br/>
-          - Kỹ năng giao tiếp, đàm phán, xử lý tình huống và quản lý dữ liệu khách hàng;<br/>
-          - Thực hành theo kế hoạch đào tạo, dưới sự hướng dẫn và giám sát của người phụ trách.<br/>
-          1.6 Kế hoạch đào tạo chi tiết và kết quả đánh giá từng giai đoạn được lập thành phụ lục kèm theo hợp đồng.</p>
-
-        <p><strong>Điều 2: KHOẢN HỖ TRỢ VÀ CHI PHÍ ĐÀO TẠO</strong></p>
-        <p><strong>2.1. Quyền lợi:</strong><br/>
-          2.1.1 Bên A hỗ trợ Bên B trong thời gian đào tạo với mức: &nbsp;<strong>${esc(numStr)} VNĐ/Tháng</strong><br/>
-          2.1.2 Hình thức trả : Trả qua tài khoản Ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng</p>
-        <p><strong>2.2. QUYỀN VÀ NGHĨA VỤ CỦA BÊN B</strong><br/>
-          2.2.1 Tham gia chương trình đào tạo đầy đủ, chủ động học tập và thực hành theo hướng dẫn.<br/>
-          2.2.2 Chấp hành các quy định hợp pháp liên quan đến chương trình đào tạo và an toàn tại nơi đào tạo.<br/>
-          2.2.3 Bảo quản tài sản, thiết bị, tài liệu được giao; hoàn trả tài sản, tài liệu theo yêu cầu hợp lý khi kết thúc đào tạo.<br/>
-          2.2.4 Bảo mật thông tin khách hàng, dữ liệu kinh doanh, giá bán, chính sách kinh doanh và thông tin nội bộ mà Bên B được tiếp cận.<br/>
-          2.2.5 Tham gia đánh giá kết quả đào tạo và phản hồi kịp thời các khó khăn phát sinh.<br/>
-          2.2.6 Thực hiện các nghĩa vụ khác theo hợp đồng và quy định pháp luật.</p>
-
-        <p><strong>Điều 3: QUYỀN VÀ NGHĨA VỤ CỦA BÊN A</strong></p>
-        <p>3.1 Tổ chức đào tạo theo mục tiêu, nội dung và kế hoạch đã thống nhất; bố trí người hướng dẫn phù hợp.<br/>
-          3.2 Cung cấp tài liệu và điều kiện cần thiết cho việc học tập, thực hành theo chương trình.<br/>
-          3.3 Chi trả khoản hỗ trợ, tiền lương và các khoản thuộc trách nhiệm của Bên A đúng thỏa thuận và quy định pháp luật.<br/>
-          3.4 Theo dõi, đánh giá kết quả đào tạo và thông báo cho Bên B về những nội dung cần cải thiện.<br/>
-          3.5 Hướng dẫn Bên B tuân thủ quy định về an toàn, bảo mật thông tin và bảo vệ dữ liệu khách hàng.<br/>
-          3.6 Thực hiện các nghĩa vụ khác theo hợp đồng và quy định pháp luật.</p>
-
-        <p><strong>Điều 4: CHẤM DỨT HỢP ĐỒNG</strong></p>
-        <p>4.1 Hợp đồng chấm dứt khi hoàn thành chương trình đào tạo, theo thỏa thuận bằng văn bản của hai bên, theo căn cứ pháp luật hoặc trong các trường hợp khác theo quy định pháp luật.<br/>
-          4.2 Khi chấm dứt hợp đồng, hai bên phối hợp đối chiếu các khoản còn tồn đọng, hoàn trả tài sản và tài liệu đã nhận (nếu có), giải quyết các nghĩa vụ theo thỏa thuận hợp pháp và quy định pháp luật.</p>
-
-        <p><strong>Điều 5. ĐIỀU KHOẢN THI HÀNH</strong></p>
-        <p>1. Hai bên cam kết thực hiện đúng các nội dung đã thỏa thuận. Mọi sửa đổi, bổ sung phải được lập thành văn bản và có xác nhận của hai bên.<br/>
-          2. Tranh chấp phát sinh được ưu tiên giải quyết thông qua thương lượng; nếu không đạt được thỏa thuận, các bên có quyền yêu cầu cơ quan có thẩm quyền giải quyết theo quy định pháp luật.<br/>
-          3. Hợp đồng được lập thành 02 bản có giá trị như nhau, mỗi bên giữ 01 bản.<br/>
-          4. Hợp đồng có hiệu lực từ ngày kí</p>
-      `;
-    } else {
-      const salLabel = isThuViec ? "Mức lương thử việc" : "Mức lương chính";
-      const termLine = isThuViec
-        ? `- Loại hợp đồng: &nbsp;Thử việc`
-        : `- Loại hợp đồng lao động: &nbsp;<strong>${esc(termLabel)}</strong>`;
-      const endDateHtml = endIso
-        ? `&nbsp;&nbsp;đến ngày: &nbsp;<strong>${esc(fmtDocDateVn(endIso))}</strong>`
-        : `&nbsp;&nbsp;(Không xác định thời hạn)`;
-      const terminationBlock = isThuViec
-        ? `- Chấm dứt thỏa thuận thử việc: Mỗi bên có quyền hủy bỏ thỏa thuận thử việc mà không cần báo trước và không phải bồi thường`
-        : `- Khi tiến hành đơn phương chấm dứt hợp đồng lao động, người lao động phải tuân thủ đúng quy định của pháp luật về thời hạn báo trước như sau:<br/>
-          + Thời hạn chấm dứt HĐLĐ theo Điều 36 Bộ luật lao động do hai bên thỏa thuận và theo quy định của pháp luật :<br/>
-          + Trường hợp còn lại khi người lao động muốn chấm dứt HĐLĐ thì phải báo trước cho người sử dụng lao động ít nhất 30 ngày đối với HĐLĐ xác định thời hạn và 45 ngày đối với HĐLĐ không xác định thời hạn. Nếu vi phạm quy định này, người lao động sẽ phải bồi thường cho người sử dụng lao động nửa tháng tiền lương theo HĐLĐ ; nếu vi phạm về thời hạn báo trước thì người lao động sẽ phải bồi thường cả tiền lương những ngày không báo trước; ngoài ra phải hoàn trả chi phí đào tạo (nếu có).`;
-
-      bodyClauses = `
-        <p style="margin-top:8px">Thoả thuận ký kết Hợp đồng lao động và cam kết làm đúng những điều khoản sau đây:</p>
-
-        <p><strong>Điều 1: Thời hạn và công việc theo hợp đồng</strong></p>
-        <p>${termLine}<br/>
-          - Từ ngày : &nbsp;<strong>${esc(fmtDocDateVn(startIso))}</strong>${endDateHtml}<br/>
-          - Địa điểm làm việc (4): ${esc(companyAddr)}<br/>
-          * Chức danh công việc: &nbsp;<strong>${esc(posName || "Nhân viên")}</strong><br/>
-          * Công việc phải làm: theo sự phân công của Công ty</p>
-
-        <p><strong>Điều 2: Chế độ làm việc</strong></p>
-        <p>- Thời giờ làm việc: 48 giờ/tuần ( theo lịch điều động của công ty )<br/>
-          - Sáng làm việc từ: 08h00 đến 12h00.<br/>
-          - Chiều làm việc từ: 13h00 đến 17h00<br/>
-          - Chiều thứ 7 hàng tuần làm việc từ: 13h00 -16h00<br/>
-          * Được cấp phát đồng phục, đồ bảo hộ lao động:<br/>
-          * Phụ nữ mang thai từ tháng thứ 7 trở đi hoặc phụ nữ đang nuôi con dưới 12 tháng tuổi, thời gian làm việc sẽ được rút ngắn 1 giờ nhưng vẫn được hưởng nguyên lương và không phải tăng ca;<br/>
-          - Điều kiện an toàn và vệ sinh lao động tại nơi làm việc theo quy định hiện hành của Nhà nước.</p>
-
-        <p><strong>Điều 3: Nghĩa vụ và quyền lợi của người lao động</strong></p>
-        <p><strong>1. Quyền lợi:</strong><br/>
-          - ${salLabel} : &nbsp;<strong>${esc(numStr)} VNĐ/Tháng</strong><br/>
-          - Hình thức trả lương: Trả lương qua tài khoản Ngân hàng hoặc tiền mặt vào ngày 10 hàng tháng<br/>
-          - Tiền lương của mỗi cá nhân phải được bảo mật, nếu không cá nhân phải tự chịu trách nhiệm.<br/>
-          - Tiền thưởng, chế độ phúc lợi: Theo quy định của công ty<br/>
-          - Chế độ nâng lương: Theo quy định của công ty<br/>
-          - Được trang các dụng cụ lao động gồm: Các dụng cụ cần thiết để làm việc<br/>
-          - Chế độ nghỉ ngơi:<br/>
-          * Nghỉ trong thời gian làm việc:<br/>
-          - Thời gian nghỉ: Nghỉ giữa giờ từ 12h00 đến 13h00, nghỉ giải lao từ 10h đến 10h10’ và 15h đến 15h10<br/>
-          * Nghỉ hàng tuần, phép năm, lễ, tết … : Theo quy định hiện hành của pháp luật lao động và theo quy định của công ty.<br/>
-          - Bảo hiểm xã hội , bảo hiểm y tế , bảo hiểm thất nghiệp (10): Theo quy định của nhà nước<br/>
-          - Chế độ đào tạo (11): Theo quy định của công ty.<br/>
-          - Những thỏa thuận khác (12): Theo quy định của công ty.</p>
-
-        <p><strong>2. Nghĩa vụ:</strong><br/>
-          - Hoàn thành những công việc đã cam kết trong hợp đồng lao động.<br/>
-          - Chấp hành lệnh điều hành sản xuất – kinh doanh, nội quy kỷ luật lao động, an toàn lao động …<br/>
-          - Bồi thường vi phạm và vật chất (13): Theo quy định của công ty.<br/>
-          ${terminationBlock}</p>
-
-        <p><strong>Điều 4: Nghĩa vụ và quyền hạn của người sử dụng lao động</strong></p>
-        <p><strong>1. Nghĩa vụ:</strong><br/>
-          - Bảo đảm việc làm và thực hiện đầy đủ những điều đã cam kết trong hợp đồng lao động.<br/>
-          - Thanh toán đầy đủ, đúng thời hạn các chế độ, quyền lợi cho người lao động theo hợp đồng lao động, thỏa ước lao động tập thể</p>
-        <p><strong>2. Quyền hạn:</strong><br/>
-          - Điều hành người lao động hoàn thành công việc theo hợp đồng (bố trí, điều chuyển, tạm ngừng việc … )<br/>
-          - Tạm hoãn, chấm dứt hợp đồng lao động, kỷ luật người lao động theo quy định của pháp luật, thỏa ước lao động tập thể và nội quy của doanh nghiệp</p>
-
-        <p><strong>Điều 5: Điều khoản thi hành</strong></p>
-        <p>- Những vấn đề về lao động không ghi trong hợp đồng lao động này thì áp dụng quy định của thỏa ước tập thể, trường hợp chưa có thỏa ước tập thể thì áp dung quy định của pháp luật lao động.<br/>
-          - Hợp đồng lao động làm thành 02 bản có giá trị ngang nhau, mỗi bên giữ 01 bản và có hiệu lực từ ngày ký kết<br/>
-          - Khi hai bên ký kết phụ lục hợp đồng lao động thì nội dung của phụ lục hợp đồng lao động cũng có giá trị như các nội dung của bản hợp đồng lao động này.<br/>
-          - Khi hết thời hạn hợp đồng, nếu hai bên không có thỏa thuận chấm dứt quan hệ lao động và người lao động tiếp tục làm việc thì hai bên tiếp tục thực hiện quan hệ lao động theo quy định của pháp luật hiện hành.</p>
-      `;
-    }
+    const legalHtml = renderDocTemplateText(tpl.legal_basis || "", vars, { inlineLines: true });
+    const subtitleHtml = tpl.subtitle ? `<div style="font-size:13px;margin-top:2px">${renderDocTemplateText(tpl.subtitle, vars, { inlineLines: true })}</div>` : "";
+    const bodyClauses = renderDocTemplateText(tpl.body || "", vars);
+    const footerHtml = renderDocTemplateText(tpl.footer || "", vars, { inlineLines: true });
 
     return `
-      <div class="doc-print-sheet" id="print-area">
-        ${headerAndParties}
+      <div class="doc-print-sheet" id="print-area" contenteditable="true" spellcheck="false">
+        <div style="text-align:center;margin-bottom:6px">
+          <div style="font-weight:700;font-size:14px">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+          <div style="font-weight:700;text-decoration:underline;font-size:13.5px">Độc lập – Tự do – Hạnh phúc</div>
+          <h2 style="margin:12px 0 4px;font-size:17px;font-weight:700">${esc(tpl.title)}</h2>
+          ${subtitleHtml}
+          ${legalHtml ? `<div style="font-size:13px;font-style:italic">${legalHtml}</div>` : ""}
+          <div style="text-align:right;margin-top:4px;font-size:13.5px">Số: &nbsp;<strong>${esc(vars.so_hd)}</strong></div>
+        </div>
+
+        <table class="doc-kv-table">
+          <tr>
+            <td style="width:130px"><strong>BÊN A</strong></td>
+            <td style="width:14px">:</td>
+            <td colspan="3"><strong>${esc(vars.ten_cong_ty.toUpperCase())}</strong></td>
+          </tr>
+          <tr>
+            <td>Địa chỉ</td>
+            <td>:</td>
+            <td colspan="3">${esc(vars.dia_chi_cong_ty)}</td>
+          </tr>
+          <tr>
+            <td>Đại diện</td>
+            <td>:</td>
+            <td colspan="3"><strong>${esc(vars.dai_dien.toUpperCase())}</strong></td>
+          </tr>
+          <tr>
+            <td>Chức vụ</td>
+            <td>:</td>
+            <td colspan="3">${esc(vars.chuc_vu_dai_dien)}</td>
+          </tr>
+          <tr>
+            <td><strong>BÊN B</strong></td>
+            <td>:</td>
+            <td colspan="3">${isDaoTao ? "<strong>NGƯỜI ĐƯỢC ĐÀO TẠO</strong>" : ""}</td>
+          </tr>
+          <tr>
+            <td>Họ và Tên</td>
+            <td>:</td>
+            <td style="width:45%">ÔNG/BÀ : <strong>${esc(vars.ho_ten)}</strong></td>
+            <td colspan="2">Mã nhân viên: <strong>${esc(vars.ma_nv)}</strong></td>
+          </tr>
+          <tr>
+            <td>Sinh ngày</td>
+            <td>:</td>
+            <td colspan="3">${esc(vars.ngay_sinh)}</td>
+          </tr>
+          <tr>
+            <td>HKTT</td>
+            <td>:</td>
+            <td colspan="3">${esc(vars.dia_chi_nv)}</td>
+          </tr>
+          <tr>
+            <td>CCCD số</td>
+            <td>:</td>
+            <td>${esc(vars.cccd)}</td>
+            <td>Nơi cấp: ${esc(vars.noi_cap_cccd)}</td>
+            <td>Cấp ngày: ${esc(vars.ngay_cap_cccd)}</td>
+          </tr>
+        </table>
+
         ${bodyClauses}
-        <p style="margin-top:12px">Hợp đồng này làm tại ${esc(comp.name)}, vào ngày: &nbsp;<strong>${esc(fmtDocDateVn(signIso))}</strong></p>
+
+        ${footerHtml ? `<p style="margin-top:12px">${footerHtml}</p>` : ""}
         <div class="doc-print-sign">
           <div>
-            <strong>NGƯỜI LAO ĐỘNG</strong><br/>
+            <strong>${isDaoTao ? "NGƯỜI ĐƯỢC ĐÀO TẠO" : "NGƯỜI LAO ĐỘNG"}</strong><br/>
             <span style="font-size:12.5px">(Ký tên)</span>
             <div style="height:64px"></div>
-            <strong>${esc(c.full_name || "")}</strong>
+            <strong>${esc(vars.ho_ten)}</strong>
           </div>
           <div>
-            <strong>NGƯỜI SỬ DỤNG LAO ĐỘNG</strong><br/>
+            <strong>${esc(tpl.signer_title || "NGƯỜI SỬ DỤNG LAO ĐỘNG")}</strong><br/>
             <span style="font-size:12.5px">(Ký tên, đóng dấu)</span>
             <div style="height:64px"></div>
-            <strong>${esc(companyDirector)}</strong>
+            <strong>${esc(vars.dai_dien)}</strong>
           </div>
         </div>
       </div>
@@ -2862,7 +3389,7 @@ function openPrintContractModal(c, forcedKind = null) {
   }
 
   const getOpts = () => ({
-    kind: document.getElementById("print-contract-kind").value,
+    tplKey: document.getElementById("print-contract-kind").value,
     docNo: document.getElementById("pc-no").value.trim(),
     termLabel: document.getElementById("pc-term").value.trim(),
     startIso: document.getElementById("pc-start").value.trim(),
@@ -2870,18 +3397,20 @@ function openPrintContractModal(c, forcedKind = null) {
     signIso: document.getElementById("pc-sign").value.trim(),
     salaryNum: Number(document.getElementById("pc-salary").value || 0),
     posName: document.getElementById("pc-pos").value.trim(),
+    companyName: document.getElementById("pc-cname").value.trim(),
+    companyAddr: document.getElementById("pc-caddr").value.trim(),
+    directorName: document.getElementById("pc-director").value.trim(),
+    directorTitle: document.getElementById("pc-dtitle").value.trim(),
   });
 
   openModal(
     `In Hợp đồng — ${c.full_name}`,
     `
-      <div class="no-print form-grid" style="margin-bottom:12px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
+      <div class="no-print form-grid" style="margin-bottom:10px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
         <div class="form-field">
-          <label>Mẫu hợp đồng chuẩn</label>
+          <label>Mẫu hợp đồng</label>
           <select id="print-contract-kind" class="select-input">
-            <option value="hdld" ${defaultKind === "hdld" ? "selected" : ""}>Hợp đồng Lao động</option>
-            <option value="thu_viec" ${defaultKind === "thu_viec" ? "selected" : ""}>Thỏa thuận Thử việc</option>
-            <option value="dao_tao" ${defaultKind === "dao_tao" ? "selected" : ""}>Hợp đồng Đào tạo nghề</option>
+            ${allContractTpls.map((t) => `<option value="${esc(t.key)}" ${t.key === defaultTplKey ? "selected" : ""}>${esc(t.label)}</option>`).join("")}
           </select>
         </div>
         <div class="form-field"><label>Số HĐ / Mã NV</label><input id="pc-no" class="text-input" value="${esc(initNo)}"/></div>
@@ -2891,15 +3420,25 @@ function openPrintContractModal(c, forcedKind = null) {
         <div class="form-field"><label>Đến ngày (trống nếu KTH)</label><input id="pc-end" type="date" class="text-input" value="${esc(initEnd)}"/></div>
         <div class="form-field"><label>Mức lương / Hỗ trợ (VNĐ)</label><input id="pc-salary" type="number" class="text-input" value="${initSal}"/></div>
         <div class="form-field"><label>Ngày ký hợp đồng</label><input id="pc-sign" type="date" class="text-input" value="${esc(initSign)}"/></div>
-        <div class="form-field full" style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
-          <button type="button" class="btn btn-primary btn-sm" onclick="printPayslip()">
+        <div class="form-field"><label>Tên công ty (Bên A)</label><input id="pc-cname" class="text-input" value="${esc(meta.company_name)}"/></div>
+        <div class="form-field"><label>Địa chỉ Bên A</label><input id="pc-caddr" class="text-input" value="${esc(meta.company_address)}" placeholder="Nhập địa chỉ công ty..."/></div>
+        <div class="form-field"><label>Người đại diện ký</label><input id="pc-director" class="text-input" value="${esc(meta.director_name)}"/></div>
+        <div class="form-field"><label>Chức vụ đại diện</label><input id="pc-dtitle" class="text-input" value="${esc(meta.director_title)}"/></div>
+      </div>
+
+      <div class="no-print doc-edit-tip">
+        <span><strong>Mẹo:</strong> Bấm trực tiếp vào bất kỳ dòng chữ nào trên tờ hợp đồng bên dưới để sửa tự do trước khi in, hoặc bấm <strong>Sửa mẫu mặc định</strong> để lưu lại dùng lâu dài.</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-xs" id="btn-edit-contract-tpl">Sửa mẫu mặc định</button>
+          <button type="button" class="btn btn-primary btn-xs" onclick="printPayslip()">
             <span class="btn-icon">${icon("printer")}</span>
             <span>In Hợp đồng / Lưu PDF</span>
           </button>
         </div>
       </div>
+
       <div id="print-contract-preview">${buildContractHtml({
-        kind: defaultKind,
+        tplKey: defaultTplKey,
         docNo: initNo,
         termLabel: initTerm,
         startIso: initStart,
@@ -2907,6 +3446,10 @@ function openPrintContractModal(c, forcedKind = null) {
         signIso: initSign,
         salaryNum: initSal,
         posName: initPos,
+        companyName: meta.company_name,
+        companyAddr: meta.company_address,
+        directorName: meta.director_name,
+        directorTitle: meta.director_title,
       })}</div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Đóng</button>
@@ -2916,16 +3459,24 @@ function openPrintContractModal(c, forcedKind = null) {
         </button>
       </div>
     `,
-    900
+    920
   );
 
-  ["print-contract-kind", "pc-no", "pc-term", "pc-pos", "pc-start", "pc-end", "pc-salary", "pc-sign"].forEach((id) => {
+  ["print-contract-kind", "pc-no", "pc-term", "pc-pos", "pc-start", "pc-end", "pc-salary", "pc-sign", "pc-cname", "pc-caddr", "pc-director", "pc-dtitle"].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.addEventListener(id === "print-contract-kind" ? "change" : "input", () => {
       document.getElementById("print-contract-preview").innerHTML = buildContractHtml(getOpts());
     });
   });
+
+  const editTplBtn = document.getElementById("btn-edit-contract-tpl");
+  if (editTplBtn) {
+    editTplBtn.onclick = () => {
+      const curKey = document.getElementById("print-contract-kind").value;
+      openDocTemplatesManagerModal(curKey, (savedKey) => openPrintContractModal(c, savedKey));
+    };
+  }
 }
 
 async function openPrintResignationByEmpId(empId, opts = {}) {
@@ -2962,6 +3513,8 @@ function openPrintResignationByRequestId(reqId) {
 }
 
 async function openPrintResignationModal(emp, opts = {}) {
+  await ensureDocTemplatesLoaded();
+  const meta = getDocMeta();
   const todayIso = new Date().toISOString().slice(0, 10);
   const effIso = opts.effectiveDate || todayIso;
   const signInitIso = opts.signDate || effIso || todayIso;
@@ -2986,78 +3539,63 @@ async function openPrintResignationModal(emp, opts = {}) {
   let manualDocNo = false;
 
   function renderDecHtml(fields) {
-    const comp = getCompanyInfo();
-    const { docNo, signIso, effDateIso, reasonTxt, fullName, dobVal, cccdVal, posVal, deptVal } = fields;
+    const tpl = getDocTemplate("resignation");
+    const { docNo, signIso, effDateIso, reasonTxt, fullName, dobVal, cccdVal, posVal, deptVal, companyName, directorName, directorTitle } = fields;
     const sm = String(signIso || todayIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     const signLine = sm ? `Ngày ${sm[3]} tháng ${sm[2]} năm ${sm[1]}.` : "Ngày ..... tháng ..... năm .......";
+    const vars = {
+      ho_ten: fullName || "",
+      ngay_sinh: fmtDocDateVn(dobVal),
+      cccd: cccdVal || "....................",
+      chuc_danh: posVal || "",
+      phong_ban: deptVal || "",
+      so_qd: docNo || "",
+      ngay_nghi: fmtDocDateVn(effDateIso),
+      ly_do: reasonTxt || "",
+      ngay_ky: fmtDocDateVn(signIso),
+      ten_cong_ty: companyName || meta.company_name,
+      dai_dien: directorName || meta.director_name,
+      chuc_vu_dai_dien: directorTitle || meta.director_title,
+    };
+    const subHtml = tpl.subtitle ? renderDocTemplateText(tpl.subtitle, vars, { inlineLines: true }) : "";
+    const legalHtml = renderDocTemplateText(tpl.legal_basis || "", vars, { inlineLines: true });
+    const bodyHtml = renderDocTemplateText(tpl.body || "", vars);
+    const footerHtml = renderDocTemplateText(tpl.footer || "", vars, { inlineLines: true });
+
     return `
-      <div class="doc-print-sheet" id="print-area">
+      <div class="doc-print-sheet" id="print-area" contenteditable="true" spellcheck="false">
         <div class="doc-print-header">
           <div>
-            <strong>${esc(comp.name.toUpperCase())}</strong><br/>
-            <div style="margin-top:18px">Số: &nbsp;<strong>${esc(docNo)}</strong></div>
+            <strong>${esc(vars.ten_cong_ty.toUpperCase())}</strong><br/>
+            <div style="margin-top:18px">Số: &nbsp;<strong>${esc(vars.so_qd)}</strong></div>
           </div>
           <div>
             <strong>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</strong><br/>
-            <span style="font-size:12px">SOCIALIST REPUBLIC OF VIETNAM</span><br/>
             <strong>Độc lập - Tự do - Hạnh phúc</strong><br/>
-            <span style="font-size:12px">Independence – Freedom-Happiness</span><br/>
             <span>-------------------------</span><br/>
             <em>${esc(signLine)}</em>
           </div>
         </div>
 
         <div style="text-align:center;margin:16px 0 14px">
-          <h2 style="font-size:17px;font-weight:700">QUYẾT ĐỊNH/ DECISION</h2>
-          <div><strong>V/v: Nghỉ việc của nhân viên</strong></div>
-          <div style="font-style:italic;font-size:12.5px">Rev: Resignation of employees</div>
+          <h2 style="font-size:17px;font-weight:700">${esc(tpl.title)}</h2>
+          ${subHtml ? `<div style="margin-top:3px;font-weight:600">${subHtml}</div>` : ""}
         </div>
 
-        <p style="margin:6px 0">- Căn cứ chức năng nhiệm vụ và quyền hạn của Tổng Giám đốc ${esc(comp.name)}<br/>
-          <em style="padding-left:14px">Pursuant to the functions and duties of Director;</em><br/>
-          - Căn cứ quy trình nghỉ việc của công ty;<br/>
-          <em style="padding-left:14px">Based on the regulation process;</em><br/>
-          - Căn cứ vào đơn xin nghỉ việc;<br/>
-          <em style="padding-left:14px">Based on the resignation dossier;</em></p>
+        ${legalHtml ? `<p style="margin:6px 0">${legalHtml}</p>` : ""}
 
-        <div style="text-align:center;margin:12px 0;font-weight:700;font-size:14.5px">QUYẾT ĐỊNH/ DECIDES</div>
+        <div style="text-align:center;margin:12px 0;font-weight:700;font-size:14.5px">QUYẾT ĐỊNH</div>
 
-        <table class="doc-kv-table" style="margin-bottom:10px">
-          <tr>
-            <td style="width:54%"><strong>Điều 1:</strong> Nay quyết định cho Ông/bà: &nbsp;<strong>${esc(fullName)}</strong></td>
-            <td style="width:46%">Ngày sinh/Date of birth: &nbsp;<strong>${esc(fmtDocDateVn(dobVal))}</strong></td>
-          </tr>
-          <tr>
-            <td><em>Article 1. Approve for: &nbsp;${esc(fullName)}</em></td>
-            <td>CMTND/ID: &nbsp;<strong>${esc(cccdVal || "....................")}</strong></td>
-          </tr>
-          <tr>
-            <td>Chức danh/Position: &nbsp;<strong>${esc(posVal || "")}</strong></td>
-            <td>Bộ phận/Department: &nbsp;<strong>${esc(deptVal || "")}</strong></td>
-          </tr>
-          <tr>
-            <td>Được nghỉ việc kể từ ngày/Shall be terminated from: &nbsp;<strong>${esc(fmtDocDateVn(effDateIso))}</strong></td>
-            <td>Lí do: &nbsp;<strong>${esc(reasonTxt)}</strong></td>
-          </tr>
-        </table>
-
-        <p><strong>Điều 2:</strong> Quyết định này có hiệu lực kể từ ngày ký<br/>
-          <em>Article 2. This Decision shall be enforced from the date of signing</em></p>
-
-        <p><strong>Điều 3:</strong> Các ông/bà Phòng Nhân sự, Phòng Tài chính Kế toán căn cứ quyết định thi hành.<br/>
-          <em>Article 3. Mr/Ms The Human Resource Department and Finance – Accounting Office shall be responsible to implement this Decision.</em></p>
+        ${bodyHtml}
 
         <div class="doc-print-sign" style="margin-top:26px">
           <div style="text-align:left;font-size:12.5px">
-            <strong>Nơi nhận:</strong><br/>
-            - Như điều 3/As Article 3;<br/>
-            - Lưu VT/Save VT
+            ${footerHtml}
           </div>
           <div>
-            <strong>TỔNG GIÁM ĐỐC</strong><br/>
-            <span style="font-size:12px">DIRECTOR</span>
+            <strong>${esc((tpl.signer_title || vars.chuc_vu_dai_dien || "TỔNG GIÁM ĐỐC").toUpperCase())}</strong>
             <div style="height:64px"></div>
-            <strong>${esc(comp.director_name || "Tổng Giám đốc")}</strong>
+            <strong>${esc(vars.dai_dien)}</strong>
           </div>
         </div>
       </div>
@@ -3074,22 +3612,15 @@ async function openPrintResignationModal(emp, opts = {}) {
     cccdVal: emp.cccd || "",
     posVal: emp.position || "",
     deptVal: emp.department || "",
+    companyName: meta.company_name,
+    directorName: meta.director_name,
+    directorTitle: meta.director_title,
   };
 
   openModal(
     `Quyết định thôi việc — ${emp.full_name}`,
     `
-      <div class="no-print" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
-        <div style="font-size:12.5px;color:var(--text-secondary)">
-          Thông tin nhân viên <strong>${esc(emp.full_name)}</strong> đã được tự động điền đầy đủ theo mẫu chuẩn. Kiểm tra nhanh và bấm nút in.
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" onclick="printPayslip()">
-          <span class="btn-icon">${icon("printer")}</span>
-          <span>In Quyết định thôi việc</span>
-        </button>
-      </div>
-
-      <div class="no-print form-grid" style="margin-bottom:12px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
+      <div class="no-print form-grid" style="margin-bottom:10px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
         <div class="form-field"><label>Số Quyết định</label><input id="qdtv-no" class="text-input" value="${esc(defaultNo)}"/></div>
         <div class="form-field"><label>Ngày ký</label><input id="qdtv-sign" type="date" class="text-input" value="${esc(signInitIso)}"/></div>
         <div class="form-field"><label>Nghỉ việc từ ngày</label><input id="qdtv-eff" type="date" class="text-input" value="${esc(effIso)}"/></div>
@@ -3098,6 +3629,20 @@ async function openPrintResignationModal(emp, opts = {}) {
         <div class="form-field"><label>CMTND / CCCD</label><input id="qdtv-cccd" class="text-input" value="${esc(emp.cccd || "")}"/></div>
         <div class="form-field"><label>Chức danh</label><input id="qdtv-pos" class="text-input" value="${esc(emp.position || "")}"/></div>
         <div class="form-field"><label>Bộ phận</label><input id="qdtv-dept" class="text-input" value="${esc(emp.department || "")}"/></div>
+        <div class="form-field"><label>Tên công ty</label><input id="qdtv-cname" class="text-input" value="${esc(meta.company_name)}"/></div>
+        <div class="form-field"><label>Người ký quyết định</label><input id="qdtv-director" class="text-input" value="${esc(meta.director_name)}"/></div>
+        <div class="form-field"><label>Chức danh người ký</label><input id="qdtv-dtitle" class="text-input" value="${esc(meta.director_title)}"/></div>
+      </div>
+
+      <div class="no-print doc-edit-tip">
+        <span><strong>Mẹo:</strong> Bạn có thể bấm trực tiếp vào bất kỳ dòng nào trên tờ Quyết định bên dưới để sửa nhanh trước khi in, hoặc bấm <strong>Sửa mẫu QĐ mặc định</strong> để lưu dùng chung.</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-xs" id="btn-edit-resig-tpl">Sửa mẫu QĐ mặc định</button>
+          <button type="button" class="btn btn-primary btn-xs" onclick="printPayslip()">
+            <span class="btn-icon">${icon("printer")}</span>
+            <span>In Quyết định thôi việc</span>
+          </button>
+        </div>
       </div>
 
       <div id="qdtv-preview">${renderDecHtml(initFields)}</div>
@@ -3169,6 +3714,9 @@ GmailApp.sendEmail(data.to, data.subject, data.text || "", opts);</div>
       cccdVal: document.getElementById("qdtv-cccd").value,
       posVal: document.getElementById("qdtv-pos").value,
       deptVal: document.getElementById("qdtv-dept").value,
+      companyName: document.getElementById("qdtv-cname").value,
+      directorName: document.getElementById("qdtv-director").value,
+      directorTitle: document.getElementById("qdtv-dtitle").value,
     };
   }
 
@@ -3314,11 +3862,20 @@ GmailApp.sendEmail(data.to, data.subject, data.text || "", opts);</div>
     }
     document.getElementById("qdtv-preview").innerHTML = renderDecHtml(readResigFields());
   });
-  ["qdtv-sign", "qdtv-reason", "qdtv-dob", "qdtv-cccd", "qdtv-pos", "qdtv-dept"].forEach((id) => {
-    document.getElementById(id).addEventListener("input", () => {
+  ["qdtv-sign", "qdtv-reason", "qdtv-dob", "qdtv-cccd", "qdtv-pos", "qdtv-dept", "qdtv-cname", "qdtv-director", "qdtv-dtitle"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", () => {
       document.getElementById("qdtv-preview").innerHTML = renderDecHtml(readResigFields());
     });
   });
+
+  const editResigBtn = document.getElementById("btn-edit-resig-tpl");
+  if (editResigBtn) {
+    editResigBtn.onclick = () => {
+      openDocTemplatesManagerModal("resignation", () => openPrintResignationModal(emp, opts));
+    };
+  }
 
   document.getElementById("btn-send-qdtv-email").onclick = async () => {
     const toEmail = document.getElementById("qdtv-email").value.trim();
@@ -3968,11 +4525,11 @@ async function renderKpi() {
         ${renderEmptyState(
           "award",
           `Chưa có dữ liệu KPI ${fmtMonthLabel(state.month)}`,
-          "Import file CSV bảng xếp hạng KPI theo chuẩn mẫu, tải file CSV mẫu hoặc khởi tạo từ danh sách nhân sự.",
+          "Tải lên file Excel (.xlsx, .xls) hoặc CSV bảng đánh giá KPI, tải file mẫu Excel hoặc khởi tạo trực tiếp từ danh sách nhân sự.",
           `
-            <button class="btn btn-primary" onclick="openKpiImportModal()">Import CSV KPI</button>
+            <button class="btn btn-primary" onclick="openKpiImportModal()">Nhập Excel / CSV</button>
             <button class="btn" onclick="initKpiMonth()">Khởi tạo từ danh sách NV</button>
-            <a class="btn" href="/api/kpi/template-csv?month=${encodeURIComponent(state.month)}">Tải CSV mẫu</a>
+            <button class="btn" onclick="downloadKpiTemplateXlsx('flat')">Tải mẫu Excel</button>
           `
         )}
       </div>
@@ -4133,9 +4690,9 @@ async function renderKpi() {
         </button>
         <button class="btn btn-sm" onclick="openKpiImportModal()">
           <span class="btn-icon">${icon("upload")}</span>
-          <span>Import CSV</span>
+          <span>Nhập Excel / CSV</span>
         </button>
-        ${records.length > 0 ? `<a class="btn btn-sm" href="/api/kpi/export-csv?month=${encodeURIComponent(state.month)}"><span class="btn-icon">${icon("download")}</span><span>Xuất CSV</span></a>` : ""}
+        ${records.length > 0 ? `<button class="btn btn-sm" onclick="exportKpiXlsx()"><span class="btn-icon">${icon("download")}</span><span>Xuất Excel</span></button>` : ""}
         <button class="btn btn-sm" onclick="openInitKpiPeriodModal()">Tạo kỳ mới</button>
         <button class="btn btn-sm btn-primary" onclick="openAddKpiEmployeeModal()">
           <span class="btn-icon">${icon("plus")}</span>
@@ -4380,33 +4937,759 @@ function openAddKpiEmployeeModal() {
   };
 }
 
+function formatFileSizeBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+const KPI_CRITERIA_META = [
+  { key: "c1_sales", short: "1. Doanh số (30đ)", max: 30, name: "Doanh số - Số HĐ ký mới trong tháng, cọc ít nhất 10 triệu", method: "Mỗi chỉ tiêu không hoàn thành trừ theo tỷ lệ 30 điểm / tổng chỉ tiêu", evaluator: "PKD - Data CRM" },
+  { key: "c2_care", short: "2. Chăm sóc KH (5đ)", max: 5, name: "Chăm sóc KH - Đảm bảo liên hệ chăm sóc KH định kỳ đầy đủ theo định hướng của công ty", method: "KH đừng quên cuối mỗi tuần được đưa về 0, mỗi tuần còn KH đừng quên - 1 điểm", evaluator: "PKD - Data CRM" },
+  { key: "c3_info", short: "3. Khai thác TT (10đ)", max: 10, name: "Khai thác thông tin - Số lượng thông tin KH quan tâm sản phẩm khai thác được trong tháng", method: "Tính điểm theo số thông tin đưa về/30, tối đa 10 điểm", evaluator: "PKD - Data CRM" },
+  { key: "c4_hot", short: "4. Báo cáo KH nóng (5đ)", max: 5, name: "Báo cáo KH ấm hot - cập nhật đầy đủ nội dung tình huống trước khi vào giai đoạn chốt", method: "Mỗi TH ko báo cáo trừ 2 điểm, quá 3 TH trừ về 0", evaluator: "PKD - Data CRM" },
+  { key: "c5_mkt_daily", short: "5. BC MKT ngày (10đ)", max: 10, name: "Báo cáo - Đảm bảo việc báo cáo tình trạng quảng cáo hàng ngày", method: "1 ngày không báo cáo đúng giờ, chính xác - 1 điểm", evaluator: "Marketing - BC MKT hàng ngày" },
+  { key: "c6_mkt_system", short: "6. MKT hệ thống (10đ)", max: 10, name: "Hoạt động MKT hệ thống - Xây dựng các nền tảng bán hàng facebook, zalo, youtube", method: "Mỗi kênh bán hàng không đạt tiêu chí - 3 điểm", evaluator: "Marketing - BC hoạt động MKT" },
+  { key: "c7_delivery", short: "7. Giao xe (10đ)", max: 10, name: "Hoạt động giao xe - Thực hiện & báo cáo đầy đủ quy trình giao xe (FB, Zalo, Google Maps)", method: "Mỗi xe giao không làm báo cáo - 3 điểm", evaluator: "Marketing - BC giao xe" },
+  { key: "c8_late", short: "8. Đi muộn (10đ)", max: 10, name: "Đi muộn quá 5 phút: Hai lần đầu nhắc nhở. Từ lần 3 mỗi lần trừ 2 điểm.", method: "Dựa vào thông tin chấm công của HCNS", evaluator: "BP HCNS" },
+  { key: "c9_absence", short: "9. Nghỉ phép (5đ)", max: 5, name: "Nghỉ quá số ngày quy định (1 lần/1 tháng). Mỗi ngày trừ 2 điểm. Quá 3 ngày trừ 1 hạng.", method: "Dựa vào thông tin chấm công của HCNS", evaluator: "BP HCNS" },
+  { key: "c10_teamwork", short: "10. Tập thể (5đ)", max: 5, name: "Tham gia các công việc tập thể của Công ty", method: "Dựa trên các hoạt động tập thể & hỗ trợ đồng nghiệp", evaluator: "PKD - Đánh giá của TCN" },
+];
+
+function computeKpiGradeLocal(total, over3 = false) {
+  let g = total >= 85 ? "A" : total >= 75 ? "B" : total >= 60 ? "C" : "D";
+  if (over3) g = { A: "B", B: "C", C: "D", D: "D" }[g];
+  return g;
+}
+
+function parseKpiScoreVal(val) {
+  if (val === null || val === undefined) return null;
+  if (typeof val === "number" && !Number.isNaN(val)) return val;
+  const s = String(val).trim();
+  if (!s) return null;
+  const low = s.toLowerCase();
+  if (low === "chưa xếp loại" || low === "chua xep loai" || low === "n/a" || low === "-" || low === "—") return null;
+  const num = Number(s.replace(",", "."));
+  return Number.isNaN(num) ? null : num;
+}
+
+function extractKpiMonthFromText(raw) {
+  if (raw === null || raw === undefined) return "";
+  const s = String(raw).trim();
+  if (!s) return "";
+  if (/^\d{5}(?:\.0+)?$/.test(s)) {
+    const serial = Math.trunc(Number(s));
+    if (serial >= 15000 && serial <= 70000) {
+      const dt = new Date(Date.UTC(1899, 11, 30 + serial));
+      return dt.toISOString().slice(0, 7);
+    }
+  }
+  let m = s.match(/(?:TH[AÁ]NG|T)\s*(\d{1,2})\s*[-/._]\s*(20\d{2})/i);
+  if (m) {
+    const mo = Number(m[1]);
+    if (mo >= 1 && mo <= 12) return `${m[2]}-${String(mo).padStart(2, "0")}`;
+  }
+  m = s.match(/\b(20\d{2})[-/](\d{1,2})\b/);
+  if (m) {
+    const mo = Number(m[2]);
+    if (mo >= 1 && mo <= 12) return `${m[1]}-${String(mo).padStart(2, "0")}`;
+  }
+  m = s.match(/\b(\d{1,2})[-/](20\d{2})\b/);
+  if (m) {
+    const mo = Number(m[1]);
+    if (mo >= 1 && mo <= 12) return `${m[2]}-${String(mo).padStart(2, "0")}`;
+  }
+  return "";
+}
+
+function matchKpiFlatColumn(normKey) {
+  if (!normKey) return null;
+  if (["ho_va_ten", "ho_ten", "ten_nhan_vien", "ten_nv", "nhan_vien", "ho_ten_nv", "employee_name", "full_name", "ten"].includes(normKey) || normKey.includes("ho_va_ten") || normKey.includes("ho_ten") || normKey.includes("ten_nhan_vien")) return "employee_name";
+  if (["phong_ban", "chi_nhanh", "bo_phan", "phong_ban_chi_nhanh", "chi_nhanh_phong_ban", "department", "branch"].includes(normKey) || normKey.includes("phong_ban") || normKey.includes("chi_nhanh")) return "department";
+  if (["thang", "ky", "ky_danh_gia", "thang_danh_gia", "month", "period"].includes(normKey) || normKey.startsWith("thang_") || normKey.startsWith("ky_danh_gia")) return "month";
+  if (["c1_sales", "c1", "doanh_so", "doanh_thu"].includes(normKey) || normKey.includes("doanh_so")) return "c1_sales";
+  if (["c2_care", "c2", "cskh"].includes(normKey) || normKey.includes("cham_soc")) return "c2_care";
+  if (["c3_info", "c3"].includes(normKey) || normKey.includes("khai_thac") || normKey.includes("thong_tin_kh")) return "c3_info";
+  if (["c4_hot", "c4"].includes(normKey) || normKey.includes("kh_am") || normKey.includes("kh_hot") || normKey.includes("khach_nong") || normKey.includes("bao_cao_kh")) return "c4_hot";
+  if (["c5_mkt_daily", "c5"].includes(normKey) || normKey.includes("mkt_ngay") || normKey.includes("mkt_hang_ngay") || normKey.includes("bc_mkt") || normKey.includes("bao_cao_mkt") || normKey.includes("quang_cao")) return "c5_mkt_daily";
+  if (["c6_mkt_system", "c6"].includes(normKey) || normKey.includes("mkt_he_thong") || normKey.includes("mkt_fb") || normKey.includes("nen_tang")) return "c6_mkt_system";
+  if (["c7_delivery", "c7"].includes(normKey) || normKey.includes("giao_xe")) return "c7_delivery";
+  if (["c8_late", "c8"].includes(normKey) || normKey.includes("di_muon")) return "c8_late";
+  if (["c9_absence", "c9", "nghi_phep", "ngay_nghi"].includes(normKey) || (normKey.includes("nghi_qua") && !normKey.includes("3")) || normKey.includes("nghi_phep")) return "c9_absence";
+  if (["c10_teamwork", "c10"].includes(normKey) || normKey.includes("tap_the") || normKey.includes("teamwork")) return "c10_teamwork";
+  if (["tong_diem", "tong_kpi", "diem_kpi", "tong", "total_score", "total"].includes(normKey) || normKey.includes("tong_diem") || normKey.includes("tong_kpi")) return "total_score";
+  if (["xep_loai", "phan_loai", "hang", "grade"].includes(normKey) || normKey.includes("xep_loai") || normKey.includes("phan_loai")) return "grade";
+  if (["chua_xep_loai", "chua_xl", "unranked"].includes(normKey)) return "unranked";
+  if (normKey.includes("nghi_qua_3") || normKey === "over_3_absences") return "over_3_absences";
+  if (["nhan_xet", "ghi_chu", "danh_gia", "comment", "notes", "note"].includes(normKey) || normKey.includes("nhan_xet") || normKey.includes("ghi_chu")) return "comment";
+  return null;
+}
+
+function parseKpiMatrixAoa(rows, defaultMonth, sheetName = "") {
+  const records = [];
+  const sheetMonth = extractKpiMonthFromText(sheetName);
+  const criteriaKeys = KPI_CRITERIA_META.map((c) => c.key);
+
+  const firstNonEmpty = (row, limit = 4) => {
+    if (!Array.isArray(row)) return "";
+    for (let k = 0; k < Math.min(row.length, limit); k++) {
+      const s = String(row[k] ?? "").trim();
+      if (s) return s;
+    }
+    return "";
+  };
+
+  let i = 0;
+  while (i < rows.length) {
+    const firstCell = firstNonEmpty(rows[i], 4);
+    const firstUp = firstCell.toUpperCase();
+    const normTitle = normalizeSpreadsheetHeader(firstCell);
+    const isKpiTitle = firstUp.includes("BẢNG XẾP HẠNG KPI") || firstUp.includes("BẢNG ĐÁNH GIÁ KPI") || normTitle.includes("bang_xep_hang_kpi") || normTitle.includes("bang_danh_gia_kpi");
+    const explicitMonth = extractKpiMonthFromText(firstCell);
+
+    let monthStr = "";
+    let isHeader = false;
+    if (explicitMonth && (isKpiTitle || /THÁNG\s+\d{1,2}\/\d{4}/i.test(firstCell))) {
+      monthStr = explicitMonth;
+      isHeader = true;
+    } else if (isKpiTitle && (defaultMonth || sheetMonth)) {
+      monthStr = defaultMonth || sheetMonth;
+      isHeader = true;
+    }
+    if (!isHeader) { i++; continue; }
+    if (i + 2 >= rows.length) break;
+
+    const branchRow = rows[i + 1] || [];
+    const nameRow = rows[i + 2] || [];
+    let colStart = 4;
+    for (let ci = 0; ci < Math.min(nameRow.length, 8); ci++) {
+      const nk = normalizeSpreadsheetHeader(nameRow[ci]);
+      if (nk === "diem_toi_da" || nk === "toi_da" || nk === "max_score") {
+        colStart = ci + 1;
+        break;
+      }
+    }
+
+    const empCols = [];
+    let currentBranch = "";
+    for (let colIdx = colStart; colIdx < nameRow.length; colIdx++) {
+      const bVal = String(branchRow[colIdx] ?? "").trim();
+      if (bVal) currentBranch = bVal;
+      const empName = String(nameRow[colIdx] ?? "").trim();
+      if (empName) {
+        empCols.push({ colIdx, name: empName, department: currentBranch || "PKD" });
+      }
+    }
+
+    let j = i + 3;
+    const matchedRows = {};
+    let totalRow = null;
+    let gradeRow = null;
+    let commentRow = null;
+
+    while (j < rows.length) {
+      const r = rows[j] || [];
+      const c0 = firstNonEmpty(r, 2);
+      const c0Up = c0.toUpperCase();
+      if (c0Up.startsWith("BẢNG XẾP HẠNG KPI") || c0Up.startsWith("BẢNG ĐÁNH GIÁ KPI")) break;
+      const c0Norm = normalizeSpreadsheetHeader(c0);
+      if (c0Norm.startsWith("doanh_so")) matchedRows.c1_sales = r;
+      else if (c0Norm.startsWith("cham_soc_kh")) matchedRows.c2_care = r;
+      else if (c0Norm.startsWith("khai_thac_thong_tin")) matchedRows.c3_info = r;
+      else if (c0Norm.startsWith("bao_cao_kh_am")) matchedRows.c4_hot = r;
+      else if (c0Norm.startsWith("bao_cao_dam_bao") || c0Norm.startsWith("bao_cao_mkt")) matchedRows.c5_mkt_daily = r;
+      else if (c0Norm.startsWith("hoat_dong_mkt_he_thong")) matchedRows.c6_mkt_system = r;
+      else if (c0Norm.startsWith("hoat_dong_giao_xe")) matchedRows.c7_delivery = r;
+      else if (c0Norm.startsWith("di_muon")) matchedRows.c8_late = r;
+      else if (c0Norm.startsWith("nghi_qua_so_ngay")) matchedRows.c9_absence = r;
+      else if (c0Norm.startsWith("tham_gia_cac_cong_viec_tap_the")) matchedRows.c10_teamwork = r;
+      else if (c0Norm === "tong_diem") totalRow = r;
+      else if (c0Norm === "phan_loai" || c0Norm === "xep_loai") gradeRow = r;
+      else if (c0Norm === "nhan_xet" || c0Norm === "ghi_chu") commentRow = r;
+      j++;
+    }
+
+    if (empCols.length && (Object.keys(matchedRows).length > 0 || totalRow)) {
+      for (const emp of empCols) {
+        let unranked = false;
+        let emptyCount = 0;
+        const scores = {};
+        for (const k of criteriaKeys) {
+          const rowData = matchedRows[k] || [];
+          const raw = String(rowData[emp.colIdx] ?? "").trim();
+          const low = raw.toLowerCase();
+          if (low === "chưa xếp loại" || low === "chua xep loai") unranked = true;
+          if (!raw) emptyCount++;
+          const parsed = parseKpiScoreVal(raw);
+          scores[k] = parsed === null ? 0 : parsed;
+        }
+        if (emptyCount === criteriaKeys.length) unranked = true;
+
+        const biz = Math.round((scores.c1_sales + scores.c2_care + scores.c3_info + scores.c4_hot) * 100) / 100;
+        const mkt = Math.round((scores.c5_mkt_daily + scores.c6_mkt_system + scores.c7_delivery) * 100) / 100;
+        const disc = Math.round((scores.c8_late + scores.c9_absence + scores.c10_teamwork) * 100) / 100;
+        const calcTotal = Math.round((biz + mkt + disc) * 100) / 100;
+        const csvTotal = totalRow ? parseKpiScoreVal(totalRow[emp.colIdx]) : null;
+        const csvGrade = gradeRow ? String(gradeRow[emp.colIdx] ?? "").trim().toUpperCase() : "";
+        const comment = commentRow ? String(commentRow[emp.colIdx] ?? "").trim() : "";
+        const total = csvTotal !== null ? csvTotal : calcTotal;
+
+        records.push({
+          month: monthStr || defaultMonth,
+          employee_name: emp.name,
+          department: emp.department,
+          ...scores,
+          unranked: unranked ? 1 : 0,
+          over_3_absences: 0,
+          business_score: unranked ? 0 : biz,
+          mkt_score: unranked ? 0 : mkt,
+          discipline_score: unranked ? 0 : disc,
+          total_score: unranked ? 0 : total,
+          grade: unranked ? "D" : (["A", "B", "C", "D"].includes(csvGrade) ? csvGrade : computeKpiGradeLocal(total)),
+          comment,
+        });
+      }
+    }
+    i = j;
+  }
+  return records;
+}
+
+function parseKpiFlatAoa(rows, defaultMonth, sheetName = "") {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const criteriaKeys = KPI_CRITERIA_META.map((c) => c.key);
+  const kpiIndicators = new Set([...criteriaKeys, "total_score", "grade"]);
+
+  let headerRowIdx = -1;
+  let colMap = {};
+  let detectedTitleMonth = extractKpiMonthFromText(sheetName);
+
+  const scanLimit = Math.min(rows.length, 15);
+  for (let r = 0; r < scanLimit; r++) {
+    const row = rows[r] || [];
+    const cand = {};
+    for (let c = 0; c < row.length; c++) {
+      const field = matchKpiFlatColumn(normalizeSpreadsheetHeader(row[c]));
+      if (field && cand[field] === undefined) cand[field] = c;
+    }
+    if (cand.employee_name !== undefined && Object.keys(cand).some((k) => kpiIndicators.has(k))) {
+      headerRowIdx = r;
+      colMap = cand;
+      break;
+    }
+    if (!detectedTitleMonth) {
+      for (let c = 0; c < Math.min(row.length, 4); c++) {
+        const mf = extractKpiMonthFromText(row[c]);
+        if (mf) { detectedTitleMonth = mf; break; }
+      }
+    }
+  }
+  if (headerRowIdx < 0) return [];
+
+  const fallbackMonth = detectedTitleMonth || defaultMonth;
+  const skipNames = new Set(["tong", "tong_cong", "trung_binh", "ghi_chu", "phan_loai", "xep_loai", "giam_doc", "pho_tong"]);
+  const records = [];
+
+  for (let r = headerRowIdx + 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    const empName = String(row[colMap.employee_name] ?? "").trim();
+    if (!empName || skipNames.has(normalizeSpreadsheetHeader(empName))) continue;
+
+    const dept = (colMap.department !== undefined && String(row[colMap.department] ?? "").trim()) || "Phòng Kinh doanh";
+    const rowMonth = (colMap.month !== undefined && extractKpiMonthFromText(row[colMap.month])) || fallbackMonth || defaultMonth;
+    if (!rowMonth) continue;
+
+    let unranked = false;
+    if (colMap.unranked !== undefined) {
+      const uNorm = normalizeSpreadsheetHeader(row[colMap.unranked]);
+      if (["1", "true", "yes", "co", "x", "chua_xep_loai", "chua_xl"].includes(uNorm)) unranked = true;
+    }
+    let over3 = false;
+    if (colMap.over_3_absences !== undefined) {
+      const oNorm = normalizeSpreadsheetHeader(row[colMap.over_3_absences]);
+      if (["1", "true", "yes", "co", "x"].includes(oNorm)) over3 = true;
+    }
+
+    const scores = {};
+    let anyCrit = false;
+    for (const k of criteriaKeys) {
+      if (colMap[k] !== undefined) {
+        const raw = String(row[colMap[k]] ?? "").trim();
+        const low = raw.toLowerCase();
+        if (low === "chưa xếp loại" || low === "chua xep loai") unranked = true;
+        const parsed = parseKpiScoreVal(raw);
+        if (parsed !== null) anyCrit = true;
+        scores[k] = parsed === null ? 0 : parsed;
+      } else {
+        scores[k] = 0;
+      }
+    }
+
+    let explicitTotal = null;
+    if (colMap.total_score !== undefined) {
+      const rawTot = String(row[colMap.total_score] ?? "").trim();
+      const lowTot = rawTot.toLowerCase();
+      if (lowTot === "chưa xếp loại" || lowTot === "chua xep loai") unranked = true;
+      explicitTotal = parseKpiScoreVal(rawTot);
+    }
+    if (!anyCrit && explicitTotal === null) unranked = true;
+
+    const biz = Math.round((scores.c1_sales + scores.c2_care + scores.c3_info + scores.c4_hot) * 100) / 100;
+    const mkt = Math.round((scores.c5_mkt_daily + scores.c6_mkt_system + scores.c7_delivery) * 100) / 100;
+    const disc = Math.round((scores.c8_late + scores.c9_absence + scores.c10_teamwork) * 100) / 100;
+    const calcTotal = Math.round((biz + mkt + disc) * 100) / 100;
+    const finalTotal = unranked ? 0 : (explicitTotal !== null ? explicitTotal : calcTotal);
+
+    let explicitGrade = "";
+    if (colMap.grade !== undefined) {
+      const gRaw = String(row[colMap.grade] ?? "").trim().toUpperCase();
+      if (["A", "B", "C", "D"].includes(gRaw)) explicitGrade = gRaw;
+      else if (gRaw.includes("CHƯA") || gRaw.includes("CHUA")) unranked = true;
+    }
+    const grade = unranked ? "D" : (explicitGrade || computeKpiGradeLocal(finalTotal, over3));
+    const comment = colMap.comment !== undefined ? String(row[colMap.comment] ?? "").trim() : "";
+
+    records.push({
+      month: rowMonth,
+      employee_name: empName,
+      department: dept,
+      ...scores,
+      unranked: unranked ? 1 : 0,
+      over_3_absences: over3 ? 1 : 0,
+      business_score: unranked ? 0 : biz,
+      mkt_score: unranked ? 0 : mkt,
+      discipline_score: unranked ? 0 : disc,
+      total_score: unranked ? 0 : finalTotal,
+      grade,
+      comment,
+    });
+  }
+  return records;
+}
+
+function parseKpiSheetAoa(rows, defaultMonth, sheetName = "") {
+  const mat = parseKpiMatrixAoa(rows, defaultMonth, sheetName);
+  if (mat.length > 0) return { format: "matrix", records: mat };
+  const flat = parseKpiFlatAoa(rows, defaultMonth, sheetName);
+  if (flat.length > 0) return { format: "flat", records: flat };
+  return { format: "none", records: [] };
+}
+
+function buildKpiMatrixSheetAoa(month, records) {
+  const [y, m] = String(month || state.month || "2026-12").split("-");
+  const compName = (state.company && state.company.name) ? state.company.name.toUpperCase() : "CÔNG TY";
+  const title = `BẢNG XẾP HẠNG KPI THÁNG ${Number(m)}/${y} - ${compName}`;
+  const ordered = [...records].sort((a, b) => String(a.department || "").localeCompare(String(b.department || "")));
+
+  const branchRow = ["", "", "", ""];
+  let lastDept = null;
+  ordered.forEach((e) => {
+    const d = e.department || "Phòng Kinh doanh";
+    branchRow.push(d !== lastDept ? d : "");
+    lastDept = d;
+  });
+
+  const valCell = (e, key) => (e.unranked ? "Chưa xếp loại" : Number(e[key] || 0));
+  const aoa = [
+    [title],
+    branchRow,
+    ["Tiêu chí đánh giá", "Cách thức đánh giá", "Bộ phận Đánh giá", "Điểm tối đa", ...ordered.map((e) => e.employee_name)],
+    ["ĐÁNH GIÁ VỀ CHUYÊN MÔN KINH DOANH", "", "", 50, ...ordered.map((e) => Number(e.business_score || 0))],
+    ...KPI_CRITERIA_META.slice(0, 4).map((c) => [c.name, c.method, c.evaluator, c.max, ...ordered.map((e) => valCell(e, c.key))]),
+    ["ĐÁNH GIÁ VỀ TUÂN THỦ CHÍNH SÁCH MKT", "", "", 30, ...ordered.map((e) => Number(e.mkt_score || 0))],
+    ...KPI_CRITERIA_META.slice(4, 7).map((c) => [c.name, c.method, c.evaluator, c.max, ...ordered.map((e) => valCell(e, c.key))]),
+    ["ĐÁNH GIÁ VỀ THỰC HIỆN NỀ NẾP QUY ĐỊNH CỦA CÔNG TY", "", "", 20, ...ordered.map((e) => Number(e.discipline_score || 0))],
+    ...KPI_CRITERIA_META.slice(7, 10).map((c) => [c.name, c.method, c.evaluator, c.max, ...ordered.map((e) => valCell(e, c.key))]),
+    ["Tổng điểm", "", "", 100, ...ordered.map((e) => Number(e.total_score || 0))],
+    ["Phân loại", "", "", "", ...ordered.map((e) => e.grade || "D")],
+    ["Nhận xét", "", "", "", ...ordered.map((e) => e.comment || "")],
+  ];
+  return aoa;
+}
+
+async function downloadKpiTemplateXlsx(mode = "flat") {
+  const ok = await ensureXlsxLoaded();
+  if (!ok) {
+    toast("Không tải được bộ tạo file Excel", "error");
+    return;
+  }
+  const activeEmps = (state.employees || []).filter((e) => e.status !== "Đã nghỉ việc").slice(0, 5);
+  const sampleEmps = activeEmps.length > 0
+    ? activeEmps.map((e) => ({
+        employee_name: e.full_name,
+        department: e.department || "Phòng Kinh doanh",
+        c1_sales: 25, c2_care: 5, c3_info: 8, c4_hot: 5,
+        c5_mkt_daily: 9, c6_mkt_system: 10, c7_delivery: 10,
+        c8_late: 10, c9_absence: 5, c10_teamwork: 5,
+        business_score: 43, mkt_score: 29, discipline_score: 20, total_score: 92, grade: "A", unranked: 0, comment: "",
+      }))
+    : [
+        {
+          employee_name: "Nguyễn Văn A",
+          department: "Phòng Kinh doanh",
+          c1_sales: 26, c2_care: 5, c3_info: 9, c4_hot: 5,
+          c5_mkt_daily: 9, c6_mkt_system: 10, c7_delivery: 10,
+          c8_late: 10, c9_absence: 5, c10_teamwork: 5,
+          business_score: 45, mkt_score: 29, discipline_score: 20, total_score: 94, grade: "A", unranked: 0, comment: "Hoàn thành tốt",
+        },
+        {
+          employee_name: "Trần Thị B",
+          department: "Phòng Kinh doanh",
+          c1_sales: 20, c2_care: 4, c3_info: 7, c4_hot: 4,
+          c5_mkt_daily: 8, c6_mkt_system: 8, c7_delivery: 10,
+          c8_late: 10, c9_absence: 5, c10_teamwork: 4,
+          business_score: 35, mkt_score: 26, discipline_score: 19, total_score: 80, grade: "B", unranked: 0, comment: "",
+        },
+      ];
+
+  const wb = XLSX.utils.book_new();
+  if (mode === "matrix") {
+    const aoa = buildKpiMatrixSheetAoa(state.month, sampleEmps);
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = [{ wch: 44 }, { wch: 40 }, { wch: 22 }, { wch: 12 }, ...sampleEmps.map(() => ({ wch: 18 }))];
+    XLSX.utils.book_append_sheet(wb, ws, `KPI_${state.month}`);
+    XLSX.writeFile(wb, `Mau_KPI_Ma_Tran_${state.month}.xlsx`);
+  } else {
+    const headers = [
+      "Họ và tên",
+      "Phòng ban / Chi nhánh",
+      "Tháng",
+      ...KPI_CRITERIA_META.map((c) => c.short),
+      "Tổng điểm (100)",
+      "Xếp loại",
+      "Nhận xét",
+    ];
+    const aoa = [
+      headers,
+      ...sampleEmps.map((e) => [
+        e.employee_name,
+        e.department,
+        state.month,
+        e.c1_sales, e.c2_care, e.c3_info, e.c4_hot,
+        e.c5_mkt_daily, e.c6_mkt_system, e.c7_delivery,
+        e.c8_late, e.c9_absence, e.c10_teamwork,
+        e.total_score,
+        e.grade,
+        e.comment,
+      ]),
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = headers.map((h, idx) => ({ wch: idx === 0 ? 24 : idx === 1 ? 22 : Math.max(14, h.length + 2) }));
+    XLSX.utils.book_append_sheet(wb, ws, `KPI_${state.month}`);
+    XLSX.writeFile(wb, `Mau_KPI_Danh_Sach_${state.month}.xlsx`);
+  }
+  toast("Đã tải file mẫu Excel KPI", "success");
+}
+
+async function exportKpiXlsx() {
+  const ok = await ensureXlsxLoaded();
+  if (!ok) {
+    toast("Không tải được bộ xuất file Excel", "error");
+    return;
+  }
+  const data = await api(`/api/kpi?month=${encodeURIComponent(state.month)}`);
+  const recs = data.records || [];
+  if (!recs.length) {
+    toast("Chưa có dữ liệu KPI trong tháng này để xuất Excel", "warn");
+    return;
+  }
+
+  const wb = XLSX.utils.book_new();
+  const flatHeaders = [
+    "Họ và tên",
+    "Phòng ban / Chi nhánh",
+    "Tháng",
+    ...KPI_CRITERIA_META.map((c) => c.short),
+    "Chuyên môn (50)",
+    "MKT (30)",
+    "Nề nếp (20)",
+    "Tổng điểm (100)",
+    "Xếp loại",
+    "Nhận xét",
+  ];
+  const flatAoa = [
+    flatHeaders,
+    ...recs.map((r) => [
+      r.employee_name,
+      r.department,
+      r.month || state.month,
+      ...KPI_CRITERIA_META.map((c) => (r.unranked ? "Chưa xếp loại" : Number(r[c.key] || 0))),
+      Number(r.business_score || 0),
+      Number(r.mkt_score || 0),
+      Number(r.discipline_score || 0),
+      Number(r.total_score || 0),
+      r.unranked ? "Chưa XL" : (r.grade || "D"),
+      r.comment || "",
+    ]),
+  ];
+  const wsFlat = XLSX.utils.aoa_to_sheet(flatAoa);
+  wsFlat["!cols"] = flatHeaders.map((h, idx) => ({ wch: idx <= 1 ? 22 : Math.max(13, h.length + 2) }));
+  XLSX.utils.book_append_sheet(wb, wsFlat, "Danh_Sach_KPI");
+
+  const matAoa = buildKpiMatrixSheetAoa(state.month, recs);
+  const wsMat = XLSX.utils.aoa_to_sheet(matAoa);
+  wsMat["!cols"] = [{ wch: 44 }, { wch: 40 }, { wch: 22 }, { wch: 12 }, ...recs.map(() => ({ wch: 18 }))];
+  XLSX.utils.book_append_sheet(wb, wsMat, "Bang_Ma_Tran");
+
+  XLSX.writeFile(wb, `KPI_${state.month}.xlsx`);
+  toast(`Đã xuất file Excel KPI_${state.month}.xlsx`, "success");
+}
+
 function openKpiImportModal() {
-  openModal("Import Bảng xếp hạng KPI (CSV)", `
-    <form id="kpi-import-form">
-      <p style="font-size:12.5px;color:var(--text-muted);margin-top:0">
-        Chọn file CSV theo cấu trúc bảng xếp hạng KPI chuẩn (giống file CSV mẫu). Hệ thống sẽ tự tạo hồ sơ nhân sự nếu chưa có.
-      </p>
-      <div class="form-grid">
-        <div class="form-field full"><label>File CSV *</label><input type="file" name="file" accept=".csv" required class="text-input" style="height:auto;padding:7px"/></div>
-        <div class="form-field full"><label>Tháng mặc định (nếu file không ghi rõ)</label><input type="text" name="default_month" value="${esc(state.month)}" class="text-input" placeholder="2026-12"/></div>
+  let workbookRef = null;
+  let currentFile = null;
+  let parsedRecords = [];
+  let detectedFormats = [];
+  ensureXlsxLoaded();
+
+  openModal("Nhập bảng đánh giá KPI", `
+    <div style="display:flex;flex-direction:column;gap:15px">
+      <div class="import-banner-box">
+        <div>
+          <div style="font-weight:600;color:var(--text);margin-bottom:2px">Hỗ trợ Excel (.xlsx, .xls, .xlsm), ODS &amp; CSV</div>
+          <div style="font-size:13px;color:var(--text-muted)">Tự nhận diện cả <strong>Bảng danh sách theo dòng</strong> lẫn <strong>Bảng Ma trận KPI</strong>. Tự tạo hồ sơ nhân sự nếu chưa có.</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" onclick="downloadKpiTemplateXlsx('flat')">
+            <span class="btn-icon">${icon("download")}</span>
+            <span>Mẫu Excel (Dạng bảng)</span>
+          </button>
+          <button type="button" class="btn btn-sm" onclick="downloadKpiTemplateXlsx('matrix')">
+            <span class="btn-icon">${icon("download")}</span>
+            <span>Mẫu Ma trận</span>
+          </button>
+        </div>
       </div>
+
+      <label class="upload-dropzone" id="kpi-dropzone">
+        <input type="file" id="kpi-import-file" accept=".xlsx,.xls,.xlsm,.ods,.csv,.tsv" style="display:none"/>
+        <div class="upload-dropzone-icon">${icon("upload")}</div>
+        <div class="upload-dropzone-title" id="kpi-dz-title">Kéo thả file Excel hoặc CSV vào đây, hoặc nhấn để chọn file</div>
+        <div class="upload-dropzone-sub" id="kpi-dz-sub">Tự động đọc nhiều sheet và xem trước điểm KPI trước khi lưu</div>
+        <div class="file-format-pills" id="kpi-dz-pills">
+          <span class="file-format-pill">.XLSX</span>
+          <span class="file-format-pill">.XLS</span>
+          <span class="file-format-pill">.XLSM</span>
+          <span class="file-format-pill">.ODS</span>
+          <span class="file-format-pill">.CSV</span>
+        </div>
+      </label>
+
+      <div class="kpi-import-controls">
+        <div class="form-field" style="margin:0">
+          <label for="kpi-import-month">Tháng áp dụng mặc định (khi file không ghi rõ)</label>
+          <input type="month" id="kpi-import-month" value="${esc(state.month)}" class="text-input"/>
+        </div>
+        <div class="form-field hidden" id="kpi-sheet-field" style="margin:0">
+          <label for="kpi-import-sheet">Chọn Sheet trong file Excel</label>
+          <select id="kpi-import-sheet" class="select-input"></select>
+        </div>
+      </div>
+
+      <div id="kpi-import-preview"></div>
+
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary">Tải lên & Nhập</button>
+        <button type="button" class="btn btn-primary" id="btn-confirm-kpi-import" disabled>Xác nhận nhập KPI</button>
       </div>
-    </form>
-  `, 500);
-  document.getElementById("kpi-import-form").onsubmit = async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(ev.target);
-    const res = await api("/api/kpi/import-csv", { method: "POST", body: fd });
-    toast(`Đã nhập ${res.imported} dòng KPI (${res.months.join(", ")})`, "success");
-    if (res.months && res.months.length) {
-      state.month = res.months[res.months.length - 1];
+    </div>
+  `, 900);
+
+  const dropzone = document.getElementById("kpi-dropzone");
+  const fileInput = document.getElementById("kpi-import-file");
+  const dzTitle = document.getElementById("kpi-dz-title");
+  const dzSub = document.getElementById("kpi-dz-sub");
+  const monthInput = document.getElementById("kpi-import-month");
+  const sheetField = document.getElementById("kpi-sheet-field");
+  const sheetSelect = document.getElementById("kpi-import-sheet");
+  const previewEl = document.getElementById("kpi-import-preview");
+  const confirmBtn = document.getElementById("btn-confirm-kpi-import");
+
+  const existingEmpKeys = new Set((state.employees || []).map((e) => stripAccentsKey(e.full_name)));
+
+  function parseLoadedWorkbook() {
+    if (!workbookRef || !currentFile) return;
+    const defaultMonth = monthInput.value || state.month;
+    const chosenSheet = sheetSelect.value || "__ALL__";
+    const sheetNames = chosenSheet === "__ALL__" ? workbookRef.SheetNames : [chosenSheet];
+
+    parsedRecords = [];
+    detectedFormats = [];
+    for (const sname of sheetNames) {
+      const ws = workbookRef.Sheets[sname];
+      if (!ws) continue;
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+      const res = parseKpiSheetAoa(aoa, defaultMonth, sname);
+      if (res.records.length > 0) {
+        parsedRecords.push(...res.records);
+        if (!detectedFormats.includes(res.format)) detectedFormats.push(res.format);
+      }
     }
-    closeModal();
-    await refreshGlobalState();
-    renderKpi();
+
+    if (parsedRecords.length === 0) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "Xác nhận nhập KPI";
+      dzSub.textContent = `${formatFileSizeBytes(currentFile.size)} • Không nhận diện được bảng KPI`;
+      previewEl.innerHTML = `
+        <div style="padding:14px 16px;background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:12px;color:var(--warning);font-size:13px;line-height:1.55">
+          <div style="font-weight:600;margin-bottom:4px">Không tìm thấy dữ liệu KPI hợp lệ trong file này.</div>
+          <div>Hệ thống nhận 2 cấu trúc chuẩn:</div>
+          <ul style="margin:6px 0 10px 18px;padding:0">
+            <li><strong>Dạng bảng danh sách:</strong> Mỗi dòng là 1 nhân viên với cột <em>Họ và tên</em> kèm các cột điểm tiêu chí hoặc <em>Tổng điểm</em>.</li>
+            <li><strong>Dạng bảng Ma trận:</strong> Tiêu đề <em>BẢNG XẾP HẠNG KPI THÁNG MM/YYYY</em> theo mẫu công ty.</li>
+          </ul>
+          <button type="button" class="btn btn-sm" onclick="downloadKpiTemplateXlsx('flat')">Tải mẫu Excel chuẩn ngay</button>
+        </div>
+      `;
+      return;
+    }
+
+    const months = [...new Set(parsedRecords.map((r) => r.month))];
+    const gradeCount = { A: 0, B: 0, C: 0, D: 0 };
+    const newEmpSet = new Set();
+    parsedRecords.forEach((r) => {
+      if (gradeCount[r.grade] !== undefined) gradeCount[r.grade]++;
+      const nk = stripAccentsKey(r.employee_name);
+      if (nk && !existingEmpKeys.has(nk)) newEmpSet.add(nk);
+    });
+
+    const formatLabel = detectedFormats.length > 1
+      ? "Bảng danh sách & Ma trận"
+      : (detectedFormats[0] === "matrix" ? "Bảng Ma trận KPI" : "Bảng danh sách Excel");
+
+    dzSub.textContent = `${formatFileSizeBytes(currentFile.size)} • Đã đọc ${parsedRecords.length} dòng KPI (${months.map(fmtMonthLabel).join(", ")}) — nhấn để đổi file`;
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = `Xác nhận nhập ${parsedRecords.length} dòng KPI`;
+
+    const sample = parsedRecords.slice(0, 10);
+    previewEl.innerHTML = `
+      <div class="kpi-preview-summary">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="kpi-format-badge">${esc(formatLabel)}</span>
+          <span>Tìm thấy <strong>${parsedRecords.length}</strong> đánh giá KPI • Kỳ: <strong>${esc(months.map(fmtMonthLabel).join(", "))}</strong></span>
+        </div>
+        <div style="font-size:12.5px;display:flex;gap:10px;flex-wrap:wrap">
+          <span>A: <strong>${gradeCount.A}</strong> • B: <strong>${gradeCount.B}</strong> • C: <strong>${gradeCount.C}</strong> • D: <strong>${gradeCount.D}</strong></span>
+          ${newEmpSet.size > 0 ? `<span style="color:#b45309">• Tự tạo mới ${newEmpSet.size} nhân sự</span>` : ""}
+        </div>
+      </div>
+      <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:12px">
+        <table>
+          <thead>
+            <tr>
+              <th>Nhân viên</th>
+              <th>Phòng ban</th>
+              <th>Kỳ</th>
+              <th class="num">Chuyên môn</th>
+              <th class="num">MKT</th>
+              <th class="num">Nề nếp</th>
+              <th class="num">Tổng điểm</th>
+              <th class="center">Xếp loại</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sample.map((r) => `
+              <tr>
+                <td><strong>${esc(r.employee_name)}</strong></td>
+                <td>${esc(r.department)}</td>
+                <td style="white-space:nowrap">${esc(fmtMonthLabel(r.month))}</td>
+                <td class="num">${r.unranked ? "—" : fmtScore(r.business_score)}</td>
+                <td class="num">${r.unranked ? "—" : fmtScore(r.mkt_score)}</td>
+                <td class="num">${r.unranked ? "—" : fmtScore(r.discipline_score)}</td>
+                <td class="num"><strong>${r.unranked ? "—" : fmtScore(r.total_score)}</strong></td>
+                <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+      ${parsedRecords.length > 10 ? `<div style="font-size:12.5px;color:var(--text-muted);margin-top:6px">...và ${parsedRecords.length - 10} dòng KPI khác.</div>` : ""}
+    `;
+  }
+
+  async function processKpiFile(file) {
+    if (!file) return;
+    currentFile = file;
+    dzTitle.textContent = file.name;
+    dzSub.textContent = `${formatFileSizeBytes(file.size)} • Đang đọc dữ liệu bảng tính...`;
+    dropzone.classList.add("has-file");
+
+    const ok = await ensureXlsxLoaded();
+    if (!ok) {
+      dzSub.textContent = "Không tải được bộ đọc Excel";
+      toast("Không tải được bộ đọc Excel, hãy tải lại trang", "error");
+      return;
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      const lowerName = file.name.toLowerCase();
+      const isTextCsv = lowerName.endsWith(".csv") || lowerName.endsWith(".tsv");
+      workbookRef = isTextCsv
+        ? XLSX.read(new TextDecoder("utf-8").decode(buf), { type: "string" })
+        : XLSX.read(buf, { type: "array" });
+
+      if (workbookRef.SheetNames.length > 1) {
+        sheetField.classList.remove("hidden");
+        sheetSelect.innerHTML = `<option value="__ALL__">Tất cả các sheet (${workbookRef.SheetNames.length})</option>` +
+          workbookRef.SheetNames.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+      } else {
+        sheetField.classList.add("hidden");
+        sheetSelect.innerHTML = `<option value="__ALL__">Tất cả</option>`;
+      }
+      parseLoadedWorkbook();
+    } catch (err) {
+      workbookRef = null;
+      parsedRecords = [];
+      confirmBtn.disabled = true;
+      dzSub.textContent = "File lỗi hoặc không đúng định dạng bảng tính";
+      previewEl.innerHTML = `<div style="padding:12px 14px;background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:10px;color:var(--danger);font-size:13px">Không đọc được file: ${esc(err.message)}</div>`;
+    }
+  }
+
+  fileInput.onchange = (ev) => processKpiFile(ev.target.files && ev.target.files[0]);
+  monthInput.onchange = () => parseLoadedWorkbook();
+  sheetSelect.onchange = () => parseLoadedWorkbook();
+
+  dropzone.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    dropzone.classList.add("is-dragover");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("is-dragover"));
+  dropzone.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    dropzone.classList.remove("is-dragover");
+    const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if (f) processKpiFile(f);
+  });
+
+  confirmBtn.onclick = async () => {
+    if (!parsedRecords.length) return;
+    confirmBtn.disabled = true;
+    const prevText = confirmBtn.textContent;
+    confirmBtn.textContent = "Đang nhập dữ liệu...";
+    try {
+      const res = await api("/api/kpi/import-records", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          records: parsedRecords,
+          default_month: monthInput.value || state.month,
+        }),
+      });
+      const extra = res.created_employees ? ` (tự tạo ${res.created_employees} nhân sự mới)` : "";
+      toast(`Đã nhập ${res.imported} dòng KPI (${res.months.map(fmtMonthLabel).join(", ")})${extra}`, "success");
+      if (res.months && res.months.length) {
+        state.month = res.months[res.months.length - 1];
+      }
+      closeModal();
+      await refreshGlobalState();
+      renderKpi();
+    } catch (err) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = prevText;
+      toast(`Lỗi nhập KPI: ${err.message}`, "error");
+    }
   };
 }
 
@@ -4597,6 +5880,8 @@ function printPayslip() {
 
 async function renderRewards() {
   const rows = await api(`/api/rewards?category=${encodeURIComponent(state.rewardCatFilter)}`);
+  state.rewardMap = {};
+  rows.forEach((r) => { state.rewardMap[r.id] = r; });
   document.getElementById("content-area").innerHTML = `
     <div class="card">
       <div class="card-header">
@@ -4606,14 +5891,20 @@ async function renderRewards() {
             ${["", "Khen thưởng", "Kỷ luật"].map((c) => `<button class="seg-btn ${state.rewardCatFilter === c ? "active" : ""}" onclick="setRewardCatFilter('${c}')">${c || "Tất cả"}</button>`).join("")}
           </div>
         </div>
-        <button class="btn btn-primary" onclick="openRewardModal()">
-          <span class="btn-icon">${icon("plus")}</span>
-          <span>Lập quyết định</span>
-        </button>
+        <div class="toolbar-group">
+          <button class="btn btn-sm" onclick="openDocTemplatesManagerModal('reward_discipline')">
+            <span class="btn-icon">${icon("book")}</span>
+            <span>Sửa mẫu QĐ</span>
+          </button>
+          <button class="btn btn-primary" onclick="openRewardModal()">
+            <span class="btn-icon">${icon("plus")}</span>
+            <span>Lập quyết định</span>
+          </button>
+        </div>
       </div>
       ${
         rows.length === 0
-          ? renderEmptyState("scale", "Chưa có quyết định Khen thưởng / Kỷ luật", "Ban hành quyết định thưởng nóng, bằng khen hoặc xử lý vi phạm để tự động cộng/trừ vào bảng lương.", `<button class="btn btn-primary" onclick="openRewardModal()">Lập quyết định</button>`)
+          ? renderEmptyState("scale", "Chưa có quyết định Khen thưởng / Kỷ luật", "Ban hành quyết định thưởng nóng, bằng khen hoặc xử lý vi phạm để tự động cộng/trừ vào bảng lương.", `<button class="btn" onclick="openDocTemplatesManagerModal('reward_discipline')">Sửa mẫu QĐ</button><button class="btn btn-primary" onclick="openRewardModal()">Lập quyết định</button>`)
           : `<div class="table-wrap">
               <table>
                 <thead>
@@ -4634,7 +5925,11 @@ async function renderRewards() {
                       <td>${esc(fmtMonthLabel(r.month))}</td>
                       <td class="num" style="font-weight:600;color:${r.category === "Khen thưởng" ? "var(--success)" : "var(--danger)"}">${r.category === "Khen thưởng" ? "+" : "-"}${fmtMoney(r.amount)}</td>
                       <td style="max-width:260px">${esc(r.reason)}</td>
-                      <td class="center"><button class="btn btn-xs btn-danger" onclick="deleteReward(${r.id})">Xóa</button></td>
+                      <td class="center" style="white-space:nowrap">
+                        <button class="btn btn-xs" onclick="openPrintRewardById(${r.id})">In QĐ</button>
+                        <button class="btn btn-xs" onclick="openEditRewardById(${r.id})">Sửa</button>
+                        <button class="btn btn-xs btn-danger" onclick="deleteReward(${r.id})">Xóa</button>
+                      </td>
                     </tr>
                   `
                     )
@@ -4659,30 +5954,206 @@ async function deleteReward(id) {
   renderRewards();
 }
 
-function openRewardModal() {
+function openEditRewardById(id) {
+  const r = (state.rewardMap || {})[id];
+  if (!r) {
+    toast("Không tìm thấy quyết định", "error");
+    return;
+  }
+  openRewardModal(r);
+}
+
+function openPrintRewardById(id) {
+  const r = (state.rewardMap || {})[id];
+  if (r) openPrintRewardModal(r);
+}
+
+async function openPrintRewardModal(r) {
+  await ensureDocTemplatesLoaded();
+  const meta = getDocMeta();
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  function renderRdHtml(fields) {
+    const tpl = getDocTemplate("reward_discipline");
+    const sm = String(fields.decisionDate || todayIso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const signLine = sm ? `Ngày ${sm[3]} tháng ${sm[2]} năm ${sm[1]}.` : "Ngày ..... tháng ..... năm .......";
+    const vars = {
+      ho_ten: fields.fullName || "",
+      ma_nv: r.emp_code || "",
+      chuc_danh: fields.position || "",
+      phong_ban: fields.department || "",
+      so_qd: fields.decisionNo || "",
+      phan_loai: fields.category || "",
+      hinh_thuc: fields.actionType || "",
+      so_tien: fmtMoney(fields.amount || 0).replace(" ₫", ""),
+      thang_luong: fmtMonthLabel(fields.month || ""),
+      ly_do: fields.reason || "",
+      ngay_ky: fmtDocDateVn(fields.decisionDate),
+      ten_cong_ty: fields.companyName || meta.company_name,
+      nguoi_duyet: fields.approver || meta.director_name,
+    };
+    const subHtml = tpl.subtitle ? renderDocTemplateText(tpl.subtitle, vars, { inlineLines: true }) : "";
+    const legalHtml = renderDocTemplateText(tpl.legal_basis || "", vars, { inlineLines: true });
+    const bodyHtml = renderDocTemplateText(tpl.body || "", vars);
+    const footerHtml = renderDocTemplateText(tpl.footer || "", vars, { inlineLines: true });
+
+    return `
+      <div class="doc-print-sheet" id="print-area" contenteditable="true" spellcheck="false">
+        <div class="doc-print-header">
+          <div>
+            <strong>${esc(vars.ten_cong_ty.toUpperCase())}</strong><br/>
+            <div style="margin-top:18px">Số: &nbsp;<strong>${esc(vars.so_qd)}</strong></div>
+          </div>
+          <div>
+            <strong>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</strong><br/>
+            <strong>Độc lập - Tự do - Hạnh phúc</strong><br/>
+            <span>-------------------------</span><br/>
+            <em>${esc(signLine)}</em>
+          </div>
+        </div>
+
+        <div style="text-align:center;margin:16px 0 14px">
+          <h2 style="font-size:17px;font-weight:700">${esc(tpl.title)}</h2>
+          ${subHtml ? `<div style="margin-top:3px;font-weight:600">${subHtml}</div>` : ""}
+        </div>
+
+        ${legalHtml ? `<p style="margin:6px 0">${legalHtml}</p>` : ""}
+
+        <div style="text-align:center;margin:12px 0;font-weight:700;font-size:14.5px">QUYẾT ĐỊNH</div>
+
+        ${bodyHtml}
+
+        <div class="doc-print-sign" style="margin-top:26px">
+          <div style="text-align:left;font-size:12.5px">
+            ${footerHtml}
+          </div>
+          <div>
+            <strong>${esc((tpl.signer_title || "BAN GIÁM ĐỐC").toUpperCase())}</strong>
+            <div style="height:64px"></div>
+            <strong>${esc(vars.nguoi_duyet)}</strong>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const initFields = {
+    decisionNo: r.decision_no || "",
+    decisionDate: r.decision_date || todayIso,
+    category: r.category || "Khen thưởng",
+    actionType: r.action_type || "",
+    amount: Number(r.amount || 0),
+    month: r.month || state.month,
+    reason: r.reason || "",
+    fullName: r.full_name || "",
+    position: r.position || "",
+    department: r.department || "",
+    companyName: meta.company_name,
+    approver: r.approver || meta.director_name,
+  };
+
+  openModal(
+    `In Quyết định — ${r.full_name}`,
+    `
+      <div class="no-print form-grid" style="margin-bottom:10px;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid var(--border)">
+        <div class="form-field"><label>Số Quyết định</label><input id="prd-no" class="text-input" value="${esc(initFields.decisionNo)}"/></div>
+        <div class="form-field"><label>Ngày ký</label><input id="prd-date" type="date" class="text-input" value="${esc(initFields.decisionDate)}"/></div>
+        <div class="form-field"><label>Phân loại</label><input id="prd-cat" class="text-input" value="${esc(initFields.category)}"/></div>
+        <div class="form-field"><label>Hình thức</label><input id="prd-action" class="text-input" value="${esc(initFields.actionType)}"/></div>
+        <div class="form-field"><label>Số tiền (VNĐ)</label><input id="prd-amount" type="number" class="text-input" value="${initFields.amount}"/></div>
+        <div class="form-field"><label>Người ký</label><input id="prd-approver" class="text-input" value="${esc(initFields.approver)}"/></div>
+        <div class="form-field full"><label>Lý do</label><input id="prd-reason" class="text-input" value="${esc(initFields.reason)}"/></div>
+      </div>
+
+      <div class="no-print doc-edit-tip">
+        <span><strong>Mẹo:</strong> Bấm trực tiếp vào văn bản bên dưới để chỉnh sửa trước khi in, hoặc bấm <strong>Sửa mẫu QĐ mặc định</strong> để lưu lại.</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-xs" id="btn-edit-rd-tpl">Sửa mẫu QĐ mặc định</button>
+          <button type="button" class="btn btn-primary btn-xs" onclick="printPayslip()">
+            <span class="btn-icon">${icon("printer")}</span>
+            <span>In Quyết định / Lưu PDF</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="prd-preview">${renderRdHtml(initFields)}</div>
+      <div class="form-actions">
+        <button type="button" class="btn" onclick="closeModal()">Đóng</button>
+        <button type="button" class="btn btn-primary" onclick="printPayslip()">
+          <span class="btn-icon">${icon("printer")}</span>
+          <span>In Quyết định / Lưu PDF</span>
+        </button>
+      </div>
+    `,
+    880
+  );
+
+  const readPrd = () => ({
+    ...initFields,
+    decisionNo: document.getElementById("prd-no").value,
+    decisionDate: document.getElementById("prd-date").value,
+    category: document.getElementById("prd-cat").value,
+    actionType: document.getElementById("prd-action").value,
+    amount: Number(document.getElementById("prd-amount").value || 0),
+    approver: document.getElementById("prd-approver").value,
+    reason: document.getElementById("prd-reason").value,
+  });
+
+  ["prd-no", "prd-date", "prd-cat", "prd-action", "prd-amount", "prd-approver", "prd-reason"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", () => {
+      document.getElementById("prd-preview").innerHTML = renderRdHtml(readPrd());
+    });
+  });
+
+  const editRdBtn = document.getElementById("btn-edit-rd-tpl");
+  if (editRdBtn) {
+    editRdBtn.onclick = () => openDocTemplatesManagerModal("reward_discipline", () => openPrintRewardModal(r));
+  }
+}
+
+function openRewardModal(existing = null) {
   if (!requireEmployeeOrNotify()) return;
+  const isEdit = Boolean(existing && existing.id);
   const today = new Date().toISOString().slice(0, 10);
-  openModal("Lập quyết định Khen thưởng / Kỷ luật", `
+  const meta = getDocMeta();
+  openModal(isEdit ? `Chỉnh sửa quyết định — ${existing.decision_no}` : "Lập quyết định Khen thưởng / Kỷ luật", `
     <form id="rd-form">
       <div class="form-grid">
         <div class="form-field"><label>Nhân viên *</label>
-          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}">${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
+          <select class="select-input" name="employee_id">${state.employees.map((e) => `<option value="${e.id}" ${isEdit && Number(existing.employee_id) === e.id ? "selected" : ""}>${esc(e.full_name)} (${esc(e.department)})</option>`).join("")}</select>
+        </div>
+        <div class="form-field"><label>Số quyết định ${isEdit ? "*" : "(bỏ trống để tự sinh)"}</label>
+          <input class="text-input" name="decision_no" value="${esc(isEdit ? existing.decision_no : "")}" ${isEdit ? "required" : ""} placeholder="VD: QĐ-KT-2026/01"/>
         </div>
         <div class="form-field"><label>Loại quyết định</label>
-          <select class="select-input" name="category"><option>Khen thưởng</option><option>Kỷ luật</option></select>
+          <select class="select-input" name="category">
+            <option ${!isEdit || existing.category === "Khen thưởng" ? "selected" : ""}>Khen thưởng</option>
+            <option ${isEdit && existing.category === "Kỷ luật" ? "selected" : ""}>Kỷ luật</option>
+          </select>
         </div>
-        <div class="form-field"><label>Hình thức / Mức xử lý</label>
-          <select class="select-input" name="action_type"><option>Thưởng nóng</option><option>Thưởng doanh số</option><option>Bằng khen</option><option>Nhắc nhở</option><option>Khiển trách</option><option>Phạt vi phạm</option></select>
+        <div class="form-field"><label>Hình thức / Mức xử lý (chọn hoặc tự gõ)</label>
+          <input class="text-input" name="action_type" list="reward-action-suggestions" required value="${esc(isEdit ? existing.action_type : "Thưởng nóng")}" placeholder="Chọn hoặc tự nhập hình thức..."/>
+          <datalist id="reward-action-suggestions">
+            <option value="Thưởng nóng"></option>
+            <option value="Thưởng doanh số"></option>
+            <option value="Thưởng sáng kiến"></option>
+            <option value="Bằng khen"></option>
+            <option value="Nhắc nhở"></option>
+            <option value="Khiển trách"></option>
+            <option value="Phạt vi phạm"></option>
+          </datalist>
         </div>
-        <div class="form-field"><label>Tháng tính vào lương</label><input class="text-input" name="month" value="${esc(state.month)}"/></div>
-        <div class="form-field"><label>Ngày quyết định</label><input type="date" class="text-input" name="decision_date" value="${today}"/></div>
-        <div class="form-field"><label>Số tiền thưởng / phạt (VNĐ)</label><input type="number" class="text-input" name="amount" value="500000"/></div>
-        <div class="form-field"><label>Người phê duyệt</label><input class="text-input" name="approver" value="Giám đốc Kinh doanh"/></div>
-        <div class="form-field full"><label>Nội dung / Lý do *</label><textarea class="textarea-input" name="reason" required></textarea></div>
+        <div class="form-field"><label>Tháng tính vào lương</label><input class="text-input" name="month" value="${esc(isEdit ? existing.month : state.month)}"/></div>
+        <div class="form-field"><label>Ngày quyết định</label><input type="date" class="text-input" name="decision_date" value="${esc(isEdit ? existing.decision_date : today)}"/></div>
+        <div class="form-field"><label>Số tiền thưởng / phạt (VNĐ)</label><input type="number" class="text-input" name="amount" value="${isEdit ? Number(existing.amount || 0) : 500000}"/></div>
+        <div class="form-field"><label>Người phê duyệt</label><input class="text-input" name="approver" value="${esc(isEdit ? (existing.approver || "") : meta.director_name)}"/></div>
+        <div class="form-field full"><label>Nội dung / Lý do *</label><textarea class="textarea-input" name="reason" required>${esc(isEdit ? (existing.reason || "") : "")}</textarea></div>
       </div>
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary">Lưu quyết định</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Lưu thay đổi" : "Lưu quyết định"}</button>
       </div>
     </form>
   `);
@@ -4690,11 +6161,21 @@ function openRewardModal() {
     ev.preventDefault();
     const body = Object.fromEntries(new FormData(ev.target).entries());
     body.employee_id = Number(body.employee_id);
-    body.amount = Number(body.amount);
-    await api("/api/rewards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    toast("Đã ban hành quyết định", "success");
-    closeModal();
-    renderRewards();
+    body.amount = Number(body.amount || 0);
+    if (!body.decision_no) delete body.decision_no;
+    try {
+      if (isEdit) {
+        await api(`/api/rewards/${existing.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        toast("Đã cập nhật quyết định", "success");
+      } else {
+        await api("/api/rewards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        toast("Đã ban hành quyết định", "success");
+      }
+      closeModal();
+      renderRewards();
+    } catch (err) {
+      toast(err.message || "Không lưu được quyết định", "error");
+    }
   };
 }
 
@@ -4947,6 +6428,7 @@ async function logoutHrApp() {
   state.kpiMonths = [];
   state.initialDash = null;
   state.company = null;
+  state.docTemplates = {};
   state.auth = { authenticated: false, username: "", source: "default" };
   applyHrAuthUiState(state.auth);
   const content = document.getElementById("content-area");

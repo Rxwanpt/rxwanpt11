@@ -45,7 +45,7 @@ from app.db import (
     slugify_company_name,
 )
 from app.dong_nam_master import import_dong_nam_master
-from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text
+from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text, parse_kpi_file_bytes
 from app.mailer import (
     CANDIDATE_NOTIFY_STATUSES,
     build_candidate_status_email,
@@ -809,6 +809,20 @@ class EmployeeIn(BaseModel):
 class EmployeeImportIn(BaseModel):
     rows: List[Dict[str, Any]] = Field(default_factory=list)
     update_existing: bool = True
+
+
+class DocTemplateIn(BaseModel):
+    label: str = ""
+    title: str = ""
+    subtitle: str = ""
+    legal_basis: str = ""
+    body: str = ""
+    footer: str = ""
+    signer_title: str = ""
+    company_name: str = ""
+    company_address: str = ""
+    director_name: str = ""
+    director_title: str = ""
 
 
 class ContractIn(BaseModel):
@@ -1847,6 +1861,7 @@ def get_bootstrap(request: Request, month: Optional[str] = None):
             "source": ctx["source"],
         }
         out["company"] = ctx["company"]
+        out["doc_templates"] = _read_company_doc_templates(conn, cid)
         return out
     finally:
         conn.close()
@@ -2688,6 +2703,143 @@ def create_contract(payload: ContractIn, request: Request):
         log_audit(conn, actor, "create", "contract", cur.lastrowid, f"{cno} (NV #{payload.employee_id})", company_id=cid)
         conn.commit()
         return {"id": cur.lastrowid, "contract_no": cno, "status": st}
+    finally:
+        conn.close()
+
+
+@app.put("/api/contracts/{contract_id}")
+def update_contract(contract_id: int, payload: ContractIn, request: Request):
+    cid = _cid(request)
+    actor = _actor(request)
+    conn = get_conn()
+    try:
+        existing = conn.execute("SELECT * FROM contracts WHERE id=? AND company_id=?", (contract_id, cid)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hợp đồng")
+        _assert_emp_in_company(conn, payload.employee_id, cid)
+        cno = (payload.contract_no or "").strip() or str(existing["contract_no"])
+        dup = conn.execute(
+            "SELECT id FROM contracts WHERE company_id=? AND contract_no=? AND id != ?",
+            (cid, cno, contract_id),
+        ).fetchone()
+        if dup:
+            raise HTTPException(status_code=400, detail=f"Số hợp đồng '{cno}' đã tồn tại")
+        st = compute_contract_status(payload.end_date, payload.status)
+        conn.execute(
+            """
+            UPDATE contracts SET
+                contract_no=?, employee_id=?, contract_type=?, signed_date=?, start_date=?,
+                end_date=?, salary=?, status=?, notes=?
+            WHERE id=? AND company_id=?
+            """,
+            (
+                cno, payload.employee_id, payload.contract_type, payload.signed_date, payload.start_date,
+                payload.end_date, payload.salary, st, payload.notes, contract_id, cid,
+            ),
+        )
+        log_audit(conn, actor, "update", "contract", contract_id, f"{cno} ({payload.contract_type})", company_id=cid)
+        conn.commit()
+        return {"ok": True, "id": contract_id, "contract_no": cno, "status": st}
+    finally:
+        conn.close()
+
+
+_BUILTIN_DOC_TEMPLATE_KEYS = {
+    "contract_hdld",
+    "contract_thu_viec",
+    "contract_dao_tao",
+    "resignation",
+    "reward_discipline",
+    "doc_meta",
+}
+
+
+def _is_valid_doc_template_key(doc_key: str) -> bool:
+    if doc_key in _BUILTIN_DOC_TEMPLATE_KEYS:
+        return True
+    return bool(re.match(r"^contract_custom_[a-zA-Z0-9_-]{2,48}$", doc_key or ""))
+
+
+def _read_company_doc_templates(conn: Any, cid: int) -> Dict[str, Any]:
+    row = conn.execute(
+        "SELECT value FROM sync_meta WHERE company_id=? AND key='doc_templates_json'",
+        (cid,),
+    ).fetchone()
+    if not row or not row["value"]:
+        return {}
+    try:
+        parsed = json.loads(row["value"])
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+@app.get("/api/doc-templates")
+def get_doc_templates(request: Request, response: Response):
+    cid = _cid(request)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    conn = get_conn()
+    try:
+        return {"ok": True, "templates": _read_company_doc_templates(conn, cid)}
+    finally:
+        conn.close()
+
+
+@app.put("/api/doc-templates/{doc_key}")
+def save_doc_template(doc_key: str, payload: DocTemplateIn, request: Request):
+    cid = _cid(request)
+    actor = _actor(request)
+    clean_key = (doc_key or "").strip()
+    if not _is_valid_doc_template_key(clean_key):
+        raise HTTPException(status_code=400, detail="Mã mẫu văn bản không hợp lệ")
+    conn = get_conn()
+    try:
+        templates = _read_company_doc_templates(conn, cid)
+        data = {k: str(v or "") for k, v in payload.model_dump().items()}
+        data["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        templates[clean_key] = data
+        if clean_key == "doc_meta":
+            addr = data.get("company_address", "").strip()
+            director = data.get("director_name", "").strip()
+            if addr or director:
+                cur_c = get_company_by_id(conn, cid)
+                if cur_c:
+                    conn.execute(
+                        "UPDATE companies SET address=?, director_name=? WHERE id=?",
+                        (addr or cur_c.get("address", ""), director or cur_c.get("director_name", ""), cid),
+                    )
+                    invalidate_auth_cache()
+        conn.execute(
+            "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'doc_templates_json', ?) "
+            "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
+            (cid, json.dumps(templates, ensure_ascii=False)),
+        )
+        log_audit(conn, actor, "update", "doc_template", clean_key, f"Cập nhật mẫu văn bản {clean_key}", company_id=cid)
+        conn.commit()
+        return {"ok": True, "key": clean_key, "templates": templates}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/doc-templates/{doc_key}")
+def delete_doc_template(doc_key: str, request: Request):
+    cid = _cid(request)
+    actor = _actor(request)
+    clean_key = (doc_key or "").strip()
+    if not _is_valid_doc_template_key(clean_key):
+        raise HTTPException(status_code=400, detail="Mã mẫu văn bản không hợp lệ")
+    conn = get_conn()
+    try:
+        templates = _read_company_doc_templates(conn, cid)
+        templates.pop(clean_key, None)
+        conn.execute(
+            "INSERT INTO sync_meta (company_id, key, value) VALUES (?, 'doc_templates_json', ?) "
+            "ON CONFLICT(company_id, key) DO UPDATE SET value=excluded.value",
+            (cid, json.dumps(templates, ensure_ascii=False)),
+        )
+        log_audit(conn, actor, "reset", "doc_template", clean_key, f"Khôi phục/xóa mẫu văn bản {clean_key}", company_id=cid)
+        conn.commit()
+        return {"ok": True, "key": clean_key, "templates": templates}
     finally:
         conn.close()
 
@@ -3940,146 +4092,257 @@ def init_kpi_month(request: Request, month: str = Query(...)):
         conn.close()
 
 
+def _upsert_kpi_blocks(
+    conn,
+    cid: int,
+    actor: str,
+    prefix: str,
+    blocks: List[Dict[str, Any]],
+    audit_action: str = "import_csv",
+) -> Dict[str, Any]:
+    existing_emps = conn.execute(
+        "SELECT id, code, full_name, department FROM employees WHERE company_id=?",
+        (cid,),
+    ).fetchall()
+
+    def _index_emps(rows):
+        by_exact: Dict[str, int] = {}
+        by_norm_dept: Dict[tuple, int] = {}
+        by_norm_only: Dict[str, List[int]] = {}
+        used_c = set()
+        max_num = 0
+        pat = re.compile(rf"^{re.escape(prefix)}(\d+)$", re.IGNORECASE)
+        for r in rows:
+            if r["code"]:
+                c_up = str(r["code"]).strip().upper()
+                used_c.add(c_up)
+                m = pat.match(c_up)
+                if m:
+                    max_num = max(max_num, int(m.group(1)))
+            max_num = max(max_num, len(rows))
+            fn = str(r["full_name"] or "").strip()
+            dept = str(r["department"] or "").strip()
+            by_exact[fn] = r["id"]
+            nk = strip_accents_key(fn)
+            dk = strip_accents_key(dept)
+            by_norm_dept[(nk, dk)] = r["id"]
+            by_norm_only.setdefault(nk, []).append(r["id"])
+        return by_exact, by_norm_dept, by_norm_only, used_c, max_num
+
+    by_exact, by_norm_dept, by_norm_only, used_codes, max_num = _index_emps(existing_emps)
+    next_num = max_num + 1
+
+    def _resolve_emp_id(raw_name: str, dept: str) -> Optional[int]:
+        canon = NAME_ALIASES.get(raw_name, raw_name)
+        if canon in by_exact:
+            return by_exact[canon]
+        nk = strip_accents_key(canon)
+        dk = strip_accents_key(dept)
+        if (nk, dk) in by_norm_dept:
+            return by_norm_dept[(nk, dk)]
+        cands = by_norm_only.get(nk) or []
+        if len(cands) == 1:
+            return cands[0]
+        return None
+
+    new_emp_stmts: List[tuple] = []
+    pending_new_keys: set = set()
+    for b in blocks:
+        m = b["month"]
+        for r in b["records"]:
+            canon = NAME_ALIASES.get(r["employee_name"], r["employee_name"])
+            nk_dept = (strip_accents_key(canon), strip_accents_key(r["department"]))
+            if _resolve_emp_id(r["employee_name"], r["department"]) is None and nk_dept not in pending_new_keys:
+                while f"{prefix}{next_num:03d}".upper() in used_codes:
+                    next_num += 1
+                new_code = f"{prefix}{next_num:03d}"
+                next_num += 1
+                used_codes.add(new_code.upper())
+                new_emp_stmts.append((
+                    """
+                    INSERT INTO employees (company_id, code, full_name, department, position, join_date, status, base_salary, allowance)
+                    VALUES (?, ?, ?, ?, 'Nhân viên Kinh doanh', ?, 'Đang làm việc', 9000000, 1800000)
+                    """,
+                    (cid, new_code, canon, r["department"], f"{m}-01"),
+                ))
+                pending_new_keys.add(nk_dept)
+
+    if new_emp_stmts:
+        exec_batch(conn, new_emp_stmts)
+        by_exact, by_norm_dept, by_norm_only, used_codes, _ = _index_emps(
+            conn.execute("SELECT id, code, full_name, department FROM employees WHERE company_id=?", (cid,)).fetchall()
+        )
+
+    kpi_upsert_sql = """
+        INSERT INTO kpi_evaluations (
+            company_id, month, employee_id, employee_name, department,
+            c1_sales, c2_care, c3_info, c4_hot,
+            c5_mkt_daily, c6_mkt_system, c7_delivery,
+            c8_late, c9_absence, c10_teamwork,
+            unranked, over_3_absences, business_score, mkt_score, discipline_score,
+            total_score, grade, comment
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(month, employee_id) DO UPDATE SET
+            employee_name=excluded.employee_name,
+            department=excluded.department,
+            c1_sales=excluded.c1_sales,
+            c2_care=excluded.c2_care,
+            c3_info=excluded.c3_info,
+            c4_hot=excluded.c4_hot,
+            c5_mkt_daily=excluded.c5_mkt_daily,
+            c6_mkt_system=excluded.c6_mkt_system,
+            c7_delivery=excluded.c7_delivery,
+            c8_late=excluded.c8_late,
+            c9_absence=excluded.c9_absence,
+            c10_teamwork=excluded.c10_teamwork,
+            unranked=excluded.unranked,
+            over_3_absences=excluded.over_3_absences,
+            business_score=excluded.business_score,
+            mkt_score=excluded.mkt_score,
+            discipline_score=excluded.discipline_score,
+            total_score=excluded.total_score,
+            grade=excluded.grade,
+            comment=excluded.comment
+    """
+
+    months_imported: List[str] = []
+    kpi_stmts: List[tuple] = []
+    for b in blocks:
+        m = b["month"]
+        if m not in months_imported:
+            months_imported.append(m)
+        for r in b["records"]:
+            emp_id = _resolve_emp_id(r["employee_name"], r["department"])
+            if emp_id is None:
+                continue
+            kpi_stmts.append((
+                kpi_upsert_sql,
+                (
+                    cid, m, emp_id, r["employee_name"], r["department"],
+                    r["c1_sales"], r["c2_care"], r["c3_info"], r["c4_hot"],
+                    r["c5_mkt_daily"], r["c6_mkt_system"], r["c7_delivery"],
+                    r["c8_late"], r["c9_absence"], r["c10_teamwork"],
+                    int(bool(r.get("unranked", 0))), int(bool(r.get("over_3_absences", 0))),
+                    r["business_score"], r["mkt_score"], r["discipline_score"],
+                    r["total_score"], r["grade"], r.get("comment") or "",
+                ),
+            ))
+
+    if kpi_stmts:
+        exec_batch(conn, kpi_stmts)
+    log_audit(conn, actor, audit_action, "kpi", ",".join(months_imported), f"imported={len(kpi_stmts)}", company_id=cid)
+    conn.commit()
+    return {
+        "imported": len(kpi_stmts),
+        "months": months_imported,
+        "created_employees": len(new_emp_stmts),
+    }
+
+
+class KpiImportRecordsIn(BaseModel):
+    records: List[Dict[str, Any]]
+    default_month: Optional[str] = None
+
+
+@app.post("/api/kpi/import-records")
+def import_kpi_records(payload: KpiImportRecordsIn, request: Request):
+    cid = _cid(request)
+    actor = _actor(request)
+    prefix = _company_code_prefix(request)
+    fallback_month = _default_month(payload.default_month)
+
+    if not payload.records:
+        raise HTTPException(status_code=400, detail="Danh sách bản ghi KPI trống")
+
+    criteria_keys = [
+        "c1_sales", "c2_care", "c3_info", "c4_hot",
+        "c5_mkt_daily", "c6_mkt_system", "c7_delivery",
+        "c8_late", "c9_absence", "c10_teamwork",
+    ]
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    month_order: List[str] = []
+
+    for raw in payload.records:
+        emp_name = str(raw.get("employee_name") or "").strip()
+        if not emp_name:
+            continue
+        dept = str(raw.get("department") or "").strip() or "Phòng Kinh doanh"
+        m = str(raw.get("month") or "").strip()
+        if not re.match(r"^\d{4}-\d{2}$", m):
+            m = fallback_month
+
+        unranked = 1 if raw.get("unranked") else 0
+        over_3 = 1 if raw.get("over_3_absences") else 0
+
+        scores: Dict[str, float] = {}
+        for k in criteria_keys:
+            try:
+                scores[k] = round(float(raw.get(k) or 0), 2)
+            except (TypeError, ValueError):
+                scores[k] = 0.0
+
+        biz = round(scores["c1_sales"] + scores["c2_care"] + scores["c3_info"] + scores["c4_hot"], 2)
+        mkt = round(scores["c5_mkt_daily"] + scores["c6_mkt_system"] + scores["c7_delivery"], 2)
+        disc = round(scores["c8_late"] + scores["c9_absence"] + scores["c10_teamwork"], 2)
+        calc_total = round(biz + mkt + disc, 2)
+
+        raw_total = raw.get("total_score")
+        try:
+            explicit_total = round(float(raw_total), 2) if raw_total is not None and str(raw_total).strip() != "" else None
+        except (TypeError, ValueError):
+            explicit_total = None
+
+        final_total = 0.0 if unranked else (explicit_total if explicit_total is not None else calc_total)
+        raw_grade = str(raw.get("grade") or "").strip().upper()
+        grade = "D" if unranked else (raw_grade if raw_grade in ("A", "B", "C", "D") else compute_grade(final_total, over_3_absences=bool(over_3)))
+
+        rec = {
+            "month": m,
+            "employee_name": emp_name,
+            "department": dept,
+            **scores,
+            "unranked": unranked,
+            "over_3_absences": over_3,
+            "business_score": 0.0 if unranked else biz,
+            "mkt_score": 0.0 if unranked else mkt,
+            "discipline_score": 0.0 if unranked else disc,
+            "total_score": final_total,
+            "grade": grade,
+            "comment": str(raw.get("comment") or "").strip(),
+        }
+        if m not in grouped:
+            grouped[m] = []
+            month_order.append(m)
+        grouped[m].append(rec)
+
+    blocks = [{"month": m, "records": grouped[m]} for m in month_order if grouped[m]]
+    if not blocks:
+        raise HTTPException(status_code=400, detail="Không có dòng KPI hợp lệ để nhập")
+
+    conn = get_conn()
+    try:
+        return _upsert_kpi_blocks(conn, cid, actor, prefix, blocks, audit_action="import_kpi")
+    finally:
+        conn.close()
+
+
 @app.post("/api/kpi/import-csv")
+@app.post("/api/kpi/import")
 async def import_kpi_csv(request: Request, file: UploadFile = File(...), default_month: Optional[str] = Form(None)):
     cid = _cid(request)
     actor = _actor(request)
     prefix = _company_code_prefix(request)
     raw_bytes = await file.read()
-    text = raw_bytes.decode("utf-8-sig", errors="replace")
-    blocks = parse_kpi_csv_text(text, default_month=default_month)
+    try:
+        blocks = parse_kpi_file_bytes(raw_bytes, filename=file.filename or "", default_month=default_month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not blocks:
-        raise HTTPException(status_code=400, detail="Không nhận diện được định dạng bảng KPI trong file CSV")
+        raise HTTPException(status_code=400, detail="Không nhận diện được định dạng bảng KPI trong file Excel/CSV")
 
     conn = get_conn()
     try:
-        existing_emps = conn.execute("SELECT id, code, full_name, department FROM employees WHERE company_id=?", (cid,)).fetchall()
-
-        def _index_emps(rows):
-            by_exact: Dict[str, int] = {}
-            by_norm_dept: Dict[tuple, int] = {}
-            by_norm_only: Dict[str, List[int]] = {}
-            used_c = set()
-            max_num = 0
-            pat = re.compile(rf"^{re.escape(prefix)}(\d+)$", re.IGNORECASE)
-            for r in rows:
-                if r["code"]:
-                    c_up = str(r["code"]).strip().upper()
-                    used_c.add(c_up)
-                    m = pat.match(c_up)
-                    if m:
-                        max_num = max(max_num, int(m.group(1)))
-                max_num = max(max_num, len(rows))
-                fn = str(r["full_name"] or "").strip()
-                dept = str(r["department"] or "").strip()
-                by_exact[fn] = r["id"]
-                nk = strip_accents_key(fn)
-                dk = strip_accents_key(dept)
-                by_norm_dept[(nk, dk)] = r["id"]
-                by_norm_only.setdefault(nk, []).append(r["id"])
-            return by_exact, by_norm_dept, by_norm_only, used_c, max_num
-
-        by_exact, by_norm_dept, by_norm_only, used_codes, max_num = _index_emps(existing_emps)
-        next_num = max_num + 1
-
-        def _resolve_emp_id(raw_name: str, dept: str) -> Optional[int]:
-            canon = NAME_ALIASES.get(raw_name, raw_name)
-            if canon in by_exact:
-                return by_exact[canon]
-            nk = strip_accents_key(canon)
-            dk = strip_accents_key(dept)
-            if (nk, dk) in by_norm_dept:
-                return by_norm_dept[(nk, dk)]
-            cands = by_norm_only.get(nk) or []
-            if len(cands) == 1:
-                return cands[0]
-            return None
-
-        new_emp_stmts: List[tuple] = []
-        pending_new_keys: set = set()
-        for b in blocks:
-            m = b["month"]
-            for r in b["records"]:
-                canon = NAME_ALIASES.get(r["employee_name"], r["employee_name"])
-                nk_dept = (strip_accents_key(canon), strip_accents_key(r["department"]))
-                if _resolve_emp_id(r["employee_name"], r["department"]) is None and nk_dept not in pending_new_keys:
-                    while f"{prefix}{next_num:03d}".upper() in used_codes:
-                        next_num += 1
-                    new_code = f"{prefix}{next_num:03d}"
-                    next_num += 1
-                    used_codes.add(new_code.upper())
-                    new_emp_stmts.append((
-                        """
-                        INSERT INTO employees (company_id, code, full_name, department, position, join_date, status, base_salary, allowance)
-                        VALUES (?, ?, ?, ?, 'Nhân viên Kinh doanh', ?, 'Đang làm việc', 9000000, 1800000)
-                        """,
-                        (cid, new_code, canon, r["department"], f"{m}-01"),
-                    ))
-                    pending_new_keys.add(nk_dept)
-
-        if new_emp_stmts:
-            exec_batch(conn, new_emp_stmts)
-            by_exact, by_norm_dept, by_norm_only, used_codes, _ = _index_emps(
-                conn.execute("SELECT id, code, full_name, department FROM employees WHERE company_id=?", (cid,)).fetchall()
-            )
-
-        kpi_upsert_sql = """
-            INSERT INTO kpi_evaluations (
-                company_id, month, employee_id, employee_name, department,
-                c1_sales, c2_care, c3_info, c4_hot,
-                c5_mkt_daily, c6_mkt_system, c7_delivery,
-                c8_late, c9_absence, c10_teamwork,
-                unranked, over_3_absences, business_score, mkt_score, discipline_score,
-                total_score, grade, comment
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(month, employee_id) DO UPDATE SET
-                employee_name=excluded.employee_name,
-                department=excluded.department,
-                c1_sales=excluded.c1_sales,
-                c2_care=excluded.c2_care,
-                c3_info=excluded.c3_info,
-                c4_hot=excluded.c4_hot,
-                c5_mkt_daily=excluded.c5_mkt_daily,
-                c6_mkt_system=excluded.c6_mkt_system,
-                c7_delivery=excluded.c7_delivery,
-                c8_late=excluded.c8_late,
-                c9_absence=excluded.c9_absence,
-                c10_teamwork=excluded.c10_teamwork,
-                unranked=excluded.unranked,
-                business_score=excluded.business_score,
-                mkt_score=excluded.mkt_score,
-                discipline_score=excluded.discipline_score,
-                total_score=excluded.total_score,
-                grade=excluded.grade,
-                comment=excluded.comment
-        """
-
-        months_imported = []
-        kpi_stmts: List[tuple] = []
-        for b in blocks:
-            m = b["month"]
-            months_imported.append(m)
-            for r in b["records"]:
-                emp_id = _resolve_emp_id(r["employee_name"], r["department"])
-                if emp_id is None:
-                    continue
-                kpi_stmts.append((
-                    kpi_upsert_sql,
-                    (
-                        cid, m, emp_id, r["employee_name"], r["department"],
-                        r["c1_sales"], r["c2_care"], r["c3_info"], r["c4_hot"],
-                        r["c5_mkt_daily"], r["c6_mkt_system"], r["c7_delivery"],
-                        r["c8_late"], r["c9_absence"], r["c10_teamwork"],
-                        r["unranked"], r["business_score"], r["mkt_score"], r["discipline_score"],
-                        r["total_score"], r["grade"], r["comment"],
-                    ),
-                ))
-
-        if kpi_stmts:
-            exec_batch(conn, kpi_stmts)
-        log_audit(conn, actor, "import_csv", "kpi", ",".join(months_imported), f"imported={len(kpi_stmts)}", company_id=cid)
-        conn.commit()
-        return {"imported": len(kpi_stmts), "months": months_imported}
+        return _upsert_kpi_blocks(conn, cid, actor, prefix, blocks, audit_action="import_csv")
     finally:
         conn.close()
 
@@ -4133,7 +4396,7 @@ def list_rewards(request: Request, category: str = "", month: str = ""):
     conn = get_conn()
     try:
         sql = """
-            SELECT r.*, e.full_name, e.code as emp_code, e.department
+            SELECT r.*, e.full_name, e.code as emp_code, e.department, e.position, e.dob, e.cccd
             FROM rewards_discipline r JOIN employees e ON r.employee_id = e.id
             WHERE r.company_id = ? AND e.company_id = ?
         """
@@ -4171,6 +4434,42 @@ def create_reward(payload: RewardDisciplineIn, request: Request):
         log_audit(conn, actor, "create", "reward_discipline", cur.lastrowid, f"{dno} ({payload.category}: {payload.amount})", company_id=cid)
         conn.commit()
         return {"id": cur.lastrowid, "decision_no": dno}
+    finally:
+        conn.close()
+
+
+@app.put("/api/rewards/{rd_id}")
+def update_reward(rd_id: int, payload: RewardDisciplineIn, request: Request):
+    cid = _cid(request)
+    actor = _actor(request)
+    conn = get_conn()
+    try:
+        existing = conn.execute("SELECT * FROM rewards_discipline WHERE id=? AND company_id=?", (rd_id, cid)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Không tìm thấy quyết định")
+        _assert_emp_in_company(conn, payload.employee_id, cid)
+        dno = (payload.decision_no or "").strip() or str(existing["decision_no"])
+        dup = conn.execute(
+            "SELECT id FROM rewards_discipline WHERE company_id=? AND decision_no=? AND id != ?",
+            (cid, dno, rd_id),
+        ).fetchone()
+        if dup:
+            raise HTTPException(status_code=400, detail=f"Số quyết định '{dno}' đã tồn tại")
+        conn.execute(
+            """
+            UPDATE rewards_discipline SET
+                decision_no=?, employee_id=?, category=?, action_type=?, month=?,
+                decision_date=?, amount=?, reason=?, approver=?
+            WHERE id=? AND company_id=?
+            """,
+            (
+                dno, payload.employee_id, payload.category, payload.action_type, payload.month,
+                payload.decision_date, payload.amount, payload.reason, payload.approver, rd_id, cid,
+            ),
+        )
+        log_audit(conn, actor, "update", "reward_discipline", rd_id, f"{dno} ({payload.category}: {payload.amount})", company_id=cid)
+        conn.commit()
+        return {"ok": True, "id": rd_id, "decision_no": dno}
     finally:
         conn.close()
 
