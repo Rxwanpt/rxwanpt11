@@ -502,7 +502,7 @@ def _match_flat_column(norm_key: str) -> Optional[str]:
         return "c2_care"
     if norm_key in ("c3_info", "c3") or "khai_thac" in norm_key or "thong_tin_kh" in norm_key:
         return "c3_info"
-    if norm_key in ("c4_hot", "c4") or "kh_am" in norm_key or "kh_hot" in norm_key or "khach_nong" in norm_key or "bao_cao_kh" in norm_key:
+    if norm_key in ("c4_hot", "c4") or "kh_am" in norm_key or "kh_hot" in norm_key or "kh_nong" in norm_key or "khach_nong" in norm_key or "bao_cao_kh" in norm_key:
         return "c4_hot"
     if norm_key in ("c5_mkt_daily", "c5") or "mkt_ngay" in norm_key or "mkt_hang_ngay" in norm_key or "bc_mkt" in norm_key or "bao_cao_mkt" in norm_key or "quang_cao" in norm_key:
         return "c5_mkt_daily"

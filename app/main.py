@@ -46,6 +46,7 @@ from app.db import (
 )
 from app.dong_nam_master import import_dong_nam_master
 from app.kpi_csv import KPI_CRITERIA, compute_grade, export_kpi_csv_text, parse_kpi_csv_text, parse_kpi_file_bytes
+from app.kpi_xlsx import build_kpi_export_xlsx, build_kpi_template_xlsx
 from app.mailer import (
     CANDIDATE_NOTIFY_STATUSES,
     build_candidate_status_email,
@@ -4386,6 +4387,96 @@ def export_kpi_template_csv(request: Request, month: Optional[str] = None):
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="Mau_KPI_{active_month}_{slug_tag}.csv"'},
     )
+
+
+@app.get("/api/kpi/template-xlsx")
+def export_kpi_template_xlsx(request: Request, month: Optional[str] = None, mode: str = "flat"):
+    cid = _cid(request)
+    comp = _company(request)
+    active_month = _default_month(month)
+    norm_mode = "matrix" if (mode or "").strip().lower() == "matrix" else "flat"
+
+    conn = get_conn()
+    try:
+        emps = conn.execute(
+            "SELECT full_name, department FROM employees WHERE company_id=? AND status != 'Đã nghỉ việc' ORDER BY department ASC, full_name ASC LIMIT 12",
+            (cid,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    if emps:
+        sample_records = [
+            {
+                "employee_name": e["full_name"],
+                "department": e["department"] or "Phòng Kinh doanh",
+                "month": active_month,
+                "c1_sales": 25, "c2_care": 5, "c3_info": 8, "c4_hot": 5,
+                "c5_mkt_daily": 9, "c6_mkt_system": 10, "c7_delivery": 10,
+                "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5,
+                "business_score": 43, "mkt_score": 29, "discipline_score": 20,
+                "total_score": 92, "grade": "A", "unranked": 0, "comment": "",
+            }
+            for e in emps
+        ]
+    else:
+        default_dept = "CN Mê Linh" if cid == DEFAULT_COMPANY_ID else "Phòng Kinh doanh"
+        sample_records = [
+            {
+                "employee_name": "Nguyễn Văn A", "department": default_dept, "month": active_month,
+                "c1_sales": 26, "c2_care": 5, "c3_info": 9, "c4_hot": 5,
+                "c5_mkt_daily": 9, "c6_mkt_system": 10, "c7_delivery": 10,
+                "c8_late": 10, "c9_absence": 5, "c10_teamwork": 5,
+                "business_score": 45, "mkt_score": 29, "discipline_score": 20,
+                "total_score": 94, "grade": "A", "unranked": 0, "comment": "Hoàn thành tốt",
+            },
+            {
+                "employee_name": "Trần Thị B", "department": default_dept, "month": active_month,
+                "c1_sales": 20, "c2_care": 4, "c3_info": 7, "c4_hot": 4,
+                "c5_mkt_daily": 8, "c6_mkt_system": 8, "c7_delivery": 10,
+                "c8_late": 10, "c9_absence": 5, "c10_teamwork": 4,
+                "business_score": 35, "mkt_score": 26, "discipline_score": 19,
+                "total_score": 80, "grade": "B", "unranked": 0, "comment": "",
+            },
+        ]
+
+    xlsx_bytes = build_kpi_template_xlsx(
+        active_month,
+        sample_records,
+        company_name=comp.get("name") or "",
+        mode=norm_mode,
+    )
+    tag = "MaTran" if norm_mode == "matrix" else "Bang"
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="Mau_KPI_{tag}_{active_month}.xlsx"'},
+    )
+
+
+@app.get("/api/kpi/export-xlsx")
+def export_kpi_xlsx_endpoint(request: Request, month: Optional[str] = None):
+    cid = _cid(request)
+    comp = _company(request)
+    active_month = _default_month(month)
+    conn = get_conn()
+    try:
+        rows = rows_to_dicts(
+            conn.execute(
+                "SELECT * FROM kpi_evaluations WHERE company_id=? AND month=? ORDER BY department ASC, id ASC",
+                (cid, active_month),
+            ).fetchall()
+        )
+        if not rows:
+            raise HTTPException(status_code=404, detail="Không có dữ liệu KPI cho tháng này")
+        xlsx_bytes = build_kpi_export_xlsx(active_month, rows, company_name=comp.get("name") or "")
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="KPI_{active_month}.xlsx"'},
+        )
+    finally:
+        conn.close()
 
 
 # ---------- Rewards & Discipline ----------

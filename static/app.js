@@ -1876,15 +1876,8 @@ function openEmployeeImportModal() {
       <label class="upload-dropzone" id="emp-dropzone">
         <input type="file" id="emp-import-file" accept=".xlsx,.xls,.xlsm,.ods,.csv" style="display:none" />
         <div class="upload-dropzone-icon">${icon("upload")}</div>
-        <div class="upload-dropzone-title" id="emp-dropzone-title">Kéo thả file Excel hoặc CSV vào đây, hoặc nhấn để chọn file</div>
-        <div class="upload-dropzone-sub" id="emp-dropzone-sub">Tự động nhận diện cột và xem trước dữ liệu trước khi nhập</div>
-        <div class="file-format-pills">
-          <span class="file-format-pill">.XLSX</span>
-          <span class="file-format-pill">.XLS</span>
-          <span class="file-format-pill">.XLSM</span>
-          <span class="file-format-pill">.ODS</span>
-          <span class="file-format-pill">.CSV</span>
-        </div>
+        <div class="upload-dropzone-title" id="emp-dropzone-title">Chọn hoặc kéo thả file nhân sự vào đây</div>
+        <div class="upload-dropzone-sub" id="emp-dropzone-sub">Hỗ trợ Excel (.xlsx, .xls) và CSV</div>
       </label>
 
       <label class="modern-check-row">
@@ -2119,28 +2112,20 @@ async function syncRecruitmentCloud() {
 
 function openImportRecruitmentJsonModal() {
   let selectedFile = null;
-  openModal("Nhập dữ liệu sao lưu từ Web Tuyển dụng", `
-    <form id="imp-rec-json-form" style="display:flex;flex-direction:column;gap:14px">
-      <div class="import-banner-box">
-        <div>
-          <div style="font-weight:600;color:var(--text);margin-bottom:2px">Khôi phục ứng viên từ file sao lưu JSON</div>
-          <div style="font-size:13px;color:var(--text-muted)">Chọn file <code>.json</code> đã xuất từ mục <strong>Khôi phục</strong> trên Web Tuyển dụng.</div>
-        </div>
-      </div>
-
+  openModal("Nhập sao lưu ứng viên (JSON)", `
+    <form id="imp-rec-json-form" style="display:flex;flex-direction:column;gap:16px">
       <label class="upload-dropzone" id="rec-json-dropzone">
         <input type="file" name="file" id="rec-json-file" accept=".json,application/json" style="display:none"/>
         <div class="upload-dropzone-icon">${icon("upload")}</div>
-        <div class="upload-dropzone-title" id="rec-json-dz-title">Kéo thả file JSON vào đây hoặc nhấn để chọn file</div>
-        <div class="upload-dropzone-sub" id="rec-json-dz-sub">Hỗ trợ file sao lưu ứng viên từ Web Tuyển dụng</div>
-        <div class="file-format-pills"><span class="file-format-pill">.JSON</span></div>
+        <div class="upload-dropzone-title" id="rec-json-dz-title">Chọn hoặc kéo thả file JSON vào đây</div>
+        <div class="upload-dropzone-sub" id="rec-json-dz-sub">File sao lưu (.json) tải từ Web Tuyển dụng</div>
       </label>
 
       <div id="rec-json-preview"></div>
 
       <div class="form-actions">
         <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="submit" class="btn btn-primary" id="btn-confirm-rec-json" disabled>Import ứng viên</button>
+        <button type="submit" class="btn btn-primary" id="btn-confirm-rec-json" disabled>Nhập ứng viên</button>
       </div>
     </form>
   `, 560);
@@ -2157,25 +2142,25 @@ function openImportRecruitmentJsonModal() {
     selectedFile = file;
     dz.classList.add("has-file");
     dzTitle.textContent = file.name;
-    dzSub.textContent = "Đang kiểm tra dữ liệu JSON...";
+    dzSub.textContent = "Đang kiểm tra dữ liệu...";
     try {
       const txt = await file.text();
       const parsed = JSON.parse(txt);
       const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.data) ? parsed.data : []);
       if (!list.length) {
         submitBtn.disabled = true;
-        dzSub.textContent = "Không tìm thấy danh sách ứng viên trong file";
-        previewEl.innerHTML = `<div style="padding:10px 12px;background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:10px;color:var(--warning);font-size:13px">File JSON không chứa bản ghi ứng viên nào.</div>`;
+        dzSub.textContent = "Không tìm thấy ứng viên trong file";
+        previewEl.innerHTML = `<div class="kpi-import-alert">File JSON không chứa hồ sơ ứng viên nào.</div>`;
         return;
       }
-      dzSub.textContent = `${formatFileSizeBytes(file.size)} • Hợp lệ (${list.length} ứng viên)`;
+      dzSub.textContent = `${list.length} ứng viên • ${formatFileSizeBytes(file.size)}`;
       submitBtn.disabled = false;
-      submitBtn.textContent = `Import ${list.length} ứng viên`;
-      previewEl.innerHTML = `<div class="kpi-preview-summary" style="margin-bottom:0"><span>Sẵn sàng nhập <strong>${list.length}</strong> hồ sơ ứng viên vào hệ thống.</span></div>`;
+      submitBtn.textContent = `Nhập ${list.length} ứng viên`;
+      previewEl.innerHTML = "";
     } catch (err) {
       submitBtn.disabled = true;
       dzSub.textContent = "File JSON không hợp lệ";
-      previewEl.innerHTML = `<div style="padding:10px 12px;background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:10px;color:var(--danger);font-size:13px">Lỗi đọc JSON: ${esc(err.message)}</div>`;
+      previewEl.innerHTML = `<div class="kpi-import-alert is-danger">Lỗi đọc JSON: ${esc(err.message)}</div>`;
     }
   }
 
@@ -5011,7 +4996,7 @@ function matchKpiFlatColumn(normKey) {
   if (["c1_sales", "c1", "doanh_so", "doanh_thu"].includes(normKey) || normKey.includes("doanh_so")) return "c1_sales";
   if (["c2_care", "c2", "cskh"].includes(normKey) || normKey.includes("cham_soc")) return "c2_care";
   if (["c3_info", "c3"].includes(normKey) || normKey.includes("khai_thac") || normKey.includes("thong_tin_kh")) return "c3_info";
-  if (["c4_hot", "c4"].includes(normKey) || normKey.includes("kh_am") || normKey.includes("kh_hot") || normKey.includes("khach_nong") || normKey.includes("bao_cao_kh")) return "c4_hot";
+  if (["c4_hot", "c4"].includes(normKey) || normKey.includes("kh_am") || normKey.includes("kh_hot") || normKey.includes("kh_nong") || normKey.includes("khach_nong") || normKey.includes("bao_cao_kh")) return "c4_hot";
   if (["c5_mkt_daily", "c5"].includes(normKey) || normKey.includes("mkt_ngay") || normKey.includes("mkt_hang_ngay") || normKey.includes("bc_mkt") || normKey.includes("bao_cao_mkt") || normKey.includes("quang_cao")) return "c5_mkt_daily";
   if (["c6_mkt_system", "c6"].includes(normKey) || normKey.includes("mkt_he_thong") || normKey.includes("mkt_fb") || normKey.includes("nen_tang")) return "c6_mkt_system";
   if (["c7_delivery", "c7"].includes(normKey) || normKey.includes("giao_xe")) return "c7_delivery";
@@ -5276,164 +5261,52 @@ function parseKpiSheetAoa(rows, defaultMonth, sheetName = "") {
   return { format: "none", records: [] };
 }
 
-function buildKpiMatrixSheetAoa(month, records) {
-  const [y, m] = String(month || state.month || "2026-12").split("-");
-  const compName = (state.company && state.company.name) ? state.company.name.toUpperCase() : "CÔNG TY";
-  const title = `BẢNG XẾP HẠNG KPI THÁNG ${Number(m)}/${y} - ${compName}`;
-  const ordered = [...records].sort((a, b) => String(a.department || "").localeCompare(String(b.department || "")));
-
-  const branchRow = ["", "", "", ""];
-  let lastDept = null;
-  ordered.forEach((e) => {
-    const d = e.department || "Phòng Kinh doanh";
-    branchRow.push(d !== lastDept ? d : "");
-    lastDept = d;
-  });
-
-  const valCell = (e, key) => (e.unranked ? "Chưa xếp loại" : Number(e[key] || 0));
-  const aoa = [
-    [title],
-    branchRow,
-    ["Tiêu chí đánh giá", "Cách thức đánh giá", "Bộ phận Đánh giá", "Điểm tối đa", ...ordered.map((e) => e.employee_name)],
-    ["ĐÁNH GIÁ VỀ CHUYÊN MÔN KINH DOANH", "", "", 50, ...ordered.map((e) => Number(e.business_score || 0))],
-    ...KPI_CRITERIA_META.slice(0, 4).map((c) => [c.name, c.method, c.evaluator, c.max, ...ordered.map((e) => valCell(e, c.key))]),
-    ["ĐÁNH GIÁ VỀ TUÂN THỦ CHÍNH SÁCH MKT", "", "", 30, ...ordered.map((e) => Number(e.mkt_score || 0))],
-    ...KPI_CRITERIA_META.slice(4, 7).map((c) => [c.name, c.method, c.evaluator, c.max, ...ordered.map((e) => valCell(e, c.key))]),
-    ["ĐÁNH GIÁ VỀ THỰC HIỆN NỀ NẾP QUY ĐỊNH CỦA CÔNG TY", "", "", 20, ...ordered.map((e) => Number(e.discipline_score || 0))],
-    ...KPI_CRITERIA_META.slice(7, 10).map((c) => [c.name, c.method, c.evaluator, c.max, ...ordered.map((e) => valCell(e, c.key))]),
-    ["Tổng điểm", "", "", 100, ...ordered.map((e) => Number(e.total_score || 0))],
-    ["Phân loại", "", "", "", ...ordered.map((e) => e.grade || "D")],
-    ["Nhận xét", "", "", "", ...ordered.map((e) => e.comment || "")],
-  ];
-  return aoa;
+async function downloadBinaryFile(url, fallbackName) {
+  try {
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) {
+      let msg = `Lỗi tải file (${res.status})`;
+      try {
+        const j = await res.json();
+        if (j && j.detail) msg = j.detail;
+      } catch (_) {}
+      toast(msg, "error");
+      return;
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get("content-disposition") || "";
+    const m = cd.match(/filename="([^"]+)"/i);
+    const fname = (m && m[1]) || fallbackName;
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+    toast(`Đã tải xuống ${fname}`, "success");
+  } catch (err) {
+    toast(`Không tải được file: ${err.message}`, "error");
+  }
 }
 
-async function downloadKpiTemplateXlsx(mode = "flat") {
-  const ok = await ensureXlsxLoaded();
-  if (!ok) {
-    toast("Không tải được bộ tạo file Excel", "error");
-    return;
-  }
-  const activeEmps = (state.employees || []).filter((e) => e.status !== "Đã nghỉ việc").slice(0, 5);
-  const sampleEmps = activeEmps.length > 0
-    ? activeEmps.map((e) => ({
-        employee_name: e.full_name,
-        department: e.department || "Phòng Kinh doanh",
-        c1_sales: 25, c2_care: 5, c3_info: 8, c4_hot: 5,
-        c5_mkt_daily: 9, c6_mkt_system: 10, c7_delivery: 10,
-        c8_late: 10, c9_absence: 5, c10_teamwork: 5,
-        business_score: 43, mkt_score: 29, discipline_score: 20, total_score: 92, grade: "A", unranked: 0, comment: "",
-      }))
-    : [
-        {
-          employee_name: "Nguyễn Văn A",
-          department: "Phòng Kinh doanh",
-          c1_sales: 26, c2_care: 5, c3_info: 9, c4_hot: 5,
-          c5_mkt_daily: 9, c6_mkt_system: 10, c7_delivery: 10,
-          c8_late: 10, c9_absence: 5, c10_teamwork: 5,
-          business_score: 45, mkt_score: 29, discipline_score: 20, total_score: 94, grade: "A", unranked: 0, comment: "Hoàn thành tốt",
-        },
-        {
-          employee_name: "Trần Thị B",
-          department: "Phòng Kinh doanh",
-          c1_sales: 20, c2_care: 4, c3_info: 7, c4_hot: 4,
-          c5_mkt_daily: 8, c6_mkt_system: 8, c7_delivery: 10,
-          c8_late: 10, c9_absence: 5, c10_teamwork: 4,
-          business_score: 35, mkt_score: 26, discipline_score: 19, total_score: 80, grade: "B", unranked: 0, comment: "",
-        },
-      ];
-
-  const wb = XLSX.utils.book_new();
-  if (mode === "matrix") {
-    const aoa = buildKpiMatrixSheetAoa(state.month, sampleEmps);
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [{ wch: 44 }, { wch: 40 }, { wch: 22 }, { wch: 12 }, ...sampleEmps.map(() => ({ wch: 18 }))];
-    XLSX.utils.book_append_sheet(wb, ws, `KPI_${state.month}`);
-    XLSX.writeFile(wb, `Mau_KPI_Ma_Tran_${state.month}.xlsx`);
-  } else {
-    const headers = [
-      "Họ và tên",
-      "Phòng ban / Chi nhánh",
-      "Tháng",
-      ...KPI_CRITERIA_META.map((c) => c.short),
-      "Tổng điểm (100)",
-      "Xếp loại",
-      "Nhận xét",
-    ];
-    const aoa = [
-      headers,
-      ...sampleEmps.map((e) => [
-        e.employee_name,
-        e.department,
-        state.month,
-        e.c1_sales, e.c2_care, e.c3_info, e.c4_hot,
-        e.c5_mkt_daily, e.c6_mkt_system, e.c7_delivery,
-        e.c8_late, e.c9_absence, e.c10_teamwork,
-        e.total_score,
-        e.grade,
-        e.comment,
-      ]),
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = headers.map((h, idx) => ({ wch: idx === 0 ? 24 : idx === 1 ? 22 : Math.max(14, h.length + 2) }));
-    XLSX.utils.book_append_sheet(wb, ws, `KPI_${state.month}`);
-    XLSX.writeFile(wb, `Mau_KPI_Danh_Sach_${state.month}.xlsx`);
-  }
-  toast("Đã tải file mẫu Excel KPI", "success");
+async function downloadKpiTemplateXlsx(mode = "flat", monthOverride = "") {
+  const m = monthOverride || state.month || "";
+  const normMode = mode === "matrix" ? "matrix" : "flat";
+  const tag = normMode === "matrix" ? "MaTran" : "Bang";
+  await downloadBinaryFile(
+    `/api/kpi/template-xlsx?month=${encodeURIComponent(m)}&mode=${encodeURIComponent(normMode)}`,
+    `Mau_KPI_${tag}_${m}.xlsx`
+  );
 }
 
 async function exportKpiXlsx() {
-  const ok = await ensureXlsxLoaded();
-  if (!ok) {
-    toast("Không tải được bộ xuất file Excel", "error");
-    return;
-  }
-  const data = await api(`/api/kpi?month=${encodeURIComponent(state.month)}`);
-  const recs = data.records || [];
-  if (!recs.length) {
-    toast("Chưa có dữ liệu KPI trong tháng này để xuất Excel", "warn");
-    return;
-  }
-
-  const wb = XLSX.utils.book_new();
-  const flatHeaders = [
-    "Họ và tên",
-    "Phòng ban / Chi nhánh",
-    "Tháng",
-    ...KPI_CRITERIA_META.map((c) => c.short),
-    "Chuyên môn (50)",
-    "MKT (30)",
-    "Nề nếp (20)",
-    "Tổng điểm (100)",
-    "Xếp loại",
-    "Nhận xét",
-  ];
-  const flatAoa = [
-    flatHeaders,
-    ...recs.map((r) => [
-      r.employee_name,
-      r.department,
-      r.month || state.month,
-      ...KPI_CRITERIA_META.map((c) => (r.unranked ? "Chưa xếp loại" : Number(r[c.key] || 0))),
-      Number(r.business_score || 0),
-      Number(r.mkt_score || 0),
-      Number(r.discipline_score || 0),
-      Number(r.total_score || 0),
-      r.unranked ? "Chưa XL" : (r.grade || "D"),
-      r.comment || "",
-    ]),
-  ];
-  const wsFlat = XLSX.utils.aoa_to_sheet(flatAoa);
-  wsFlat["!cols"] = flatHeaders.map((h, idx) => ({ wch: idx <= 1 ? 22 : Math.max(13, h.length + 2) }));
-  XLSX.utils.book_append_sheet(wb, wsFlat, "Danh_Sach_KPI");
-
-  const matAoa = buildKpiMatrixSheetAoa(state.month, recs);
-  const wsMat = XLSX.utils.aoa_to_sheet(matAoa);
-  wsMat["!cols"] = [{ wch: 44 }, { wch: 40 }, { wch: 22 }, { wch: 12 }, ...recs.map(() => ({ wch: 18 }))];
-  XLSX.utils.book_append_sheet(wb, wsMat, "Bang_Ma_Tran");
-
-  XLSX.writeFile(wb, `KPI_${state.month}.xlsx`);
-  toast(`Đã xuất file Excel KPI_${state.month}.xlsx`, "success");
+  const m = state.month || "";
+  await downloadBinaryFile(
+    `/api/kpi/export-xlsx?month=${encodeURIComponent(m)}`,
+    `KPI_${m}.xlsx`
+  );
 }
 
 function openKpiImportModal() {
@@ -5443,68 +5316,72 @@ function openKpiImportModal() {
   let detectedFormats = [];
   ensureXlsxLoaded();
 
-  openModal("Nhập bảng đánh giá KPI", `
-    <div style="display:flex;flex-direction:column;gap:15px">
-      <div class="import-banner-box">
-        <div>
-          <div style="font-weight:600;color:var(--text);margin-bottom:2px">Hỗ trợ Excel (.xlsx, .xls, .xlsm), ODS &amp; CSV</div>
-          <div style="font-size:13px;color:var(--text-muted)">Tự nhận diện cả <strong>Bảng danh sách theo dòng</strong> lẫn <strong>Bảng Ma trận KPI</strong>. Tự tạo hồ sơ nhân sự nếu chưa có.</div>
+  openModal("Nhập bảng KPI", `
+    <div style="display:flex;flex-direction:column;gap:18px">
+      <div class="kpi-import-topbar">
+        <div class="kpi-month-inline">
+          <label for="kpi-import-month">Kỳ KPI</label>
+          <input type="month" id="kpi-import-month" value="${esc(state.month)}" class="text-input"/>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" class="btn btn-sm" onclick="downloadKpiTemplateXlsx('flat')">
+        <div class="kpi-tpl-group">
+          <button type="button" class="btn btn-sm" id="btn-kpi-tpl-flat">
             <span class="btn-icon">${icon("download")}</span>
-            <span>Mẫu Excel (Dạng bảng)</span>
+            <span>Tải mẫu Excel</span>
           </button>
-          <button type="button" class="btn btn-sm" onclick="downloadKpiTemplateXlsx('matrix')">
-            <span class="btn-icon">${icon("download")}</span>
-            <span>Mẫu Ma trận</span>
+          <button type="button" class="btn btn-sm" id="btn-kpi-tpl-matrix">
+            <span>Mẫu ma trận</span>
           </button>
         </div>
       </div>
 
-      <label class="upload-dropzone" id="kpi-dropzone">
-        <input type="file" id="kpi-import-file" accept=".xlsx,.xls,.xlsm,.ods,.csv,.tsv" style="display:none"/>
+      <input type="file" id="kpi-import-file" accept=".xlsx,.xls,.xlsm,.ods,.csv,.tsv" style="display:none"/>
+
+      <label class="upload-dropzone" id="kpi-dropzone" for="kpi-import-file">
         <div class="upload-dropzone-icon">${icon("upload")}</div>
-        <div class="upload-dropzone-title" id="kpi-dz-title">Kéo thả file Excel hoặc CSV vào đây, hoặc nhấn để chọn file</div>
-        <div class="upload-dropzone-sub" id="kpi-dz-sub">Tự động đọc nhiều sheet và xem trước điểm KPI trước khi lưu</div>
-        <div class="file-format-pills" id="kpi-dz-pills">
-          <span class="file-format-pill">.XLSX</span>
-          <span class="file-format-pill">.XLS</span>
-          <span class="file-format-pill">.XLSM</span>
-          <span class="file-format-pill">.ODS</span>
-          <span class="file-format-pill">.CSV</span>
-        </div>
+        <div class="upload-dropzone-title">Chọn hoặc kéo thả file KPI vào đây</div>
+        <div class="upload-dropzone-sub">Hỗ trợ Excel (.xlsx, .xls) và CSV</div>
       </label>
 
-      <div class="kpi-import-controls">
-        <div class="form-field" style="margin:0">
-          <label for="kpi-import-month">Tháng áp dụng mặc định (khi file không ghi rõ)</label>
-          <input type="month" id="kpi-import-month" value="${esc(state.month)}" class="text-input"/>
+      <div class="upload-file-card hidden" id="kpi-file-card">
+        <div class="upload-file-meta">
+          <div class="upload-file-badge">${icon("fileText")}</div>
+          <div style="min-width:0">
+            <div class="upload-file-name" id="kpi-file-name"></div>
+            <div class="upload-file-info" id="kpi-file-info"></div>
+          </div>
         </div>
-        <div class="form-field hidden" id="kpi-sheet-field" style="margin:0">
-          <label for="kpi-import-sheet">Chọn Sheet trong file Excel</label>
-          <select id="kpi-import-sheet" class="select-input"></select>
+        <div class="upload-file-controls">
+          <select id="kpi-import-sheet" class="select-input hidden" style="height:38px;font-size:14px;max-width:210px"></select>
+          <button type="button" class="btn btn-sm" id="btn-kpi-change-file">Đổi file</button>
         </div>
       </div>
 
       <div id="kpi-import-preview"></div>
 
-      <div class="form-actions">
-        <button type="button" class="btn" onclick="closeModal()">Hủy</button>
-        <button type="button" class="btn btn-primary" id="btn-confirm-kpi-import" disabled>Xác nhận nhập KPI</button>
+      <div class="form-actions" style="margin-top:4px">
+        <button type="button" class="btn" style="height:42px;font-size:15px" onclick="closeModal()">Hủy</button>
+        <button type="button" class="btn btn-primary" id="btn-confirm-kpi-import" style="height:42px;font-size:15px;font-weight:600" disabled>Nhập KPI</button>
       </div>
     </div>
-  `, 900);
+  `, 680);
 
+  const modalBox = document.getElementById("modal-box");
   const dropzone = document.getElementById("kpi-dropzone");
+  const fileCard = document.getElementById("kpi-file-card");
+  const fileNameEl = document.getElementById("kpi-file-name");
+  const fileInfoEl = document.getElementById("kpi-file-info");
   const fileInput = document.getElementById("kpi-import-file");
-  const dzTitle = document.getElementById("kpi-dz-title");
-  const dzSub = document.getElementById("kpi-dz-sub");
   const monthInput = document.getElementById("kpi-import-month");
-  const sheetField = document.getElementById("kpi-sheet-field");
   const sheetSelect = document.getElementById("kpi-import-sheet");
   const previewEl = document.getElementById("kpi-import-preview");
   const confirmBtn = document.getElementById("btn-confirm-kpi-import");
+
+  document.getElementById("btn-kpi-tpl-flat").onclick = () => downloadKpiTemplateXlsx("flat", monthInput.value || state.month);
+  document.getElementById("btn-kpi-tpl-matrix").onclick = () => downloadKpiTemplateXlsx("matrix", monthInput.value || state.month);
+  document.getElementById("btn-kpi-change-file").onclick = () => {
+    fileInput.value = "";
+    fileInput.click();
+  };
 
   const existingEmpKeys = new Set((state.employees || []).map((e) => stripAccentsKey(e.full_name)));
 
@@ -5528,22 +5405,23 @@ function openKpiImportModal() {
     }
 
     if (parsedRecords.length === 0) {
+      fileCard.classList.add("is-error");
+      if (modalBox) modalBox.style.maxWidth = "680px";
       confirmBtn.disabled = true;
-      confirmBtn.textContent = "Xác nhận nhập KPI";
-      dzSub.textContent = `${formatFileSizeBytes(currentFile.size)} • Không nhận diện được bảng KPI`;
+      confirmBtn.textContent = "Nhập KPI";
+      fileInfoEl.textContent = `${formatFileSizeBytes(currentFile.size)} • Không nhận diện được bảng KPI`;
       previewEl.innerHTML = `
-        <div style="padding:14px 16px;background:var(--warning-bg);border:1px solid var(--warning-border);border-radius:12px;color:var(--warning);font-size:13px;line-height:1.55">
-          <div style="font-weight:600;margin-bottom:4px">Không tìm thấy dữ liệu KPI hợp lệ trong file này.</div>
-          <div>Hệ thống nhận 2 cấu trúc chuẩn:</div>
-          <ul style="margin:6px 0 10px 18px;padding:0">
-            <li><strong>Dạng bảng danh sách:</strong> Mỗi dòng là 1 nhân viên với cột <em>Họ và tên</em> kèm các cột điểm tiêu chí hoặc <em>Tổng điểm</em>.</li>
-            <li><strong>Dạng bảng Ma trận:</strong> Tiêu đề <em>BẢNG XẾP HẠNG KPI THÁNG MM/YYYY</em> theo mẫu công ty.</li>
-          </ul>
-          <button type="button" class="btn btn-sm" onclick="downloadKpiTemplateXlsx('flat')">Tải mẫu Excel chuẩn ngay</button>
+        <div class="kpi-import-alert">
+          <div style="font-weight:700;margin-bottom:6px">Không tìm thấy bảng KPI hợp lệ trong file này.</div>
+          <div style="margin-bottom:10px">Hãy dùng file mẫu Excel (có cột <strong>Họ và tên</strong> cùng các cột điểm) hoặc bảng Ma trận KPI chuẩn.</div>
+          <button type="button" class="btn btn-sm" onclick="downloadKpiTemplateXlsx('flat', document.getElementById('kpi-import-month').value)">Tải mẫu Excel chuẩn</button>
         </div>
       `;
       return;
     }
+
+    fileCard.classList.remove("is-error");
+    if (modalBox) modalBox.style.maxWidth = "860px";
 
     const months = [...new Set(parsedRecords.map((r) => r.month))];
     const gradeCount = { A: 0, B: 0, C: 0, D: 0 };
@@ -5555,26 +5433,29 @@ function openKpiImportModal() {
     });
 
     const formatLabel = detectedFormats.length > 1
-      ? "Bảng danh sách & Ma trận"
-      : (detectedFormats[0] === "matrix" ? "Bảng Ma trận KPI" : "Bảng danh sách Excel");
+      ? "Dạng bảng & Ma trận"
+      : (detectedFormats[0] === "matrix" ? "Ma trận" : "Dạng bảng");
 
-    dzSub.textContent = `${formatFileSizeBytes(currentFile.size)} • Đã đọc ${parsedRecords.length} dòng KPI (${months.map(fmtMonthLabel).join(", ")}) — nhấn để đổi file`;
+    fileInfoEl.textContent = `${parsedRecords.length} dòng KPI • ${months.map(fmtMonthLabel).join(", ")} • ${formatFileSizeBytes(currentFile.size)}`;
     confirmBtn.disabled = false;
-    confirmBtn.textContent = `Xác nhận nhập ${parsedRecords.length} dòng KPI`;
+    confirmBtn.textContent = `Nhập ${parsedRecords.length} dòng KPI`;
 
     const sample = parsedRecords.slice(0, 10);
     previewEl.innerHTML = `
-      <div class="kpi-preview-summary">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <div class="kpi-preview-bar">
+        <div class="kpi-preview-title">
+          <span>Xem trước (${parsedRecords.length} nhân sự)</span>
           <span class="kpi-format-badge">${esc(formatLabel)}</span>
-          <span>Tìm thấy <strong>${parsedRecords.length}</strong> đánh giá KPI • Kỳ: <strong>${esc(months.map(fmtMonthLabel).join(", "))}</strong></span>
+          ${newEmpSet.size > 0 ? `<span class="badge badge-amber">+${newEmpSet.size} NV mới</span>` : ""}
         </div>
-        <div style="font-size:12.5px;display:flex;gap:10px;flex-wrap:wrap">
-          <span>A: <strong>${gradeCount.A}</strong> • B: <strong>${gradeCount.B}</strong> • C: <strong>${gradeCount.C}</strong> • D: <strong>${gradeCount.D}</strong></span>
-          ${newEmpSet.size > 0 ? `<span style="color:#b45309">• Tự tạo mới ${newEmpSet.size} nhân sự</span>` : ""}
+        <div class="kpi-preview-grades">
+          <span class="badge badge-green">A: ${gradeCount.A}</span>
+          <span class="badge badge-blue">B: ${gradeCount.B}</span>
+          <span class="badge badge-amber">C: ${gradeCount.C}</span>
+          <span class="badge badge-red">D: ${gradeCount.D}</span>
         </div>
       </div>
-      <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:12px">
+      <div class="kpi-preview-table-wrap">
         <table>
           <thead>
             <tr>
@@ -5584,8 +5465,8 @@ function openKpiImportModal() {
               <th class="num">Chuyên môn</th>
               <th class="num">MKT</th>
               <th class="num">Nề nếp</th>
-              <th class="num">Tổng điểm</th>
-              <th class="center">Xếp loại</th>
+              <th class="num">Tổng</th>
+              <th class="center">Hạng</th>
             </tr>
           </thead>
           <tbody>
@@ -5604,20 +5485,22 @@ function openKpiImportModal() {
           </tbody>
         </table>
       </div>
-      ${parsedRecords.length > 10 ? `<div style="font-size:12.5px;color:var(--text-muted);margin-top:6px">...và ${parsedRecords.length - 10} dòng KPI khác.</div>` : ""}
+      ${parsedRecords.length > 10 ? `<div style="font-size:13.5px;color:#475569;margin-top:8px">Đang hiển thị 10 / ${parsedRecords.length} dòng.</div>` : ""}
     `;
   }
 
   async function processKpiFile(file) {
     if (!file) return;
     currentFile = file;
-    dzTitle.textContent = file.name;
-    dzSub.textContent = `${formatFileSizeBytes(file.size)} • Đang đọc dữ liệu bảng tính...`;
-    dropzone.classList.add("has-file");
+    dropzone.classList.add("hidden");
+    fileCard.classList.remove("hidden", "is-error");
+    fileNameEl.textContent = file.name;
+    fileInfoEl.textContent = `Đang đọc file (${formatFileSizeBytes(file.size)})...`;
 
     const ok = await ensureXlsxLoaded();
     if (!ok) {
-      dzSub.textContent = "Không tải được bộ đọc Excel";
+      fileCard.classList.add("is-error");
+      fileInfoEl.textContent = "Không tải được bộ đọc Excel";
       toast("Không tải được bộ đọc Excel, hãy tải lại trang", "error");
       return;
     }
@@ -5630,11 +5513,11 @@ function openKpiImportModal() {
         : XLSX.read(buf, { type: "array" });
 
       if (workbookRef.SheetNames.length > 1) {
-        sheetField.classList.remove("hidden");
-        sheetSelect.innerHTML = `<option value="__ALL__">Tất cả các sheet (${workbookRef.SheetNames.length})</option>` +
+        sheetSelect.classList.remove("hidden");
+        sheetSelect.innerHTML = `<option value="__ALL__">Tất cả sheet (${workbookRef.SheetNames.length})</option>` +
           workbookRef.SheetNames.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
       } else {
-        sheetField.classList.add("hidden");
+        sheetSelect.classList.add("hidden");
         sheetSelect.innerHTML = `<option value="__ALL__">Tất cả</option>`;
       }
       parseLoadedWorkbook();
@@ -5642,8 +5525,9 @@ function openKpiImportModal() {
       workbookRef = null;
       parsedRecords = [];
       confirmBtn.disabled = true;
-      dzSub.textContent = "File lỗi hoặc không đúng định dạng bảng tính";
-      previewEl.innerHTML = `<div style="padding:12px 14px;background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:10px;color:var(--danger);font-size:13px">Không đọc được file: ${esc(err.message)}</div>`;
+      fileCard.classList.add("is-error");
+      fileInfoEl.textContent = "File bị lỗi hoặc sai định dạng";
+      previewEl.innerHTML = `<div class="kpi-import-alert is-danger">Không đọc được file: ${esc(err.message)}</div>`;
     }
   }
 
@@ -5667,7 +5551,7 @@ function openKpiImportModal() {
     if (!parsedRecords.length) return;
     confirmBtn.disabled = true;
     const prevText = confirmBtn.textContent;
-    confirmBtn.textContent = "Đang nhập dữ liệu...";
+    confirmBtn.textContent = "Đang nhập...";
     try {
       const res = await api("/api/kpi/import-records", {
         method: "POST",
@@ -5677,7 +5561,7 @@ function openKpiImportModal() {
           default_month: monthInput.value || state.month,
         }),
       });
-      const extra = res.created_employees ? ` (tự tạo ${res.created_employees} nhân sự mới)` : "";
+      const extra = res.created_employees ? ` • Tự tạo ${res.created_employees} NV mới` : "";
       toast(`Đã nhập ${res.imported} dòng KPI (${res.months.map(fmtMonthLabel).join(", ")})${extra}`, "success");
       if (res.months && res.months.length) {
         state.month = res.months[res.months.length - 1];

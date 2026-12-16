@@ -2256,6 +2256,39 @@ class TestHrKpiRecruitmentBridge(unittest.TestCase):
         self.assertEqual(rec4["over_3_absences"], 1)
         self.assertEqual(rec4["grade"], "B")  # 90 -> A downgraded to B due to over_3_absences
 
+        # 4) Styled backend Excel templates (flat + matrix) & 2-sheet Excel export + round-trip re-import
+        import xml.etree.ElementTree as ET
+        for mode in ("flat", "matrix"):
+            tpl_resp = self.client.get(f"/api/kpi/template-xlsx?month=2026-07&mode={mode}")
+            self.assertEqual(tpl_resp.status_code, 200, tpl_resp.text)
+            self.assertIn("spreadsheetml", tpl_resp.headers.get("content-type", ""))
+            with zipfile.ZipFile(io.BytesIO(tpl_resp.content)) as zf:
+                self.assertIn("xl/styles.xml", zf.namelist())
+                self.assertIn("xl/sharedStrings.xml", zf.namelist())
+                for member in zf.namelist():
+                    if member.endswith((".xml", ".rels")):
+                        ET.fromstring(zf.read(member))
+            # Round-trip upload generated template straight back into /api/kpi/import!
+            reimp = self.client.post(
+                "/api/kpi/import",
+                files={"file": (f"tpl_{mode}.xlsx", tpl_resp.content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                data={"default_month": "2026-07"},
+            )
+            self.assertEqual(reimp.status_code, 200, reimp.text)
+            self.assertGreaterEqual(reimp.json()["imported"], 1)
+
+        exp_resp = self.client.get("/api/kpi/export-xlsx?month=2026-10")
+        self.assertEqual(exp_resp.status_code, 200, exp_resp.text)
+        with zipfile.ZipFile(io.BytesIO(exp_resp.content)) as zf:
+            self.assertIn("xl/worksheets/sheet1.xml", zf.namelist())
+            self.assertIn("xl/worksheets/sheet2.xml", zf.namelist())
+            for member in zf.namelist():
+                if member.endswith((".xml", ".rels")):
+                    ET.fromstring(zf.read(member))
+            styles_xml = zf.read("xl/styles.xml").decode("utf-8")
+            self.assertIn('val="Arial"', styles_xml)
+            self.assertIn('wrapText="1"', styles_xml)
+
 
 if __name__ == "__main__":
     unittest.main()
