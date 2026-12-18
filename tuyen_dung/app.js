@@ -1455,8 +1455,9 @@ function renderProcessTab() {
         </div>
     `).join("");
 
-    document.getElementById("channels-tbody").innerHTML = RECRUITMENT_CHANNELS.map(c => `
+    document.getElementById("channels-tbody").innerHTML = RECRUITMENT_CHANNELS.map((c, idx) => `
         <tr>
+            <td class="text-muted font-semibold" style="text-align:center;">${idx + 1}</td>
             <td class="font-bold text-navy">${escapeHtml(c.channel)}</td>
             <td>${escapeHtml(c.audience)}</td>
             <td class="text-muted">${escapeHtml(c.tips)}</td>
@@ -1994,10 +1995,11 @@ function renderFunnelStats() {
         if (rows.length === 0) return `<div class="text-xs text-muted" style="padding:0.75rem;">Chưa có dữ liệu.</div>`;
         return `
             <table class="data-table">
-                <thead><tr><th>${escapeHtml(colLabel)}</th><th>Hồ sơ</th><th>Trúng tuyển</th><th>Tỷ lệ</th></tr></thead>
+                <thead><tr><th style="width:44px;text-align:center;">STT</th><th>${escapeHtml(colLabel)}</th><th>Hồ sơ</th><th>Trúng tuyển</th><th>Tỷ lệ</th></tr></thead>
                 <tbody>
-                    ${rows.map(([k, v]) => `
+                    ${rows.map(([k, v], idx) => `
                         <tr>
+                            <td class="text-muted font-semibold" style="text-align:center;">${idx + 1}</td>
                             <td class="font-semibold">${escapeHtml(k)}</td>
                             <td>${v.total}</td>
                             <td class="font-bold" style="color:var(--emerald-text);">${v.passed}</td>

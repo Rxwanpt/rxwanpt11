@@ -292,11 +292,11 @@
         const pEl = document.getElementById("pending-list");
         pEl.innerHTML = pending.length === 0
           ? '<div class="hint" style="text-align:center;padding:24px;">Không có đơn nào đang chờ bạn duyệt.</div>'
-          : pending.map(r => `
+          : pending.map((r, idx) => `
             <div class="req-item" id="req-item-${r.id}" style="${focusReqId === r.id ? "border-color:#4f46e5;box-shadow:0 0 0 3px rgba(79,70,229,0.16);" : ""}">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
                 <div>
-                  <div class="hint">${esc(r.request_code)} • Gửi ngày ${esc(r.created_at)}</div>
+                  <div class="hint">#${idx + 1} • ${esc(r.request_code)} • Gửi ngày ${esc(r.created_at)}</div>
                   <div style="font-weight:700;font-size:15.5px;">${esc(r.full_name)} <span class="hint">(${esc(r.position)})</span></div>
                 </div>
                 ${statusPill(r.status)}
@@ -317,11 +317,11 @@
         const hEl = document.getElementById("history-list");
         hEl.innerHTML = allRows.length === 0
           ? '<div class="hint" style="text-align:center;padding:24px;">Nhóm chưa có đơn từ nào.</div>'
-          : allRows.map(r => `
+          : allRows.map((r, idx) => `
             <div class="req-item">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
                 <div>
-                  <div class="hint">${esc(r.request_code)} • ${esc(r.created_at)}</div>
+                  <div class="hint">#${idx + 1} • ${esc(r.request_code)} • ${esc(r.created_at)}</div>
                   <div style="font-weight:600;">${esc(r.full_name)} — ${esc(r.request_type)}</div>
                 </div>
                 ${statusPill(r.status)}
