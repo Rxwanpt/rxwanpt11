@@ -931,15 +931,16 @@ async function renderEmployees() {
         <table class="emp-table">
           <thead>
             <tr>
-              <th class="col-name">Họ và tên</th><th class="col-dept">Phòng ban / BP</th>
+              <th class="center col-stt">STT</th><th class="col-name">Họ và tên</th><th class="col-dept">Phòng ban / BP</th>
               <th class="col-pos">Chức vụ</th><th class="col-phone">Số điện thoại</th><th class="col-email">Email</th><th class="col-contact">Liên hệ khi cần / Khác</th><th class="num col-salary">Lương CB</th><th class="col-status">Trạng thái</th><th class="center col-actions">Thao tác</th>
             </tr>
           </thead>
           <tbody>
             ${pageRows
               .map(
-                (e) => `
+                (e, idx) => `
               <tr>
+                <td class="center col-stt">${startIdx + idx + 1}</td>
                 <td class="col-name"><a href="#" onclick="openEmployeeProfile(${e.id});return false;" class="link-btn">${esc(e.full_name)}</a></td>
                 <td class="col-dept">${esc(e.department)}</td>
                 <td class="col-pos" style="color:var(--text-secondary)">${esc(e.position)}</td>
@@ -1845,7 +1846,8 @@ async function exportEmployeesXlsx() {
     toast("Chưa có nhân viên nào để xuất Excel", "warn");
     return;
   }
-  const data = rows.map((e) => ({
+  const data = rows.map((e, idx) => ({
+    "STT": idx + 1,
     "Họ và tên": e.full_name || "",
     "Phòng ban / Chi nhánh": e.department || "",
     "Chức vụ": e.position || "",

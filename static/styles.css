@@ -664,6 +664,7 @@ tbody tr:last-child td { border-bottom: none; }
 
 .emp-table { table-layout: auto; }
 .emp-table th, .emp-table td { padding: 11px 12px; }
+.emp-table .col-stt { width: 52px; white-space: nowrap; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .emp-table .col-name { min-width: 155px; white-space: nowrap; }
 .emp-table .col-dept { min-width: 120px; white-space: nowrap; }
 .emp-table .col-pos { min-width: 155px; }
