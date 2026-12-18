@@ -799,20 +799,20 @@ async function renderDashboard() {
               </div>
               <div class="table-wrap">
                 <table>
-                  <thead><tr><th class="center col-stt">STT</th><th>Nhân viên</th><th>Chi nhánh</th><th class="num">Chuyên môn</th><th class="num">MKT</th><th class="num">Nề nếp</th><th class="num">Tổng</th><th class="center">Loại</th></tr></thead>
+                  <thead><tr><th class="col-stt">STT</th><th class="col-name">Nhân viên</th><th class="col-dept">Chi nhánh</th><th class="col-num">Chuyên môn</th><th class="col-num">MKT</th><th class="col-num">Nề nếp</th><th class="col-num">Tổng</th><th class="col-tight">Loại</th></tr></thead>
                   <tbody>
                     ${dash.top_performers
                       .map(
                         (r, idx) => `
                         <tr>
-                          <td class="center col-stt">${idx + 1}</td>
-                          <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.employee_name)}</strong></a></td>
-                          <td style="color:var(--text-secondary)">${esc(r.department)}</td>
-                          <td class="num">${fmtScore(r.business_score)}</td>
-                          <td class="num">${fmtScore(r.mkt_score)}</td>
-                          <td class="num">${fmtScore(r.discipline_score)}</td>
-                          <td class="num"><strong>${fmtScore(r.total_score)}</strong></td>
-                          <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
+                          <td class="col-stt">${idx + 1}</td>
+                          <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.employee_name)}</strong></a></td>
+                          <td class="col-dept" style="color:var(--text-secondary)">${esc(r.department)}</td>
+                          <td class="col-num">${fmtScore(r.business_score)}</td>
+                          <td class="col-num">${fmtScore(r.mkt_score)}</td>
+                          <td class="col-num">${fmtScore(r.discipline_score)}</td>
+                          <td class="col-num"><strong>${fmtScore(r.total_score)}</strong></td>
+                          <td class="col-tight">${gradeBadge(r.grade, r.unranked)}</td>
                         </tr>
                       `
                       )
@@ -1374,7 +1374,7 @@ async function openEmployeeProfile(empId) {
               <table>
                 <thead>
                   <tr>
-                    <th class="center col-stt">STT</th><th>Số HĐ</th><th>Loại hợp đồng</th><th>Ngày ký</th><th>Hiệu lực → Hết hạn</th><th class="num">Lương HĐ</th><th>Trạng thái</th><th class="center">Thao tác</th>
+                    <th class="col-stt">STT</th><th class="col-code">Số HĐ</th><th class="col-dept">Loại hợp đồng</th><th class="col-code">Ngày ký</th><th class="col-code">Hiệu lực → Hết hạn</th><th class="col-num">Lương HĐ</th><th class="col-status">Trạng thái</th><th class="col-actions">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1386,7 +1386,7 @@ async function openEmployeeProfile(empId) {
                       <tr>
                         <td class="center col-stt">${idx + 1}</td>
                         <td><strong>${esc(c.contract_no)}</strong>${c.notes ? `<div style="font-size:11px;color:var(--text-muted)">${esc(c.notes)}</div>` : ""}</td>
-                        <td>${esc(c.contract_type)}</td>
+                        <td class="col-dept">${esc(c.contract_type)}</td>
                         <td style="white-space:nowrap">${esc(fmtDocDateVn(c.signed_date))}</td>
                         <td style="white-space:nowrap">${esc(fmtDocDateVn(c.start_date))} → ${c.end_date ? esc(fmtDocDateVn(c.end_date)) : "KTH"}${daysTxt}</td>
                         <td class="num"><strong>${fmtMoney(c.salary)}</strong></td>
@@ -1954,15 +1954,15 @@ function openEmployeeImportModal() {
         <div class="table-wrap" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:12px">
           <table>
             <thead>
-              <tr><th class="center col-stt">STT</th><th>Họ và tên</th><th>Phòng ban</th><th>Chức vụ</th><th>Số điện thoại</th><th>Email</th><th>Liên hệ khi cần / Khác</th></tr>
+              <tr><th class="col-stt">STT</th><th class="col-name">Họ và tên</th><th class="col-dept">Phòng ban</th><th class="col-dept">Chức vụ</th><th class="col-code">Số điện thoại</th><th>Email</th><th>Liên hệ khi cần / Khác</th></tr>
             </thead>
             <tbody>
               ${sample.map((r, idx) => `
                 <tr>
-                  <td class="center col-stt">${idx + 1}</td>
-                  <td><strong>${esc(r.full_name)}</strong></td>
-                  <td>${esc(r.department)}</td>
-                  <td>${esc(r.position)}</td>
+                  <td class="col-stt">${idx + 1}</td>
+                  <td class="col-name"><strong>${esc(r.full_name)}</strong></td>
+                  <td class="col-dept">${esc(r.department)}</td>
+                  <td class="col-dept">${esc(r.position)}</td>
                   <td style="white-space:nowrap">${esc(r.phone || "—")}</td>
                   <td>${esc(r.email || "—")}</td>
                   <td>${esc(r.contact_other || "—")}</td>
@@ -2068,8 +2068,8 @@ async function renderRecruitment() {
               <table>
                 <thead>
                   <tr>
-                    <th class="center col-stt">STT</th><th>Ứng viên</th><th>Địa chỉ</th><th>Email</th><th>Vị trí / Nguồn</th>
-                    <th>Điểm ĐG</th><th>Giai đoạn / Trạng thái</th><th class="center">Thao tác</th>
+                    <th class="col-stt">STT</th><th class="col-name">Ứng viên</th><th class="col-note">Địa chỉ</th><th class="col-code">Email</th><th class="col-dept">Vị trí / Nguồn</th>
+                    <th class="col-tight">Điểm</th><th class="col-status">Trạng thái</th><th class="col-actions">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2077,19 +2077,19 @@ async function renderRecruitment() {
                     .map(
                       (c, idx) => `
                     <tr>
-                      <td class="center col-stt">${idx + 1}</td>
-                      <td>
+                      <td class="col-stt">${idx + 1}</td>
+                      <td class="col-name">
                         <strong>${esc(c.full_name)}</strong>
                         <div style="font-size:12px;color:var(--text-muted)">${esc(c.phone || "—")}${c.dob ? ` • ${esc(c.dob)}` : ""}</div>
                       </td>
-                      <td style="font-size:12.5px;max-width:200px">${esc(c.address || "—")}</td>
-                      <td style="font-size:12.5px;white-space:nowrap">${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</td>
-                      <td>
+                      <td class="col-note" style="font-size:12.5px">${esc(c.address || "—")}</td>
+                      <td class="col-code" style="font-size:12.5px">${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</td>
+                      <td class="col-dept">
                         <div>${esc(c.position)}</div>
                         <div style="font-size:12px;color:var(--text-muted)">${esc(c.source || "—")}${c.source_system === "he-thong-tuyen-dung" ? " • Web TD" : ""}</div>
                       </td>
-                      <td>${c.score_summary ? `<strong>${esc(c.score_summary)}</strong>` : (c.rating ? `${c.rating}/5` : "—")}</td>
-                      <td>${statusBadge(c.status)}</td>
+                      <td class="col-tight">${c.score_summary ? `<strong>${esc(c.score_summary)}</strong>` : (c.rating ? `${c.rating}/5` : "—")}</td>
+                      <td class="col-status">${statusBadge(c.status)}</td>
                       <td class="center" style="white-space:nowrap">
                         ${
                           (c.status === "Trúng tuyển" || c.status === "Đạt phỏng vấn") && !c.converted_employee_id
@@ -3243,9 +3243,9 @@ async function renderContracts() {
               <table>
                 <thead>
                   <tr>
-                    <th class="center col-stt">STT</th><th>Số HĐ</th><th>Nhân viên</th><th>Loại hợp đồng</th>
-                    <th>Hiệu lực</th><th>Ngày hết hạn</th><th class="num">Lương HĐ</th>
-                    <th>Trạng thái</th><th class="center">Thao tác</th>
+                    <th class="col-stt">STT</th><th class="col-code">Số HĐ</th><th class="col-name">Nhân viên</th><th class="col-dept">Loại hợp đồng</th>
+                    <th class="col-code">Hiệu lực</th><th class="col-code">Ngày hết hạn</th><th class="col-num">Lương HĐ</th>
+                    <th class="col-status">Trạng thái</th><th class="col-actions">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3253,14 +3253,14 @@ async function renderContracts() {
                     .map(
                       (c, idx) => `
                     <tr>
-                      <td class="center col-stt">${idx + 1}</td>
-                      <td><strong>${esc(c.contract_no)}</strong></td>
-                      <td><a href="#" onclick="openEmployeeProfile(${c.employee_id});return false;" class="link-btn"><strong>${esc(c.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(c.department)}</div></td>
-                      <td>${esc(c.contract_type)}</td>
-                      <td>${esc(c.start_date)}</td>
-                      <td>${c.end_date ? `${esc(c.end_date)} ${c.days_left !== null && c.status !== "Đã thanh lý" ? `<span style="font-size:11.5px;color:${c.days_left <= 30 ? "var(--danger)" : "var(--text-muted)"}">(${c.days_left >= 0 ? `còn ${c.days_left} ngày` : `quá ${Math.abs(c.days_left)} ngày`})</span>` : ""}` : "Không thời hạn"}</td>
-                      <td class="num">${fmtMoney(c.salary)}</td>
-                      <td>${statusBadge(c.status)}</td>
+                      <td class="col-stt">${idx + 1}</td>
+                      <td class="col-code"><strong>${esc(c.contract_no)}</strong></td>
+                      <td class="col-name"><a href="#" onclick="openEmployeeProfile(${c.employee_id});return false;" class="link-btn"><strong>${esc(c.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(c.department)}</div></td>
+                      <td class="col-dept">${esc(c.contract_type)}</td>
+                      <td class="col-code">${esc(c.start_date)}</td>
+                      <td class="col-code">${c.end_date ? `${esc(c.end_date)} ${c.days_left !== null && c.status !== "Đã thanh lý" ? `<span style="font-size:11.5px;color:${c.days_left <= 30 ? "var(--danger)" : "var(--text-muted)"}">(${c.days_left >= 0 ? `còn ${c.days_left} ngày` : `quá ${Math.abs(c.days_left)} ngày`})</span>` : ""}` : "Không thời hạn"}</td>
+                      <td class="col-num">${fmtMoney(c.salary)}</td>
+                      <td class="col-status">${statusBadge(c.status)}</td>
                       <td class="center" style="white-space:nowrap">
                         <button class="btn btn-xs" onclick="openPrintContractById(${c.id})">In HĐ</button>
                         <button class="btn btn-xs" onclick="openEditContractById(${c.id})">Sửa</button>
@@ -4164,9 +4164,9 @@ async function renderBhxh() {
               <table>
                 <thead>
                   <tr>
-                    <th class="center col-stt">STT</th><th>Mã BHXH</th><th>Nhân viên</th><th>Tháng TG</th>
-                    <th class="num">Mức đóng</th><th class="num">DN (21.5%)</th><th class="num">NLĐ (10.5%)</th>
-                    <th>Biến động</th><th>Trạng thái</th><th class="center">Thao tác</th>
+                    <th class="col-stt">STT</th><th class="col-code">Mã BHXH</th><th class="col-name">Nhân viên</th><th class="col-tight">Tháng TG</th>
+                    <th class="col-num">Mức đóng</th><th class="col-num">DN<span class="th-sub">(21.5%)</span></th><th class="col-num">NLĐ<span class="th-sub">(10.5%)</span></th>
+                    <th class="col-dept">Biến động</th><th class="col-status">Trạng thái</th><th class="col-actions">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4174,15 +4174,15 @@ async function renderBhxh() {
                     .map(
                       (r, idx) => `
                     <tr>
-                      <td class="center col-stt">${idx + 1}</td>
-                      <td><strong>${esc(r.bhxh_code)}</strong></td>
-                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
-                      <td>${esc(r.join_month)}</td>
-                      <td class="num">${fmtMoney(r.salary_base)}</td>
-                      <td class="num">${fmtMoney(r.company_amount)}</td>
-                      <td class="num">${fmtMoney(r.employee_amount)}</td>
-                      <td>${esc(r.change_type)} (${esc(r.change_month)})</td>
-                      <td>${statusBadge(r.status)}</td>
+                      <td class="col-stt">${idx + 1}</td>
+                      <td class="col-code"><strong>${esc(r.bhxh_code)}</strong></td>
+                      <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td class="col-tight">${esc(r.join_month)}</td>
+                      <td class="col-num">${fmtMoney(r.salary_base)}</td>
+                      <td class="col-num">${fmtMoney(r.company_amount)}</td>
+                      <td class="col-num">${fmtMoney(r.employee_amount)}</td>
+                      <td class="col-dept">${esc(r.change_type)} (${esc(r.change_month)})</td>
+                      <td class="col-status">${statusBadge(r.status)}</td>
                       <td class="center" style="white-space:nowrap">
                         <button class="btn btn-xs" onclick="openBhxhEdit(${r.id}, ${r.employee_id}, '${esc(r.bhxh_code)}', '${esc(r.join_month)}', ${r.salary_base}, '${esc(r.status)}', '${esc(r.change_type)}', '${esc(r.change_month)}', '${esc(r.notes)}')">Sửa</button>
                         <button class="btn btn-xs btn-danger" onclick="deleteBhxh(${r.id})">Xóa</button>
@@ -4303,12 +4303,12 @@ async function renderAttendance() {
               <table>
                 <thead>
                   <tr>
-                    <th class="center col-stt">STT</th><th>Nhân viên</th><th>Chi nhánh</th>
-                    <th class="num">Công chuẩn</th><th class="num">Thực tế</th>
-                    <th class="center">Đi muộn</th><th class="center">Nghỉ phép</th>
-                    <th class="center">Nghỉ vượt QĐ</th><th class="num">Giờ OT</th>
-                    <th class="center">Điểm đi muộn</th><th class="center">Điểm nghỉ</th>
-                    <th class="center">Thao tác</th>
+                    <th class="col-stt">STT</th><th class="col-name">Nhân viên</th><th class="col-dept">Chi nhánh</th>
+                    <th class="col-tight">Công<span class="th-sub">chuẩn</span></th><th class="col-tight">Thực tế</th>
+                    <th class="col-tight">Đi muộn</th><th class="col-tight">Nghỉ<span class="th-sub">phép</span></th>
+                    <th class="col-tight">Nghỉ<span class="th-sub">vượt QĐ</span></th><th class="col-tight">Giờ OT</th>
+                    <th class="col-tight">Điểm<span class="th-sub">đi muộn</span></th><th class="col-tight">Điểm<span class="th-sub">nghỉ</span></th>
+                    <th class="col-actions">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4316,18 +4316,18 @@ async function renderAttendance() {
                     .map(
                       (r, idx) => `
                     <tr>
-                      <td class="center col-stt">${idx + 1}</td>
-                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a></td>
-                      <td>${esc(r.department)}</td>
-                      <td class="num">${r.standard_days}</td>
-                      <td class="num"><strong>${r.actual_days}</strong></td>
-                      <td class="center">${r.late_count > 2 ? `<span class="badge badge-red">${r.late_count} lần</span>` : r.late_count}</td>
-                      <td class="center">${r.paid_leave_days}</td>
-                      <td class="center">${r.unpaid_leave_days > 0 ? `<span class="badge badge-amber">${r.unpaid_leave_days} ngày</span>` : "0"}</td>
-                      <td class="num">${r.ot_hours}</td>
-                      <td class="center"><strong>${r.kpi_late_score}</strong>/10</td>
-                      <td class="center"><strong>${r.kpi_absence_score}</strong>/5</td>
-                      <td class="center"><button class="btn btn-xs" onclick="openAttendanceEditById(${r.id})">Sửa</button></td>
+                      <td class="col-stt">${idx + 1}</td>
+                      <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a></td>
+                      <td class="col-dept">${esc(r.department)}</td>
+                      <td class="col-tight">${r.standard_days}</td>
+                      <td class="col-tight"><strong>${r.actual_days}</strong></td>
+                      <td class="col-tight">${r.late_count > 2 ? `<span class="badge badge-red">${r.late_count} lần</span>` : r.late_count}</td>
+                      <td class="col-tight">${r.paid_leave_days}</td>
+                      <td class="col-tight">${r.unpaid_leave_days > 0 ? `<span class="badge badge-amber">${r.unpaid_leave_days} ngày</span>` : "0"}</td>
+                      <td class="col-tight">${r.ot_hours}</td>
+                      <td class="col-tight"><strong>${r.kpi_late_score}</strong>/10</td>
+                      <td class="col-tight"><strong>${r.kpi_absence_score}</strong>/5</td>
+                      <td class="col-actions"><button class="btn btn-xs" onclick="openAttendanceEditById(${r.id})">Sửa</button></td>
                     </tr>
                   `
                     )
@@ -4541,9 +4541,9 @@ async function renderRequests() {
               <table>
                 <thead>
                   <tr>
-                    <th class="center col-stt">STT</th><th>Mã đơn</th><th>Nhân viên</th><th>Loại đơn</th>
-                    <th>Thời gian</th><th>Nội dung</th><th>Người duyệt</th>
-                    <th>Trạng thái</th><th class="center">Thao tác</th>
+                    <th class="col-stt">STT</th><th class="col-code">Mã đơn</th><th class="col-name">Nhân viên</th><th class="col-dept">Loại đơn</th>
+                    <th class="col-code">Thời gian</th><th class="col-note">Nội dung</th><th class="col-dept">Người duyệt</th>
+                    <th class="col-status">Trạng thái</th><th class="col-actions">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4551,19 +4551,19 @@ async function renderRequests() {
                     .map(
                       (r, idx) => `
                     <tr>
-                      <td class="center col-stt">${reqStart + idx + 1}</td>
-                      <td><strong>${esc(r.request_code)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${esc(r.created_at)}</div></td>
-                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
-                      <td><strong>${esc(r.request_type)}</strong>${r.sub_type ? `<div style="font-size:12px;color:var(--accent)">${esc(r.sub_type)}</div>` : ""}</td>
-                      <td>${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? ` → ${esc(r.end_date)}` : ""}<div style="font-size:12px;color:var(--text-muted)">${esc(r.duration_text)}</div></td>
-                      <td style="max-width:250px">
+                      <td class="col-stt">${reqStart + idx + 1}</td>
+                      <td class="col-code"><strong>${esc(r.request_code)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${esc(r.created_at)}</div></td>
+                      <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td class="col-dept"><strong>${esc(r.request_type)}</strong>${r.sub_type ? `<div style="font-size:12px;color:var(--accent)">${esc(r.sub_type)}</div>` : ""}</td>
+                      <td class="col-code">${esc(r.start_date)}${r.end_date && r.end_date !== r.start_date ? ` → ${esc(r.end_date)}` : ""}<div style="font-size:12px;color:var(--text-muted)">${esc(r.duration_text)}</div></td>
+                      <td class="col-note">
                         <div>${esc(r.reason)}</div>
                         ${r.location ? `<div style="font-size:11.5px;color:var(--text-muted)">Địa điểm: ${esc(r.location)}</div>` : ""}
                         ${r.attachment_note ? `<div style="font-size:11.5px;color:var(--success)">Hồ sơ: ${esc(r.attachment_note)}</div>` : ""}
                       </td>
-                      <td>${esc(r.approver)}${r.manager_approver ? `<div style="font-size:12px;color:var(--accent)">QL: ${esc(r.manager_approver)}${r.manager_reviewed_at ? ` (${esc(r.manager_reviewed_at)})` : ""}</div>` : ""}</td>
-                      <td>${statusBadge(r.status)}</td>
-                      <td class="center" style="white-space:nowrap">
+                      <td class="col-dept">${esc(r.approver)}${r.manager_approver ? `<div style="font-size:12px;color:var(--accent)">QL: ${esc(r.manager_approver)}${r.manager_reviewed_at ? ` (${esc(r.manager_reviewed_at)})` : ""}</div>` : ""}</td>
+                      <td class="col-status">${statusBadge(r.status)}</td>
+                      <td class="col-actions">
                         ${r.request_type === "Đơn xin nghỉ việc" ? `<button class="btn btn-xs" onclick="openPrintResignationByRequestId(${r.id})">In QĐ</button>` : ""}
                         ${
                           r.status === "Chờ duyệt"
@@ -4909,9 +4909,9 @@ async function renderKpi() {
           <table>
             <thead>
               <tr>
-                <th class="center col-stt">STT</th><th>Nhân viên</th><th>Chi nhánh</th>
-                <th class="num">Chuyên môn (50)</th><th class="num">MKT (30)</th><th class="num">Nề nếp (20)</th>
-                <th class="num">Tổng điểm (100)</th><th class="center">Phân loại</th><th>Ghi chú</th><th class="center">Thao tác</th>
+                <th class="col-stt">STT</th><th class="col-name">Nhân viên</th><th class="col-dept">Chi nhánh</th>
+                <th class="col-num">Chuyên môn<span class="th-sub">(50)</span></th><th class="col-num">MKT<span class="th-sub">(30)</span></th><th class="col-num">Nề nếp<span class="th-sub">(20)</span></th>
+                <th class="col-num">Tổng điểm<span class="th-sub">(100)</span></th><th class="col-tight">Loại</th><th class="col-note">Ghi chú</th><th class="col-actions">Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -4921,16 +4921,16 @@ async function renderKpi() {
                     const bCls = getBranchColorClass(r.department, branchColorMap);
                     return `
                 <tr>
-                  <td class="center col-stt">${idx + 1}</td>
-                  <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.employee_name)}</a></td>
-                  <td><span class="emp-branch-tag ${bCls}" style="max-width:none;font-size:12px;padding:3px 9px">${esc(r.department)}</span></td>
-                  <td class="num">${fmtScore(r.business_score)}</td>
-                  <td class="num">${fmtScore(r.mkt_score)}</td>
-                  <td class="num">${fmtScore(r.discipline_score)}</td>
-                  <td class="num"><strong>${fmtScore(r.total_score)}</strong></td>
-                  <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
-                  <td style="font-size:12.5px;color:var(--text-muted)">${esc(r.comment || "—")}</td>
-                  <td class="center" style="white-space:nowrap">
+                  <td class="col-stt">${idx + 1}</td>
+                  <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.employee_name)}</a></td>
+                  <td class="col-dept"><span class="emp-branch-tag ${bCls}">${esc(r.department)}</span></td>
+                  <td class="col-num">${fmtScore(r.business_score)}</td>
+                  <td class="col-num">${fmtScore(r.mkt_score)}</td>
+                  <td class="col-num">${fmtScore(r.discipline_score)}</td>
+                  <td class="col-num"><strong>${fmtScore(r.total_score)}</strong></td>
+                  <td class="col-tight">${gradeBadge(r.grade, r.unranked)}</td>
+                  <td class="col-note" style="font-size:12.5px;color:var(--text-muted)">${esc(r.comment || "—")}</td>
+                  <td class="col-actions">
                     <button class="btn btn-xs" onclick="openKpiEditById(${r.id})">Sửa / Chấm điểm</button>
                     <button class="btn btn-xs btn-danger" style="margin-left:4px" onclick="deleteKpiRecord(${r.id})">Xóa</button>
                   </td>
@@ -6186,15 +6186,15 @@ function openKpiImportModal() {
         <table>
           <thead>
             <tr>
-              <th class="center col-stt">STT</th>
-              <th>Nhân viên</th>
-              <th>Chi nhánh / Phòng ban</th>
-              <th>Kỳ</th>
-              <th class="num">Chuyên môn</th>
-              <th class="num">MKT</th>
-              <th class="num">Nề nếp</th>
-              <th class="num">Tổng</th>
-              <th class="center">Hạng</th>
+              <th class="col-stt">STT</th>
+              <th class="col-name">Nhân viên</th>
+              <th class="col-dept">Chi nhánh</th>
+              <th class="col-code">Kỳ</th>
+              <th class="col-num">Chuyên môn</th>
+              <th class="col-num">MKT</th>
+              <th class="col-num">Nề nếp</th>
+              <th class="col-num">Tổng</th>
+              <th class="col-tight">Hạng</th>
             </tr>
           </thead>
           <tbody>
@@ -6202,15 +6202,15 @@ function openKpiImportModal() {
               const bCls = getBranchColorClass(r.department, previewColorMap);
               return `
               <tr>
-                <td class="center col-stt">${idx + 1}</td>
-                <td><strong>${esc(r.employee_name)}</strong></td>
-                <td><span class="emp-branch-tag ${bCls}" style="max-width:none;font-size:12px;padding:2px 8px">${esc(r.department)}</span></td>
-                <td style="white-space:nowrap">${esc(fmtMonthLabel(r.month))}</td>
-                <td class="num">${r.unranked ? "—" : fmtScore(r.business_score)}</td>
-                <td class="num">${r.unranked ? "—" : fmtScore(r.mkt_score)}</td>
-                <td class="num">${r.unranked ? "—" : fmtScore(r.discipline_score)}</td>
-                <td class="num"><strong>${r.unranked ? "—" : fmtScore(r.total_score)}</strong></td>
-                <td class="center">${gradeBadge(r.grade, r.unranked)}</td>
+                <td class="col-stt">${idx + 1}</td>
+                <td class="col-name"><strong>${esc(r.employee_name)}</strong></td>
+                <td class="col-dept"><span class="emp-branch-tag ${bCls}">${esc(r.department)}</span></td>
+                <td class="col-code">${esc(fmtMonthLabel(r.month))}</td>
+                <td class="col-num">${r.unranked ? "—" : fmtScore(r.business_score)}</td>
+                <td class="col-num">${r.unranked ? "—" : fmtScore(r.mkt_score)}</td>
+                <td class="col-num">${r.unranked ? "—" : fmtScore(r.discipline_score)}</td>
+                <td class="col-num"><strong>${r.unranked ? "—" : fmtScore(r.total_score)}</strong></td>
+                <td class="col-tight">${gradeBadge(r.grade, r.unranked)}</td>
               </tr>`;
             }).join("")}
           </tbody>
@@ -6415,10 +6415,10 @@ async function renderPayroll() {
               <table>
                 <thead>
                   <tr>
-                    <th class="center col-stt">STT</th><th>Nhân viên</th><th>Chi nhánh</th><th class="center">Công</th>
-                    <th class="num">Lương + PC</th><th class="center">KPI</th><th class="num">Thưởng KPI</th>
-                    <th class="num">Thưởng/Phạt</th><th class="num">BHXH</th>
-                    <th class="num">Thực lĩnh</th><th>Trạng thái</th><th class="center">Phiếu lương</th>
+                    <th class="col-stt">STT</th><th class="col-name">Nhân viên</th><th class="col-dept">Chi nhánh</th><th class="col-tight">Công</th>
+                    <th class="col-num">Lương + PC</th><th class="col-tight">KPI</th><th class="col-num">Thưởng<span class="th-sub">KPI</span></th>
+                    <th class="col-num">Thưởng /<span class="th-sub">Phạt</span></th><th class="col-num">BHXH</th>
+                    <th class="col-num">Thực lĩnh</th><th class="col-status">Trạng thái</th><th class="col-actions">Phiếu lương</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -6426,22 +6426,22 @@ async function renderPayroll() {
                     .map(
                       (r, idx) => `
                     <tr>
-                      <td class="center col-stt">${idx + 1}</td>
-                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a></td>
-                      <td>${esc(r.department)}</td>
-                      <td class="center">${r.actual_days}/${r.standard_days}${r.ot_hours ? `<div style="font-size:11px;color:var(--accent)">+${r.ot_hours}h OT</div>` : ""}</td>
-                      <td class="num">${fmtMoney(r.base_salary + r.allowance)}</td>
-                      <td class="center">${r.kpi_grade ? gradeBadge(r.kpi_grade) : "—"}</td>
-                      <td class="num" style="color:var(--success);font-weight:500">${fmtMoney(r.kpi_bonus)}</td>
-                      <td class="num">
+                      <td class="col-stt">${idx + 1}</td>
+                      <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a></td>
+                      <td class="col-dept">${esc(r.department)}</td>
+                      <td class="col-tight">${r.actual_days}/${r.standard_days}${r.ot_hours ? `<div style="font-size:11px;color:var(--accent)">+${r.ot_hours}h OT</div>` : ""}</td>
+                      <td class="col-num">${fmtMoney(r.base_salary + r.allowance)}</td>
+                      <td class="col-tight">${r.kpi_grade ? gradeBadge(r.kpi_grade) : "—"}</td>
+                      <td class="col-num" style="color:var(--success);font-weight:500">${fmtMoney(r.kpi_bonus)}</td>
+                      <td class="col-num">
                         ${r.reward_amount ? `<div style="color:var(--success)">+${fmtMoney(r.reward_amount)}</div>` : ""}
                         ${r.penalty_amount ? `<div style="color:var(--danger)">-${fmtMoney(r.penalty_amount)}</div>` : ""}
                         ${!r.reward_amount && !r.penalty_amount ? "0 ₫" : ""}
                       </td>
-                      <td class="num" style="color:var(--text-muted)">-${fmtMoney(r.bhxh_deduction)}</td>
-                      <td class="num"><strong>${fmtMoney(r.net_salary)}</strong></td>
-                      <td>${statusBadge(r.status)}</td>
-                      <td class="center"><button class="btn btn-xs" onclick="openPayslipById(${r.id})">Phiếu lương</button></td>
+                      <td class="col-num" style="color:var(--text-muted)">-${fmtMoney(r.bhxh_deduction)}</td>
+                      <td class="col-num"><strong>${fmtMoney(r.net_salary)}</strong></td>
+                      <td class="col-status">${statusBadge(r.status)}</td>
+                      <td class="col-actions"><button class="btn btn-xs" onclick="openPayslipById(${r.id})">Phiếu lương</button></td>
                     </tr>
                   `
                     )
@@ -6591,8 +6591,8 @@ async function renderRewards() {
               <table>
                 <thead>
                   <tr>
-                    <th class="center col-stt">STT</th><th>Số QĐ</th><th>Nhân viên</th><th>Phân loại</th><th>Hình thức</th>
-                    <th>Tháng</th><th class="num">Mức thưởng / phạt</th><th>Lý do</th><th class="center">Thao tác</th>
+                    <th class="col-stt">STT</th><th class="col-code">Số QĐ</th><th class="col-name">Nhân viên</th><th class="col-status">Phân loại</th><th class="col-dept">Hình thức</th>
+                    <th class="col-code">Tháng</th><th class="col-num">Mức tiền</th><th class="col-note">Lý do</th><th class="col-actions">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -6600,14 +6600,14 @@ async function renderRewards() {
                     .map(
                       (r, idx) => `
                     <tr>
-                      <td class="center col-stt">${idx + 1}</td>
-                      <td><strong>${esc(r.decision_no)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${esc(r.decision_date)}</div></td>
-                      <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
-                      <td>${statusBadge(r.category)}</td>
-                      <td>${esc(r.action_type)}</td>
-                      <td>${esc(fmtMonthLabel(r.month))}</td>
-                      <td class="num" style="font-weight:600;color:${r.category === "Khen thưởng" ? "var(--success)" : "var(--danger)"}">${r.category === "Khen thưởng" ? "+" : "-"}${fmtMoney(r.amount)}</td>
-                      <td style="max-width:260px">${esc(r.reason)}</td>
+                      <td class="col-stt">${idx + 1}</td>
+                      <td class="col-code"><strong>${esc(r.decision_no)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${esc(r.decision_date)}</div></td>
+                      <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn"><strong>${esc(r.full_name)}</strong></a><div style="font-size:12px;color:var(--text-muted)">${esc(r.department)}</div></td>
+                      <td class="col-status">${statusBadge(r.category)}</td>
+                      <td class="col-dept">${esc(r.action_type)}</td>
+                      <td class="col-code">${esc(fmtMonthLabel(r.month))}</td>
+                      <td class="col-num" style="font-weight:600;color:${r.category === "Khen thưởng" ? "var(--success)" : "var(--danger)"}">${r.category === "Khen thưởng" ? "+" : "-"}${fmtMoney(r.amount)}</td>
+                      <td class="col-note">${esc(r.reason)}</td>
                       <td class="center" style="white-space:nowrap">
                         <button class="btn btn-xs" onclick="openPrintRewardById(${r.id})">In QĐ</button>
                         <button class="btn btn-xs" onclick="openEditRewardById(${r.id})">Sửa</button>
@@ -6904,11 +6904,11 @@ async function renderReports() {
                 <table>
                   <thead>
                     <tr>
-                      <th class="center col-stt">STT</th><th>Họ và tên</th><th>Chi nhánh</th><th>Trạng thái</th>
-                      <th class="center">Số tháng ĐG</th><th class="num">Điểm TB</th>
-                      <th class="center">A</th><th class="center">B</th><th class="center">C</th><th class="center">D</th>
-                      <th class="center">Kỷ luật</th>
-                      <th>Xếp loại cuối năm</th>
+                      <th class="col-stt">STT</th><th class="col-name">Họ và tên</th><th class="col-dept">Chi nhánh</th><th class="col-status">Trạng thái</th>
+                      <th class="col-tight">Số tháng<span class="th-sub">ĐG</span></th><th class="col-num">Điểm<span class="th-sub">TB</span></th>
+                      <th class="col-grade-mini">A</th><th class="col-grade-mini">B</th><th class="col-grade-mini">C</th><th class="col-grade-mini">D</th>
+                      <th class="col-tight">Kỷ luật</th>
+                      <th class="col-dept">Xếp loại</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -6916,18 +6916,18 @@ async function renderReports() {
                       .map(
                         (r, idx) => `
                       <tr>
-                        <td class="center col-stt">${idx + 1}</td>
-                        <td><a href="#" onclick="openEmployeeProfile(${r.id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
-                        <td>${esc(r.department)}</td>
-                        <td>${statusBadge(r.status)}</td>
-                        <td class="center">${r.months_evaluated || 0}</td>
-                        <td class="num"><strong>${r.avg_score !== null && r.avg_score !== undefined ? r.avg_score : "—"}</strong></td>
-                        <td class="center"><span class="badge badge-green">${r.count_a}</span></td>
-                        <td class="center"><span class="badge badge-blue">${r.count_b}</span></td>
-                        <td class="center"><span class="badge badge-amber">${r.count_c}</span></td>
-                        <td class="center"><span class="badge badge-red">${r.count_d}</span></td>
-                        <td class="center">${r.discipline_count > 0 ? `<span class="badge badge-red">${r.discipline_count} lần</span>` : `<span style="color:var(--text-muted)">—</span>`}</td>
-                        <td><strong>${esc(r.year_end_rank)}</strong></td>
+                        <td class="col-stt">${idx + 1}</td>
+                        <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
+                        <td class="col-dept">${esc(r.department)}</td>
+                        <td class="col-status">${statusBadge(r.status)}</td>
+                        <td class="col-tight">${r.months_evaluated || 0}</td>
+                        <td class="col-num"><strong>${r.avg_score !== null && r.avg_score !== undefined ? r.avg_score : "—"}</strong></td>
+                        <td class="col-grade-mini"><span class="badge badge-green">${r.count_a}</span></td>
+                        <td class="col-grade-mini"><span class="badge badge-blue">${r.count_b}</span></td>
+                        <td class="col-grade-mini"><span class="badge badge-amber">${r.count_c}</span></td>
+                        <td class="col-grade-mini"><span class="badge badge-red">${r.count_d}</span></td>
+                        <td class="col-tight">${r.discipline_count > 0 ? `<span class="badge badge-red">${r.discipline_count} lần</span>` : `<span style="color:var(--text-muted)">—</span>`}</td>
+                        <td class="col-dept"><strong>${esc(r.year_end_rank)}</strong></td>
                       </tr>
                     `
                       )
@@ -6974,25 +6974,25 @@ async function renderReports() {
           <table>
             <thead>
               <tr>
-                <th class="center col-stt">STT</th><th>Họ và tên</th><th>Chi nhánh</th><th>Trạng thái</th>
-                <th class="center">Số lần kỷ luật</th><th class="num">Tiền phạt</th>
-                <th class="center">Khen thưởng</th><th class="num">Tiền thưởng</th>
-                <th>Kỷ luật gần nhất</th>
+                <th class="col-stt">STT</th><th class="col-name">Họ và tên</th><th class="col-dept">Chi nhánh</th><th class="col-status">Trạng thái</th>
+                <th class="col-tight">Số lần<span class="th-sub">KL</span></th><th class="col-num">Tiền phạt</th>
+                <th class="col-tight">Khen<span class="th-sub">thưởng</span></th><th class="col-num">Tiền thưởng</th>
+                <th class="col-note">Kỷ luật gần nhất</th>
               </tr>
             </thead>
             <tbody>
               ${rdSummary
                 .map(
                   (r, idx) => `<tr>
-                  <td class="center col-stt">${idx + 1}</td>
-                  <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
-                  <td>${esc(r.department)}</td>
-                  <td>${statusBadge(r.status)}</td>
-                  <td class="center">${r.discipline_count > 0 ? `<span class="badge badge-red">${r.discipline_count}</span>` : `<span style="color:var(--text-muted)">0</span>`}</td>
-                  <td class="num" style="color:${r.discipline_amount > 0 ? "var(--danger)" : "var(--text-muted)"}">${r.discipline_amount > 0 ? fmtMoney(r.discipline_amount) : "—"}</td>
-                  <td class="center">${r.reward_count > 0 ? `<span class="badge badge-green">${r.reward_count}</span>` : `<span style="color:var(--text-muted)">0</span>`}</td>
-                  <td class="num" style="color:${r.reward_amount > 0 ? "var(--success)" : "var(--text-muted)"}">${r.reward_amount > 0 ? fmtMoney(r.reward_amount) : "—"}</td>
-                  <td style="font-size:12.5px;color:var(--text-secondary)">${r.latest_discipline_summary ? `${esc(r.latest_discipline_summary)}${r.latest_discipline_date ? ` <span style="color:var(--text-muted)">(${esc(r.latest_discipline_date)})</span>` : ""}` : "—"}</td>
+                  <td class="col-stt">${idx + 1}</td>
+                  <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
+                  <td class="col-dept">${esc(r.department)}</td>
+                  <td class="col-status">${statusBadge(r.status)}</td>
+                  <td class="col-tight">${r.discipline_count > 0 ? `<span class="badge badge-red">${r.discipline_count}</span>` : `<span style="color:var(--text-muted)">0</span>`}</td>
+                  <td class="col-num" style="color:${r.discipline_amount > 0 ? "var(--danger)" : "var(--text-muted)"}">${r.discipline_amount > 0 ? fmtMoney(r.discipline_amount) : "—"}</td>
+                  <td class="col-tight">${r.reward_count > 0 ? `<span class="badge badge-green">${r.reward_count}</span>` : `<span style="color:var(--text-muted)">0</span>`}</td>
+                  <td class="col-num" style="color:${r.reward_amount > 0 ? "var(--success)" : "var(--text-muted)"}">${r.reward_amount > 0 ? fmtMoney(r.reward_amount) : "—"}</td>
+                  <td class="col-note" style="font-size:12.5px;color:var(--text-secondary)">${r.latest_discipline_summary ? `${esc(r.latest_discipline_summary)}${r.latest_discipline_date ? ` <span style="color:var(--text-muted)">(${esc(r.latest_discipline_date)})</span>` : ""}` : "—"}</td>
                 </tr>`
                 )
                 .join("")}
@@ -7014,8 +7014,8 @@ async function renderReports() {
           <table>
             <thead>
               <tr>
-                <th class="center col-stt">STT</th><th>Số QĐ</th><th>Nhân sự</th><th>Chi nhánh</th><th>Phân loại</th>
-                <th>Hình thức</th><th>Kỳ</th><th>Ngày QĐ</th><th class="num">Số tiền</th><th>Lý do</th>
+                <th class="col-stt">STT</th><th class="col-code">Số QĐ</th><th class="col-name">Nhân sự</th><th class="col-dept">Chi nhánh</th><th class="col-status">Phân loại</th>
+                <th class="col-dept">Hình thức</th><th class="col-code">Kỳ</th><th class="col-code">Ngày QĐ</th><th class="col-num">Số tiền</th><th class="col-note">Lý do</th>
               </tr>
             </thead>
             <tbody>
@@ -7025,16 +7025,16 @@ async function renderReports() {
                   : filteredRd
                       .map(
                         (r, idx) => `<tr>
-                        <td class="center col-stt">${idx + 1}</td>
-                        <td><strong>${esc(r.decision_no)}</strong></td>
-                        <td><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
-                        <td>${esc(r.department)}</td>
-                        <td>${statusBadge(r.category)}</td>
-                        <td>${esc(r.action_type)}</td>
-                        <td>${esc(fmtMonthLabel(r.month))}</td>
-                        <td style="white-space:nowrap">${esc(r.decision_date)}</td>
-                        <td class="num" style="color:${r.category === "Kỷ luật" ? "var(--danger)" : "var(--success)"}"><strong>${r.amount ? fmtMoney(r.amount) : "—"}</strong></td>
-                        <td style="font-size:12.5px;color:var(--text-secondary)">${esc(r.reason || "—")}</td>
+                        <td class="col-stt">${idx + 1}</td>
+                        <td class="col-code"><strong>${esc(r.decision_no)}</strong></td>
+                        <td class="col-name"><a href="#" onclick="openEmployeeProfile(${r.employee_id});return false;" class="link-btn">${esc(r.full_name)}</a></td>
+                        <td class="col-dept">${esc(r.department)}</td>
+                        <td class="col-status">${statusBadge(r.category)}</td>
+                        <td class="col-dept">${esc(r.action_type)}</td>
+                        <td class="col-code">${esc(fmtMonthLabel(r.month))}</td>
+                        <td class="col-code">${esc(r.decision_date)}</td>
+                        <td class="col-num" style="color:${r.category === "Kỷ luật" ? "var(--danger)" : "var(--success)"}"><strong>${r.amount ? fmtMoney(r.amount) : "—"}</strong></td>
+                        <td class="col-note" style="font-size:12.5px;color:var(--text-secondary)">${esc(r.reason || "—")}</td>
                       </tr>`
                       )
                       .join("")
@@ -7048,24 +7048,24 @@ async function renderReports() {
     inner = data.payroll_by_month.length === 0
       ? `<div class="card">${renderEmptyState("wallet", "Chưa có dữ liệu quỹ lương")}</div>`
       : `
-      <div class="grid-2">
+      <div style="display:flex;flex-direction:column;gap:16px">
         <div class="card">
           <div class="card-header"><h3 class="card-title">Biến động Quỹ lương theo tháng</h3></div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th class="center col-stt">STT</th><th>Tháng</th><th class="center">Số NV</th><th class="num">Lương CB + PC</th><th class="num">Thưởng KPI</th><th class="num">Khen thưởng</th><th class="num">Phạt / KL</th><th class="num">Tổng Thực lĩnh</th></tr></thead>
+              <thead><tr><th class="col-stt">STT</th><th class="col-code">Tháng</th><th class="col-tight">Số NV</th><th class="col-num">Lương CB + PC</th><th class="col-num">Thưởng KPI</th><th class="col-num">Khen thưởng</th><th class="col-num">Phạt / KL</th><th class="col-num">Tổng Thực lĩnh</th></tr></thead>
               <tbody>
                 ${data.payroll_by_month
                   .map(
                     (m, idx) => `<tr>
-                    <td class="center col-stt">${idx + 1}</td>
-                    <td><strong>${esc(fmtMonthLabel(m.month))}</strong></td>
-                    <td class="center">${m.headcount}</td>
-                    <td class="num">${fmtMoney(m.sum_base + m.sum_allowance)}</td>
-                    <td class="num" style="color:var(--success)">${fmtMoney(m.sum_kpi_bonus)}</td>
-                    <td class="num" style="color:var(--success)">${fmtMoney(m.sum_rewards || 0)}</td>
-                    <td class="num" style="color:${(m.sum_penalties || 0) > 0 ? "var(--danger)" : "var(--text-muted)"}">${fmtMoney(m.sum_penalties || 0)}</td>
-                    <td class="num"><strong>${fmtMoney(m.sum_net)}</strong></td>
+                    <td class="col-stt">${idx + 1}</td>
+                    <td class="col-code"><strong>${esc(fmtMonthLabel(m.month))}</strong></td>
+                    <td class="col-tight">${m.headcount}</td>
+                    <td class="col-num">${fmtMoney(m.sum_base + m.sum_allowance)}</td>
+                    <td class="col-num" style="color:var(--success)">${fmtMoney(m.sum_kpi_bonus)}</td>
+                    <td class="col-num" style="color:var(--success)">${fmtMoney(m.sum_rewards || 0)}</td>
+                    <td class="col-num" style="color:${(m.sum_penalties || 0) > 0 ? "var(--danger)" : "var(--text-muted)"}">${fmtMoney(m.sum_penalties || 0)}</td>
+                    <td class="col-num"><strong>${fmtMoney(m.sum_net)}</strong></td>
                   </tr>`
                   )
                   .join("")}
@@ -7078,17 +7078,17 @@ async function renderReports() {
           <div class="card-header"><h3 class="card-title">Chi phí nhân sự theo Chi nhánh (Tháng gần nhất)</h3></div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th class="center col-stt">STT</th><th>Chi nhánh</th><th class="center">Nhân sự</th><th class="num">Thưởng KPI</th><th class="num">Lương TB/NV</th><th class="num">Tổng chi phí</th></tr></thead>
+              <thead><tr><th class="col-stt">STT</th><th class="col-dept">Chi nhánh</th><th class="col-tight">Nhân sự</th><th class="col-num">Thưởng KPI</th><th class="col-num">Lương TB/NV</th><th class="col-num">Tổng chi phí</th></tr></thead>
               <tbody>
                 ${data.payroll_by_dept
                   .map(
                     (d, idx) => `<tr>
-                    <td class="center col-stt">${idx + 1}</td>
-                    <td><strong>${esc(d.department)}</strong></td>
-                    <td class="center">${d.records}</td>
-                    <td class="num">${fmtMoney(d.total_kpi_bonus)}</td>
-                    <td class="num">${fmtMoney(d.avg_net)}</td>
-                    <td class="num"><strong>${fmtMoney(d.total_net)}</strong></td>
+                    <td class="col-stt">${idx + 1}</td>
+                    <td class="col-dept"><strong>${esc(d.department)}</strong></td>
+                    <td class="col-tight">${d.records}</td>
+                    <td class="col-num">${fmtMoney(d.total_kpi_bonus)}</td>
+                    <td class="col-num">${fmtMoney(d.avg_net)}</td>
+                    <td class="col-num"><strong>${fmtMoney(d.total_net)}</strong></td>
                   </tr>`
                   )
                   .join("")}
@@ -7107,17 +7107,17 @@ async function renderReports() {
           <div class="card-header"><h3 class="card-title">Cơ cấu & Biến động nhân sự theo Chi nhánh</h3></div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th class="center col-stt">STT</th><th>Chi nhánh / BP</th><th class="center">Đang làm</th><th class="center">Đã nghỉ</th><th class="center">Nam</th><th class="center">Nữ</th></tr></thead>
+              <thead><tr><th class="col-stt">STT</th><th class="col-dept">Chi nhánh / BP</th><th class="col-tight">Đang làm</th><th class="col-tight">Đã nghỉ</th><th class="col-tight">Nam</th><th class="col-tight">Nữ</th></tr></thead>
               <tbody>
                 ${data.dept_hr
                   .map(
                     (d, idx) => `<tr>
-                    <td class="center col-stt">${idx + 1}</td>
-                    <td><strong>${esc(d.department)}</strong></td>
-                    <td class="center"><span class="badge badge-green">${d.active}</span></td>
-                    <td class="center"><span class="badge badge-slate">${d.resigned}</span></td>
-                    <td class="center">${d.male}</td>
-                    <td class="center">${d.female}</td>
+                    <td class="col-stt">${idx + 1}</td>
+                    <td class="col-dept"><strong>${esc(d.department)}</strong></td>
+                    <td class="col-tight"><span class="badge badge-green">${d.active}</span></td>
+                    <td class="col-tight"><span class="badge badge-slate">${d.resigned}</span></td>
+                    <td class="col-tight">${d.male}</td>
+                    <td class="col-tight">${d.female}</td>
                   </tr>`
                   )
                   .join("")}
